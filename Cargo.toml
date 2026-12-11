@@ -75,7 +75,7 @@ action_editor = []
 # here. `iced_widget` and `iced_wgpu` are listed because `iced_nodegraph` asks
 # for them by version -- cargo honours `[patch]` only in the manifest being
 # built, so its own copy does nothing for us.
-iced = { git = "https://github.com/iced-rs/iced.git", rev = "8ff48c42b0d5188223501ea1ccc506fd5beaf36a" }
-iced_runtime = { git = "https://github.com/iced-rs/iced.git", rev = "8ff48c42b0d5188223501ea1ccc506fd5beaf36a" }
-iced_widget = { git = "https://github.com/iced-rs/iced.git", rev = "8ff48c42b0d5188223501ea1ccc506fd5beaf36a" }
-iced_wgpu = { git = "https://github.com/iced-rs/iced.git", rev = "8ff48c42b0d5188223501ea1ccc506fd5beaf36a" }
+iced = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
+iced_runtime = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
+iced_widget = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
+iced_wgpu = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }

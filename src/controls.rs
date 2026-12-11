@@ -163,8 +163,8 @@ pub fn icon_picker<'a>(
                 container(text(icon.name))
                     .style(container::bordered_box)
                     .padding(5),
-                tooltip::Position::Top,
             )
+            .position(tooltip::Position::Top)
             .boxed()
         })
         .collect();
@@ -5955,8 +5955,8 @@ pub fn information<'a>(theme: &Theme, info: &'a str) -> Element<'a, Message> {
         container(text(info).size(12))
             .style(container::rounded_box)
             .padding([5, 10]),
-        tooltip::Position::Top,
     )
+    .position(tooltip::Position::Top)
     .boxed()
 }
 

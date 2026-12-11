@@ -3860,7 +3860,6 @@ fn generate_tooltip(
     b.push(",");
     b.newline();
 
-    b.indent();
     let pos = match props.tooltip_position {
         TooltipPosition::Top => "tooltip::Position::Top",
         TooltipPosition::Bottom => "tooltip::Position::Bottom",
@@ -3868,12 +3867,15 @@ fn generate_tooltip(
         TooltipPosition::Right => "tooltip::Position::Right",
         TooltipPosition::FollowCursor => "tooltip::Position::FollowCursor",
     };
-    b.push(pos);
-    b.newline();
 
     b.decrease_indent();
     b.indent();
     b.push(")");
+    b.newline();
+    b.increase_indent();
+    b.indent();
+    b.push(&format!(".position({pos})"));
+    b.decrease_indent();
 }
 
 fn generate_grid(

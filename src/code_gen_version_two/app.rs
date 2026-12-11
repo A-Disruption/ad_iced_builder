@@ -1172,11 +1172,7 @@ pub fn generate_main_function(
         // `FONTS` carries one subset font per family the project draws from,
         // so this is right whether that is one family or six.
         b.newline();
-        b.line("let app = icon::FONTS");
-        b.increase_indent();
-        b.line(".iter()");
-        b.line(".fold(app, |app, font| app.font(*font));");
-        b.decrease_indent();
+        b.line("let app = app.fonts(icon::FONTS.iter().copied());");
         b.newline();
 
         b.line("app.run()");

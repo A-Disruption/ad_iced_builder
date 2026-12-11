@@ -79,8 +79,8 @@ pub fn view<'a>(
                     .style(button::text)
                     .on_press(Message::CopyCode(code_string)),
                 text("Copy current file").size(12),
-                tooltip::Position::Left
-            ),
+            )
+            .position(tooltip::Position::Left),
         )
     ]
     .spacing(10)

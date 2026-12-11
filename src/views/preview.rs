@@ -2640,7 +2640,8 @@ fn build_tooltip_preview<'a>(
 
     // iced master's tooltip lost its own padding, which only ever added a
     // transparent margin around the popup; the gap absorbs it.
-    tooltip(host, popup, props.tooltip_position.into())
+    tooltip(host, popup)
+        .position(props.tooltip_position.into())
         .gap(6 + 8)
         .boxed()
 }

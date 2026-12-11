@@ -75,32 +75,32 @@ pub fn navigation_bar<'a>(
                     .style(button::text)
                     .on_press(Message::NewProject),
                 "New project",
-                tooltip::Position::Bottom,
-            ),
+            )
+            .position(tooltip::Position::Bottom),
             tooltip(
                 button(icon::folder_open().center())
                     .width(35)
                     .style(button::text)
                     .on_press(Message::OpenProject),
                 "Open project",
-                tooltip::Position::Bottom,
-            ),
+            )
+            .position(tooltip::Position::Bottom),
             tooltip(
                 button(icon::save().center())
                     .width(35)
                     .style(button::text)
                     .on_press(Message::SaveProject),
                 "Save (Ctrl+S)",
-                tooltip::Position::Bottom,
-            ),
+            )
+            .position(tooltip::Position::Bottom),
             tooltip(
                 button(icon::save_all().center())
                     .width(35)
                     .style(button::text)
                     .on_press(Message::SaveProjectAs),
                 "Save As… (Ctrl+Shift+S)",
-                tooltip::Position::Bottom,
-            ),
+            )
+            .position(tooltip::Position::Bottom),
             //button(icon::settings().center())
             button(icon::settings().center())
                 .width(35)

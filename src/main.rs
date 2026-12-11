@@ -28,17 +28,13 @@ use views::theme_and_stylefn_builder::CustomThemes;
 use views::*;
 
 fn main() {
-    let mut app = iced::daemon(AdUiBuilder::new, AdUiBuilder::update, AdUiBuilder::view)
+    let app = iced::daemon(AdUiBuilder::new, AdUiBuilder::update, AdUiBuilder::view)
         .title(AdUiBuilder::title)
         .theme(AdUiBuilder::theme)
         .subscription(AdUiBuilder::subscription);
 
     // One font per icon family, so the pickers can draw all of them.
-    for font in icon::FONTS {
-        app = app.font(*font);
-    }
-
-    app.run().unwrap()
+    app.fonts(icon::FONTS.iter().copied()).run().unwrap()
 }
 
 /// How many tree edits Ctrl+Z can walk back through.
