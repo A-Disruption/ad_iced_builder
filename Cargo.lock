@@ -46,6 +46,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 [[package]]
 name = "advanced-table"
 version = "0.1.0"
+source = "git+https://github.com/A-Disruption/advanced-table.git#08f5caf11db3d833f8e3505cd5371d8a58d21fa9"
 dependencies = [
  "iced",
 ]
@@ -1620,6 +1621,7 @@ dependencies = [
 [[package]]
 name = "iced-native-frame"
 version = "0.1.0"
+source = "git+https://github.com/A-Disruption/iced-window-decorations.git#2970aa15bbdc47876b952184641eab4d7e2d0038"
 dependencies = [
  "iced",
  "windows-sys 0.101.0",
@@ -1728,6 +1730,7 @@ dependencies = [
 [[package]]
 name = "iced_lucide"
 version = "0.2.0"
+source = "git+https://github.com/A-Disruption/iced_lucide.git#49d2c819030e0717a25da36bd9d3f93fc09aad02"
 dependencies = [
  "lzma-rs",
  "serde",
@@ -1795,6 +1798,7 @@ dependencies = [
 [[package]]
 name = "iced_split"
 version = "0.2.0-dev"
+source = "git+https://github.com/A-Disruption/iced_split.git#77cfd8c27af2b9ebf4a9c80cecb36d732f31c85a"
 dependencies = [
  "iced",
 ]
@@ -4205,6 +4209,7 @@ dependencies = [
 [[package]]
 name = "tree_sitter_highlighter"
 version = "0.1.0"
+source = "git+https://github.com/A-Disruption/tree_sitter_highlighter?branch=master#e354815ce633b298cb40003911d494bf479b23f0"
 dependencies = [
  "anyhow",
  "iced",
@@ -4803,6 +4808,7 @@ dependencies = [
 [[package]]
 name = "widgets"
 version = "0.1.0"
+source = "git+https://github.com/A-Disruption/widgets.git#e2673988cc435a5c4907cf9fc22ffc687897a4ab"
 dependencies = [
  "chrono",
  "iced",

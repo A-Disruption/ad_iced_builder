@@ -17,10 +17,12 @@ iced = { version = "0.15.0-dev", features = [
 iced_runtime = { version = "0.15.0-dev" }
 # Fork of edwloef/iced_split, ported to iced master (upstream is pinned to
 # iced_core 0.14 and only exists at 0.1.0).
-iced_split = { path = "C:/Rust Projects/iced_split" }
-#iced_split = { git = "https://github.com/A-Disruption/iced_split.git" }
+#iced_split = { path = "C:/Rust Projects/iced_split" }
+iced_split = { git = "https://github.com/A-Disruption/iced_split.git" }
 
-widgets = { path = "C:/Rust Projects/widgets", features = [
+# For local work on widgets, swap the `git = ...` below for
+# `path = "C:/Rust Projects/widgets"`.
+widgets = { git = "https://github.com/A-Disruption/widgets.git", features = [
     "collapsible",
     "tree",
     "color_picker_two",
@@ -33,31 +35,31 @@ widgets = { path = "C:/Rust Projects/widgets", features = [
     # this crate has a style picker.
     "m3_theme",
 ] }
-#widgets = { git = "https://github.com/A-Disruption/widgets.git", features = ["collapsible", "tree", "color_picker_two", "menu", "popover", "layer", "toast", "date_picker"] }
 
-advanced-table = { path = "C:/Rust Projects/advanced-table" }
-#advanced-table = { git = "https://github.com/A-Disruption/advanced-table.git" }
+#advanced-table = { path = "C:/Rust Projects/advanced-table" }
+advanced-table = { git = "https://github.com/A-Disruption/advanced-table.git" }
 
-iced-native-frame = { path = "C:/Rust Projects/iced-window-decorations" }
-#iced-native-frame = { git = "https://github.com/A-Disruption/iced-window-decorations.git" }
+#iced-native-frame = { path = "C:/Rust Projects/iced-window-decorations" }
+iced-native-frame = { git = "https://github.com/A-Disruption/iced-window-decorations.git" }
 
 # The node-graph widget behind the action editor. Ported to iced master; the
 # upstream targets 0.14.
 iced_nodegraph = { path = "C:/Rust Projects/iced_nodegraph/iced_nodegraph" }
 #iced_nodegraph = { git = "https://github.com/A-Disruption/iced_nodegraph.git" }
 
-iced_lucide = { path = "C:/Users/ktwinam/Documents/GitHub/iced_lucide", features = ["all"] }
-#iced_lucide = { git = "https://github.com/A-Disruption/iced_lucide.git", features = ["all"] }
+#iced_lucide = { path = "C:/Users/ktwinam/Documents/GitHub/iced_lucide", features = ["all"] }
+iced_lucide = { git = "https://github.com/A-Disruption/iced_lucide.git", features = ["all"] }
 
 uuid = { version = "1.21.0", features = ["v4", "serde"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.149"
 rfd = "0.17"
-tree_sitter_highlighter = { path = "C:/Rust Projects/tree_sitter_highlighter" }
-#tree_sitter_highlighter = { git = "https://github.com/A-Disruption/tree_sitter_highlighter", branch = "master" }
+#tree_sitter_highlighter = { path = "C:/Rust Projects/tree_sitter_highlighter" }
+tree_sitter_highlighter = { git = "https://github.com/A-Disruption/tree_sitter_highlighter", branch = "master" }
 
 [build-dependencies]
-iced_lucide = { path = "C:/Users/ktwinam/Documents/GitHub/iced_lucide", features = ["all"] }
+#iced_lucide = { path = "C:/Users/ktwinam/Documents/GitHub/iced_lucide", features = ["all"] }
+iced_lucide = { git = "https://github.com/A-Disruption/iced_lucide.git", features = ["all"] }
 
 [features]
 default = []
