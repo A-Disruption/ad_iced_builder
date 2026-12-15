@@ -1743,6 +1743,7 @@ dependencies = [
 [[package]]
 name = "iced_nodegraph"
 version = "0.5.0-dev"
+source = "git+https://github.com/A-Disruption/iced_nodegraph.git?branch=port%2Ficed-master#946dc5491a6e043268c35c1e26dfc546d534e43f"
 dependencies = [
  "euclid",
  "iced_nodegraph_sdf",
@@ -1755,6 +1756,7 @@ dependencies = [
 [[package]]
 name = "iced_nodegraph_sdf"
 version = "0.5.0-dev"
+source = "git+https://github.com/A-Disruption/iced_nodegraph.git?branch=port%2Ficed-master#946dc5491a6e043268c35c1e26dfc546d534e43f"
 dependencies = [
  "encase",
  "glam 0.34.3",
