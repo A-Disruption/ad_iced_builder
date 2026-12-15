@@ -4,7 +4,8 @@ use iced::widget::{button, column, container, mouse_area, row, space, text, text
 use iced::{Alignment, Element, Length, Task, Theme, padding};
 use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
-use widgets::tree::{Branch, DropInfo, DropPosition, branch, tree_handle};
+use widgets::animation::Motion;
+use widgets::tree::{Branch, DropInfo, DropPosition, branch, tree};
 
 use crate::controls::*;
 use crate::data_structures::properties::messages::PropertyChange;
@@ -223,17 +224,18 @@ pub fn view<'a>(
 
     let root = branch(row_content(hierarchy, widget, picker, hovered))
         .block_dragging()
+        .label(display_name(widget))
         .with_children(children)
         .with_id(widget.id.0);
 
-    let mut tree = tree_handle(vec![root])
+    let mut tree = tree(vec![root])
         .expand_icon(icon::chevron_right())
         .collapse_icon(icon::chevron_down())
         // The tree's own floor used to be 32, which beat the row's height and
         // left every row taller than it asked to be.
         .line_height(ROW_HEIGHT)
         .indent(16.0)
-        .quick()
+        .motion(Motion::QUICK)
         .on_drop(Message::TreeMove)
         // Ask the hierarchy the same question the palette asks, so a drop the
         // move would reject is drawn as refused rather than silently doing
@@ -307,12 +309,7 @@ fn row_content<'a>(
     hovered: Option<WidgetId>,
 ) -> Element<'a, Message> {
     let is_named = !widget.properties.widget_name.is_empty();
-
-    let display_name = if is_named {
-        widget.properties.widget_name.as_str()
-    } else {
-        widget.name.as_str()
-    };
+    let display_name = display_name(widget);
 
     // A named widget's name hides its type, so say the type beside it. An
     // unnamed one is already called `Button`, and repeating that is noise.
@@ -392,6 +389,16 @@ fn row_content<'a>(
     .on_exit(Message::RowLeft(widget.id))
     .boxed()
 }
+/// The name a row shows: the widget's own name when it has one, else its type.
+/// The tree's type-ahead matches against it too.
+fn display_name(widget: &Widget) -> &str {
+    if widget.properties.widget_name.is_empty() {
+        widget.name.as_str()
+    } else {
+        widget.properties.widget_name.as_str()
+    }
+}
+
 fn build_tree_item<'a>(
     hierarchy: &'a WidgetHierarchy,
     widget: &'a Widget,
@@ -442,6 +449,7 @@ fn build_tree_item<'a>(
     );
 
     let mut branch = branch(row_content(hierarchy, widget, picker, hovered))
+        .label(display_name(widget))
         .with_id(widget.id.0)
         .with_children(children);
 
