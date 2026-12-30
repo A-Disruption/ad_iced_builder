@@ -1833,10 +1833,14 @@ fn build_pick_list_preview<'a>(
     let props = &widget.properties;
     let look = hierarchy.look(widget);
     let moon = hierarchy.looks().moon();
+    let linked = props.linked_table(type_system);
     let mut content = pick_list(
         props.picklist_selected.clone(),
         props.picklist_options(type_system),
-        ToString::to_string,
+        move |option: &String| match &linked {
+            Some(table) => crate::database::store::name_of(table, option),
+            None => option.clone(),
+        },
     )
     .on_select(move |selected| event(widget.id, current_view_id, "on_select", [Arg::Text(selected)]))
     .placeholder(&props.picklist_placeholder)
@@ -4009,6 +4013,10 @@ pub(crate) fn sample_value_for_type(
         FieldType::DateTime => format!("2026-01-{:02} 09:30:00", row_idx % 28 + 1),
         FieldType::Decimal => ["19.99", "4.50", "120.00"][row_idx % 3].to_string(),
         FieldType::Uuid => format!("{:08x}-…", row_idx + 1),
+        FieldType::Link(id) => type_system
+            .get_struct(*id)
+            .map(|def| format!("{} {}", def.name, row_idx + 1))
+            .unwrap_or_else(|| "?".to_string()),
         // The generated table shows how many there are, not what they are.
         FieldType::Vec(_) => format!("{} items", row_idx % 3 + 1),
         FieldType::Option(inner) => match row_idx % 3 {

@@ -244,7 +244,7 @@ impl<'a> CodeGeneratorV2<'a> {
             );
         }
 
-        let has_database = project.kept.iter().any(|kept| project.is_shown(kept.view));
+        let has_database = project.has_database();
         if has_database {
             files.insert("store.rs".to_string(), include_str!("database/store.rs").to_string());
             files.insert("database.rs".to_string(), self.database_code(&project));
@@ -349,11 +349,36 @@ impl<'a> CodeGeneratorV2<'a> {
         });
         let fields = lists.clone().map(|(list, of)| format!("    pub {list}: Vec<{of}>,\n"));
         let filled = lists.zip(&kept).map(|((list, of), kept)| {
-            let select = schema.table(kept.of).expect("it has a table").select();
+            let select = schema.read(schema.table(kept.of).expect("it has a table"));
             format!(
                 "                {list}: db.rows({select:?})?.iter().map({of}::from_row).collect(),\n"
             )
         });
+        let linked = types.linked();
+        let names: Vec<_> =
+            linked.iter().filter_map(|id| schema.table(*id)).map(|table| {
+                let (name, select) = (&table.name, table.select_names());
+                format!("                    ({name:?}, db.rows({select:?})?),\n")
+            })
+            .collect();
+        let (names_field, names_read, names_known) = match names.is_empty() {
+            true => ("", String::new(), ""),
+            false => (
+                "    /// What stands for the rows that something links to, by table.\n    \
+                 pub names: Vec<(&'static str, Vec<store::Row>)>,\n",
+                format!("                names: vec![\n{}                ],\n", names.concat()),
+                r#"
+/// Notes what stands for each row, for whatever links to it.
+pub fn know(names: Vec<(&'static str, Vec<store::Row>)>) {
+    for (table, rows) in names {
+        for row in rows {
+            store::name(table, row.text(0), row.text(1));
+        }
+    }
+}
+"#,
+            ),
+        };
         let create: String = schema.tables.iter().map(|table| table.create()).collect();
         let app = to_snake_case(&self.app_name);
         format!(
@@ -376,7 +401,7 @@ const UPDATES: &[&str] = &[r#"
 /// The lists as they are in the file.
 #[derive(Debug, Clone, Default)]
 pub struct Lists {{
-{}}}
+{}{names_field}}}
 
 /// Where the file is. `{}_DATABASE` can say otherwise.
 fn path() -> Option<PathBuf> {{
@@ -403,7 +428,7 @@ pub fn load() -> Task<Result<Lists, String>> {{
             db.open(Some(&path))?;
             db.update(UPDATES)?;
             Ok(Lists {{
-{}            }})
+{}{names_read}            }})
         }};
         let lists: Result<Lists, String> = read();
         if let Err(problem) = &lists {{
@@ -427,7 +452,7 @@ pub fn save() -> Task<Result<(), String>> {{
 pub fn finish() {{
     WORKER.wait();
 }}
-{}"##,
+{names_known}{}"##,
             fields.collect::<String>(),
             app.to_uppercase(),
             app.to_uppercase(),

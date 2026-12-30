@@ -100,7 +100,10 @@ fn change(now: &mut Schema, at: usize, wanted: &Table, sql: &mut String) {
                 "ALTER TABLE {name} ADD COLUMN {};\nUPDATE {name} SET {} = {};\n",
                 new.sql(),
                 quoted(&new.name),
-                converted(&quoted(&before), &old.kind, &new.kind, &instead),
+                match new.link {
+                    Some(_) => as_key(&quoted(&before), &new.kind, &instead),
+                    None => converted(&quoted(&before), &old.kind, &new.kind, &instead),
+                },
             );
             if old.kind.name_of_type() == new.kind.name_of_type() {
                 // Every value came along.
@@ -134,6 +137,11 @@ fn rename_column(table: &mut Table, at: usize, to: Option<&str>, sql: &mut Strin
         quoted(&new)
     );
     table.columns[at].name = new;
+}
+
+/// SQL for the key of a row as another kind of value.
+fn as_key(cell: &str, to: &Kind, instead: &str) -> String {
+    format!("coalesce(as_key({cell}, {}), {instead})", text_literal(&to.name()))
 }
 
 /// SQL for a cell as another kind of value.
@@ -221,6 +229,8 @@ fn make_again(now: &mut Schema, at: usize, wanted: &Table, sql: &mut String) {
             _ => text_literal(&new.kind.blank()),
         };
         match before {
+            // The same everywhere, so that what belongs to a row still does.
+            Some(before) if is_key => as_key(&quoted(&before.name), &new.kind, &instead),
             Some(before) => converted(&quoted(&before.name), &before.kind, &new.kind, &instead),
             None => instead,
         }

@@ -1478,6 +1478,11 @@ pub fn radio_controls<'a>(
 /// What a pick list says when its options are typed in.
 const OWN_OPTIONS: &str = "A list of its own";
 
+/// The rows of a table as something to choose from.
+fn rows_of(def: &crate::enum_builder::StructDef) -> String {
+    format!("Rows of {}", def.name)
+}
+
 pub fn picklist_controls<'a>(
     h: &'a WidgetHierarchy,
     widget_id: WidgetId,
@@ -1563,16 +1568,25 @@ pub fn picklist_controls<'a>(
             props
                 .referenced_enum
                 .and_then(|id| type_system.get_enum(id))
-                .map_or(OWN_OPTIONS.to_string(), |def| def.name.clone()),
+                .map(|def| def.name.clone())
+                .or(props.picklist_linked.and_then(|id| type_system.get_struct(id)).map(rows_of))
+                .unwrap_or(OWN_OPTIONS.to_string()),
             std::iter::once(OWN_OPTIONS.to_string())
                 .chain(type_system.enum_names())
+                .chain(type_system.linked().iter().filter_map(|id| type_system.get_struct(*id)).map(rows_of))
                 .collect::<Vec<_>>(),
             move |name| {
+                let linked = type_system.linked().into_iter().find(|id| {
+                    type_system.get_struct(*id).is_some_and(|def| rows_of(def) == name)
+                });
+                if let Some(id) = linked {
+                    return Message::PropertyChanged(widget_id, PropertyChange::PickListLinked(id));
+                }
                 let id = type_system.get_enum_by_name(&name).map(|def| def.id);
                 Message::PropertyChanged(widget_id, PropertyChange::PickListEnum(id))
             },
         ),
-        if props.referenced_enum.is_some() { nothing() } else { column![
+        if props.referenced_enum.is_some() || props.picklist_linked.is_some() { nothing() } else { column![
             text("Options").size(SECTION_SIZE),
             rule::horizontal(1),
             column(

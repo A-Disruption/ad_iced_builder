@@ -61,6 +61,7 @@ pub struct Node {
     rows_from: Option<(String, bool)>,
     /// The enum a pick list offers.
     choices_of: Option<Uuid>,
+    rows_to_choose: Option<Uuid>,
     children: Vec<Node>,
 }
 
@@ -82,6 +83,7 @@ impl Node {
             rows_of: None,
             rows_from: None,
             choices_of: None,
+            rows_to_choose: None,
             children: Vec::new(),
         }
     }
@@ -150,6 +152,12 @@ impl Node {
 
     pub fn choices_of(mut self, enum_id: Uuid) -> Self {
         self.choices_of = Some(enum_id);
+        self
+    }
+
+    /// Offers the rows of a struct that is kept in the database.
+    pub fn rows_to_choose(mut self, struct_id: Uuid) -> Self {
+        self.rows_to_choose = Some(struct_id);
         self
     }
 
@@ -255,6 +263,7 @@ impl Node {
             }
         }
         props.referenced_enum = self.choices_of;
+        props.picklist_linked = self.rows_to_choose;
 
         widget.design.role = self.role.map(|id| RoleId(id.to_string()));
         widget.design.lead = self.lead;

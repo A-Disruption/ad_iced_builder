@@ -42,6 +42,8 @@ pub enum FieldType {
     Uuid,
     CustomEnum(Uuid),
     CustomStruct(Uuid),
+    /// One of the rows of a struct that is kept in the database, by its key.
+    Link(Uuid),
     Option(Box<FieldType>),
     Vec(Box<FieldType>),
     /// A type an old project named that it does not have.
@@ -87,6 +89,7 @@ impl FieldType {
             Self::CustomStruct(id) => types
                 .get_struct(*id)
                 .map_or_else(|| "UnknownStruct".to_string(), |def| def.name.clone()),
+            Self::Link(id) => types.key_type(*id).rust_type(types),
             Self::Option(inner) => format!("Option<{}>", inner.rust_type(types)),
             Self::Vec(inner) => format!("Vec<{}>", inner.rust_type(types)),
             Self::Missing(name) => name.clone(),
@@ -112,6 +115,7 @@ impl FieldType {
                 .get_struct(*id)
                 .map(|def| format!("{}::new()", def.name))
                 .unwrap_or_else(|| "Default::default()".to_string()),
+            Self::Link(id) => types.key_type(*id).default_value(types),
             Self::Option(_) => "None".to_string(),
             Self::Vec(_) => "Vec::new()".to_string(),
             Self::Missing(name) => format!("{name}::new()"),
@@ -120,12 +124,16 @@ impl FieldType {
 
     /// Rust that turns `value`, a place holding this type, into a `String` to
     /// show.
-    pub fn text_expr(&self, value: &str) -> String {
+    pub fn text_expr(&self, value: &str, types: &TypeSystem) -> String {
         match self {
+            Self::Link(id) => {
+                let table = crate::database::name_of_table(*id, types);
+                format!("crate::store::name_of(\"{table}\", &{value}.to_string())")
+            }
             Self::String => format!("{value}.clone()"),
             Self::Option(inner) => format!(
                 "{value}.as_ref().map(|value| {}).unwrap_or_default()",
-                inner.text_expr("value")
+                inner.text_expr("value", types)
             ),
             Self::Vec(_) => format!("format!(\"{{}} items\", {value}.len())"),
             _ => format!("{value}.to_string()"),
@@ -133,10 +141,10 @@ impl FieldType {
     }
 
     /// Rust for what `text` is given to show `value`.
-    pub fn shown_expr(&self, value: &str) -> String {
+    pub fn shown_expr(&self, value: &str, types: &TypeSystem) -> String {
         match self {
             Self::String => format!("&{value}"),
-            _ => self.text_expr(value),
+            _ => self.text_expr(value, types),
         }
     }
 
@@ -149,6 +157,10 @@ impl FieldType {
             Self::DateTime => "Date and time".to_string(),
             Self::Decimal => "Decimal".to_string(),
             Self::Uuid => "UUID".to_string(),
+            Self::Link(id) => {
+                let name = types.get_struct(*id).map_or("nothing", |def| def.name.as_str());
+                format!("Link to {name}")
+            }
             Self::Option(inner) => format!("{}, optional", inner.label(types)),
             Self::Vec(inner) => format!("List of {}", inner.label(types)),
             Self::Missing(name) => format!("{name} (missing)"),
@@ -182,6 +194,15 @@ impl FieldType {
         }
     }
 
+    /// The type the user made that this one has to do with, a link to its rows
+    /// included.
+    pub fn about(&self) -> Option<TypeId> {
+        match self.base() {
+            Self::Link(id) => Some(TypeId::Struct(*id)),
+            _ => self.custom(),
+        }
+    }
+
     /// The type the user made that is stored right inside this one.
     ///
     /// A list keeps its items elsewhere, so a type may hold a list of itself.
@@ -199,6 +220,8 @@ impl FieldType {
         let mut choices = Self::PRIMITIVES.to_vec();
         choices.extend(types.all_enums().iter().map(|def| Self::CustomEnum(def.id)));
         choices.extend(types.all_structs().iter().map(|def| Self::CustomStruct(def.id)));
+        let kept = types.all_structs().into_iter().filter(|def| def.table.is_some());
+        choices.extend(kept.map(|def| Self::Link(def.id)));
         choices
     }
 }
@@ -314,6 +337,10 @@ pub struct StructDef {
 pub struct TableDef {
     /// The field that tells the rows apart.
     pub key: Uuid,
+    /// The field that stands for a row wherever it is linked to. Without one
+    /// it is the first text.
+    #[serde(default)]
+    pub shown: Option<Uuid>,
 }
 
 /// What a list of fields belongs to.
@@ -628,8 +655,23 @@ impl TypeSystem {
                 id
             }
         };
-        def.table = Some(TableDef { key });
+        def.table = Some(TableDef { key, shown: None });
         Ok(())
+    }
+
+    /// What the rows of a struct are told apart by.
+    pub fn key_type(&self, id: Uuid) -> &FieldType {
+        let key = self.get_struct(id).and_then(crate::database::key);
+        key.map_or(&FieldType::Uuid, |key| &key.field_type)
+    }
+
+    /// The structs whose rows something links to.
+    pub fn linked(&self) -> std::collections::BTreeSet<Uuid> {
+        let links = self.field_types().filter_map(|ty| match ty.base() {
+            FieldType::Link(id) => Some(*id),
+            _ => None,
+        });
+        links.filter(|id| self.get_struct(*id).and_then(crate::database::key).is_some()).collect()
     }
 
     pub fn get_struct(&self, struct_id: Uuid) -> Option<&StructDef> {

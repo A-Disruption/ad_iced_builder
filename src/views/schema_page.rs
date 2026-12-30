@@ -848,6 +848,30 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
                     .to_string(),
             };
             content = content.push(text(words).size(12).style(text::secondary).boxed());
+            if types.linked().contains(&struct_id)
+                && let Some(def) = types.get_struct(struct_id)
+            {
+                let can = |field: &&crate::enum_builder::FieldDef| {
+                    crate::database::can_be_shown(&field.field_type)
+                };
+                let names: Vec<_> =
+                    def.fields.iter().filter(can).map(|field| field.name.clone()).collect();
+                let shown = crate::database::shown(def).map(|field| field.name.clone());
+                let choose = pick_list(shown, names, String::clone)
+                    .on_select(move |name| {
+                        let field = def.fields.iter().find(|field| field.name == name);
+                        let id = field.map(|field| field.id).unwrap_or_default();
+                        Message::Edit(Edit::ShownAs(struct_id, id))
+                    })
+                    .text_size(12)
+                    .width(Fill);
+                content = content.push(
+                    row![text("A link to it shows").size(12), choose]
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .boxed(),
+                );
+            }
         }
         let shapes = Shape::ALL.map(|shape| {
             button(text(shape.label()).size(12))

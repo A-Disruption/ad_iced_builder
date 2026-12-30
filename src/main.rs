@@ -3324,6 +3324,28 @@ mod tests {
                 rows_message(&mut app, Rows::Cell(2, Some("a lot".into())));
                 rows_message(&mut app, Rows::Save);
             }
+            "rows_link" => {
+                let order = struct_id(&app, "Order").type_id().unwrap().uuid();
+                let types = &mut app.type_system;
+                let customer = types.add_struct("Customer".into()).unwrap();
+                types.add_struct_field(customer, "name".into(), enum_builder::FieldType::String).unwrap();
+                types.keep(customer, true).unwrap();
+                let link = enum_builder::FieldType::Link(customer);
+                types.add_struct_field(order, "buyer".into(), link).unwrap();
+                app.regenerate_code();
+                rows_message(&mut app, Rows::Table(customer));
+                rows_message(&mut app, Rows::New);
+                rows_message(&mut app, Rows::Cell(1, Some("Bee Ltd".into())));
+                rows_message(&mut app, Rows::Save);
+                rows_message(&mut app, Rows::Table(order));
+                rows_message(&mut app, Rows::Pick(1));
+                let table = app.rows_page.table().unwrap();
+                let at = table.columns.iter().position(|column| column.name == "buyer").unwrap();
+                let key = app.rows_page.first_key(customer);
+                rows_message(&mut app, Rows::Cell(at, Some(key)));
+                rows_message(&mut app, Rows::Save);
+                rows_message(&mut app, Rows::Pick(1));
+            }
             "rows_reset" => {
                 rows_message(&mut app, Rows::Ask(Some(views::rows_page::Ask::Reset)));
             }

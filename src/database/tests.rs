@@ -164,7 +164,9 @@ fn another_key_makes_the_table_again() {
     let (mut all, order, [id, ..]) = orders();
     all.types.set_field_type(FieldOwner::Struct(order), id, FieldType::I64).unwrap();
     all.follow();
-    assert_eq!(all.rows("SELECT id, customer FROM orders"), ["1|Ann", "2|O'Brien"]);
+    let rows = all.rows("SELECT id, customer FROM orders");
+    let number = |row: &String| row.split('|').next().unwrap().parse::<u32>().unwrap();
+    assert!(rows.len() == 2 && number(&rows[0]) != number(&rows[1]), "{rows:?}");
     assert_eq!(all.rows("SELECT id, customer FROM old_orders"), ["a|Ann", "b|O'Brien"]);
     all.types.set_field_type(FieldOwner::Struct(order), id, FieldType::Uuid).unwrap();
     all.follow();
@@ -272,10 +274,10 @@ fn a_database_from_elsewhere_is_copied_in() {
              INSERT INTO Customers VALUES (3, 'Ann', 'a', 1, '1990-05-04', x'00'), \
                  (5, 'O''Brien', NULL, 0, '1991-01-02', NULL);
              CREATE TABLE order_lines (order_no INT, line INT, price NUMERIC, at TEXT, code TEXT, \
-                 PRIMARY KEY (order_no, line));
+                 whose INT REFERENCES customers, PRIMARY KEY (order_no, line));
              INSERT INTO order_lines VALUES \
-                 (1, 1, 2.5, '2026-01-02 10:00:00', '6f1c2a34-0000-4000-8000-000000000001'), \
-                 (1, 2, 3, '2026-01-03 11:30:00', '6f1c2a34-0000-4000-8000-000000000002');
+                 (1, 1, 2.5, '2026-01-02 10:00:00', '6f1c2a34-0000-4000-8000-000000000001', 5), \
+                 (1, 2, 3, '2026-01-03 11:30:00', '6f1c2a34-0000-4000-8000-000000000002', NULL);
              CREATE TABLE empty_ones (id TEXT PRIMARY KEY, n INT);",
         )
         .unwrap();
@@ -302,7 +304,7 @@ fn a_database_from_elsewhere_is_copied_in() {
             "Customer by customer_id: customer_id: i64, full_name: Text, type_value: Text, optional, \
              vip: Yes/no, born: Date",
             "OrderLine by id: id: i64, order_no: i64, line: i64, price: Decimal, at: Date and time, \
-             code: UUID",
+             code: UUID, whose: Link to Customer, optional",
             "EmptyOne2 by id: id: Text, n: i64",
         ]
     );
@@ -320,4 +322,61 @@ fn a_database_from_elsewhere_is_copied_in() {
     assert_eq!(shown.rows[1].text(4), "2026-01-03T11:30:00");
     drop(database);
     let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn what_belongs_to_a_row_goes_along_with_its_key() {
+    let mut types = TypeSystem::new();
+    let line = types.add_struct("Line".into()).unwrap();
+    types.add_struct_field(line, "what".into(), FieldType::String).unwrap();
+    let order = types.add_struct("BigOrder".into()).unwrap();
+    let id = types.add_struct_field(order, "id".into(), FieldType::Uuid).unwrap();
+    let list = FieldType::Vec(Box::new(FieldType::CustomStruct(line)));
+    let lines = types.add_struct_field(order, "lines".into(), list).unwrap();
+    types.keep(order, true).unwrap();
+    let bill = types.add_struct("Bill".into()).unwrap();
+    let of = types.add_struct_field(bill, "of".into(), FieldType::Link(order)).unwrap();
+    types.keep(bill, true).unwrap();
+    let mut all = Changing::new(types);
+    let put = "INSERT INTO big_orders VALUES ('a'), ('b'); \
+               INSERT INTO big_order_lines VALUES ('a', 0, 'x'), ('b', 1, 'z'), ('b', 0, 'y'); \
+               INSERT INTO bills VALUES ('one', 'b')";
+    all.db.connection().unwrap().execute_batch(put).unwrap();
+
+    let look = |all: &mut Changing| {
+        let schema = Schema::of(&all.types);
+        let (orders, bills) = (schema.table(order).unwrap(), schema.table(bill).unwrap());
+        let whole = all.rows(&schema.read(orders));
+        let lines: Vec<_> = whole.iter().map(|row| row.split_once('|').unwrap().1).collect();
+        assert_eq!(
+            lines,
+            [
+                r#"{"value":"1","value.0":"","value.0.what":"x"}"#,
+                r#"{"value":"2","value.0":"","value.0.what":"y","value.1":"","value.1.what":"z"}"#
+            ]
+        );
+        // The bill is still for the second order.
+        let key = whole[1].split_once('|').unwrap().0.to_string();
+        assert_eq!(all.rows(&bills.select())[0].split_once('|').unwrap().1, key);
+        key
+    };
+    look(&mut all);
+    for ty in [FieldType::I64, FieldType::String, FieldType::Uuid] {
+        all.types.set_field_type(FieldOwner::Struct(order), id, ty.clone()).unwrap();
+        all.follow();
+        let key = look(&mut all);
+        assert_eq!(ty == FieldType::Uuid, Uuid::parse_str(&key).is_ok(), "{key}");
+    }
+    let owner = FieldOwner::Struct(order);
+    all.types.rename(TypeId::Struct(order), "Purchase".into()).unwrap();
+    all.types.rename_field(owner, lines, "rows".into()).unwrap();
+    all.follow();
+    look(&mut all);
+    let before = all.types.clone();
+    all.types.remove_field(owner, lines).unwrap();
+    all.follow();
+    all.types = before;
+    all.follow();
+    look(&mut all);
+    let _ = of;
 }

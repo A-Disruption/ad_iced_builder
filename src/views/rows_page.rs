@@ -81,6 +81,18 @@ impl State {
         self.schema.table(self.table?)
     }
 
+    #[cfg(test)]
+    pub fn first_key(&self, of: Uuid) -> String {
+        self.shown.names.iter().find(|(other, _)| *other == of).unwrap().1[0].0.clone()
+    }
+
+    /// What stands for a row of a struct.
+    fn name_of(&self, of: Uuid, key: &str) -> String {
+        let names = self.shown.names.iter().find(|(other, _)| *other == of);
+        let name = names.and_then(|(_, names)| names.iter().find(|(other, _)| other == key));
+        name.map_or_else(|| format!("(missing) {key}"), |(_, name)| name.clone())
+    }
+
     /// Takes the tables the project has now, and the rows of the one that is
     /// open.
     pub fn follow(&mut self, schema: Schema) {
@@ -146,6 +158,10 @@ impl State {
                 return Some(Action::Show);
             }
             Message::Pick(at) => {
+                // The rows of a list are changed with the row that has it.
+                if self.table()?.owner.is_some() {
+                    return None;
+                }
                 let row = self.shown.rows.get(at)?;
                 let key = row.0.get(key_place(self.table()?)).cloned().flatten();
                 self.draft = Some(Draft { key, cells: row.0.clone(), problem: None });
@@ -186,8 +202,9 @@ impl State {
             Message::Ask(asking) => self.asking = asking,
             Message::Delete => {
                 let key = self.draft.as_ref()?.key.clone()?;
-                let sql = self.table()?.delete();
-                return Some(Action::Change(vec![Change { sql, values: vec![Some(key)] }]));
+                let all = self.schema.delete(self.table()?).into_iter();
+                let one = |sql| Change { sql, values: vec![Some(key.clone())] };
+                return Some(Action::Change(all.map(one).collect()));
             }
             Message::Reset => {
                 self.draft = None;
@@ -332,7 +349,7 @@ pub fn view<'a>(state: &'a State, has_starting: bool) -> Element<'a, Message> {
     let tables = crate::controls::scroll_y(column(tables).spacing(2).padding(8));
 
     let draft = state.draft.iter().flat_map(|draft| {
-        [rule::vertical(1).boxed(), editor(table, draft, state.asking)]
+        [rule::vertical(1).boxed(), editor(state, table, draft)]
     });
     let halves = row![
         container(tables).width(200).height(Fill),
@@ -382,7 +399,10 @@ fn grid<'a>(state: &'a State, table: &'a Table) -> Element<'a, Message> {
     let key = key_place(table);
     for (at, one) in state.shown.rows.iter().enumerate() {
         let cells = one.0.iter().zip(&table.columns).map(|(cell, column)| {
-            let mut words = readable(cell, &column.kind).replace('\n', " ");
+            let mut words = match (cell, column.link) {
+                (Some(key), Some(link)) => state.name_of(link, key),
+                _ => readable(cell, &column.kind).replace('\n', " "),
+            };
             if column.kind == Kind::Uuid && words.len() == 36 {
                 words = format!("{}…", &words[..8]);
             }
@@ -410,10 +430,18 @@ fn grid<'a>(state: &'a State, table: &'a Table) -> Element<'a, Message> {
     let turn = |icon: iced::widget::Text<'a>, to: Option<usize>| {
         button(icon.size(14)).style(button::text).on_press_maybe(to.map(Message::Page))
     };
-    let foot = row![
-        button(row![icon::plus().size(13), text("Add row").size(13)].spacing(6))
+    let add: Element<'a, Message> = match table.owner.and_then(|id| state.schema.table(id)) {
+        None => button(row![icon::plus().size(13), text("Add row").size(13)].spacing(6))
             .style(button::secondary)
-            .on_press(Message::New),
+            .on_press(Message::New)
+            .boxed(),
+        Some(owner) => text(format!("These are part of the rows of {}, and are changed in the preview", owner.name))
+            .size(12)
+            .style(text::secondary)
+            .boxed(),
+    };
+    let foot = row![
+        add,
         space::horizontal(),
         text(words).size(12).style(text::secondary),
         turn(icon::chevron_left(), state.page.checked_sub(1)),
@@ -436,13 +464,34 @@ fn grid<'a>(state: &'a State, table: &'a Table) -> Element<'a, Message> {
     .boxed()
 }
 
-fn editor<'a>(table: &'a Table, draft: &'a Draft, asking: Option<Ask>) -> Element<'a, Message> {
+fn editor<'a>(state: &'a State, table: &'a Table, draft: &'a Draft) -> Element<'a, Message> {
+    let asking = state.asking;
     let mut fields = column![].spacing(10);
     for (at, column) in table.columns.iter().enumerate() {
         let cell = &draft.cells[at];
         let is_key = column.id == table.key;
+        // The rows it links to, by name. Two can have the same one.
+        if let Some(link) = column.link {
+            let names = state.shown.names.iter().find(|(of, _)| *of == link);
+            let keys = names.into_iter().flat_map(|(_, names)| names).map(|(key, _)| key.clone());
+            let nothing = column.optional.then(String::new);
+            let chosen = cell.clone().or(nothing.clone());
+            let list = pick_list(
+                chosen,
+                nothing.into_iter().chain(keys).collect::<Vec<_>>(),
+                move |key: &String| match key.as_str() {
+                    "" => NOTHING.to_string(),
+                    key => state.name_of(link, key),
+                },
+            )
+            .on_select(move |key| Message::Cell(at, Some(key)))
+            .text_size(13)
+            .width(Fill);
+            fields = fields.push(column![text(&column.name).size(12), list].spacing(4).boxed());
+            continue;
+        }
         let entry: Element<'a, Message> = match &column.kind {
-            Kind::Uuid | Kind::Whole if is_key => {
+            Kind::Uuid | Kind::Whole | Kind::Text if is_key && (draft.key.is_some() || column.kind != Kind::Text) => {
                 let words = cell.as_deref().unwrap_or("The next number");
                 text(words).size(12).font(Font::MONOSPACE).style(text::secondary).boxed()
             }

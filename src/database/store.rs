@@ -9,11 +9,12 @@
 
 use iced::Task;
 use iced::futures::channel::oneshot;
-use rusqlite::functions::FunctionFlags;
+use rusqlite::functions::{Aggregate, Context, FunctionFlags};
 use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
 use serde_json::Map;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::mpsc;
 
@@ -37,6 +38,50 @@ pub fn change(sql: &str, values: Vec<Option<String>>) {
 /// Takes what changed.
 pub fn changes() -> Vec<Change> {
     CHANGES.take()
+}
+
+thread_local! {
+    /// What stands for the rows that something links to, by table and key.
+    static NAMES: RefCell<BTreeMap<String, BTreeMap<String, String>>> =
+        const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Notes what stands for a row.
+pub fn name(table: &str, key: String, shown: String) {
+    NAMES.with_borrow_mut(|all| all.entry(table.to_string()).or_default().insert(key, shown));
+}
+
+pub fn unname(table: &str, key: &str) {
+    NAMES.with_borrow_mut(|all| all.get_mut(table).map(|names| names.remove(key)));
+}
+
+/// Forgets the names of all rows of a table.
+pub fn forget(table: &str) {
+    NAMES.with_borrow_mut(|all| all.remove(table));
+}
+
+pub fn has_name(table: &str, key: &str) -> bool {
+    NAMES.with_borrow(|all| all.get(table).is_some_and(|names| names.contains_key(key)))
+}
+
+/// What stands for the row with this key. A link that nobody has chosen yet
+/// has none.
+pub fn name_of(table: &str, key: &str) -> String {
+    let is_blank = key.chars().all(|c| c == '0' || c == '-');
+    NAMES.with_borrow(|all| match all.get(table).and_then(|names| names.get(key)) {
+        Some(name) => name.clone(),
+        None if is_blank => String::new(),
+        None => "(missing)".to_string(),
+    })
+}
+
+/// The keys of the rows there are to link to, sorted by what stands for them.
+pub fn keys(table: &str) -> Vec<String> {
+    NAMES.with_borrow(|all| {
+        let mut rows: Vec<_> = all.get(table).into_iter().flatten().collect();
+        rows.sort_by_cached_key(|(key, name)| (name.to_lowercase(), (*key).clone()));
+        rows.into_iter().map(|(key, _)| key.clone()).collect()
+    })
 }
 
 /// One row of a table.
@@ -260,11 +305,102 @@ fn add_functions(connection: &Connection) -> rusqlite::Result<()> {
         let (kind, instead) = (given.get::<String>(1)?, written(given.get(2)?));
         Ok(written(given.get::<Value>(0)?).and_then(|text| read_as(&text, &kind)).or(instead))
     })?;
+    connection.create_scalar_function("as_key", 2, pure, |given| {
+        let kind = given.get::<String>(1)?;
+        Ok(written(given.get(0)?).map(|key| as_key(&key, &kind)))
+    })?;
+    connection.create_scalar_function("inside", 3, pure, |given| {
+        let (cell, place) = (given.get::<String>(0)?, given.get::<String>(1)?);
+        Ok(inside(&cell, &place, given.get(2)?))
+    })?;
+    connection.create_aggregate_function("pack_list", -1, pure, PackList)?;
     connection.create_scalar_function("rename_inside", 2, pure, |given| {
         let names = given.get::<String>(1)?;
         let text = given.get::<Option<String>>(0)?;
         Ok(text.map(|text| rename_inside(&text, &names)))
     })
+}
+
+/// A key as another kind of value. What cannot be read as one still becomes
+/// the same one every time, so that whatever has it goes on belonging together.
+pub fn as_key(key: &str, kind: &str) -> String {
+    if let Some(key) = read_as(key, kind) {
+        return key;
+    }
+    let (mut high, mut low) = (0xcbf2_9ce4_8422_2325_u64, 0x9e37_79b9_7f4a_7c15_u64);
+    for byte in key.bytes() {
+        high = (high ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        low = (low.rotate_left(5) ^ high).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    match kind {
+        "whole" => (high >> 34).max(1).to_string(),
+        "uuid" => format!(
+            "{:08x}-{:04x}-4{:03x}-a{:03x}-{:012x}",
+            high >> 32,
+            (high >> 16) & 0xffff,
+            high & 0xfff,
+            low >> 52,
+            low & 0xffff_ffff_ffff
+        ),
+        _ => key.to_string(),
+    }
+}
+
+/// A piece of a packed value: one of the values in it, or with `packed` all
+/// that is under that name, as a packed value of its own.
+fn inside(cell: &str, place: &str, packed: bool) -> Option<String> {
+    let all = Packed::read(cell.to_string());
+    if !all.has(place) {
+        return None;
+    }
+    if !packed {
+        return Some(all.get(place));
+    }
+    let its = all.0.into_iter().filter_map(|(name, value)| {
+        let rest = name.strip_prefix(place)?;
+        (rest.is_empty() || rest.starts_with('.')).then(|| (format!("value{rest}"), value))
+    });
+    Some(Packed(its.collect()).text())
+}
+
+/// Makes the rows of a list one packed value. It is given the names of the
+/// columns, with a `*` before those that are packed, and then the cells.
+struct PackList;
+
+impl Aggregate<(usize, Packed), String> for PackList {
+    fn init(&self, _: &mut Context<'_>) -> rusqlite::Result<(usize, Packed)> {
+        Ok((0, Packed::new()))
+    }
+
+    fn step(&self, row: &mut Context<'_>, all: &mut (usize, Packed)) -> rusqlite::Result<()> {
+        let names = row.get::<String>(0)?;
+        let item = format!("value.{}", all.0);
+        all.0 += 1;
+        all.1.put(&item, String::new());
+        for (at, name) in names.split(',').enumerate().take(row.len() - 1) {
+            let Some(cell) = written(row.get(at + 1)?) else { continue };
+            match name.strip_prefix('*') {
+                None => all.1.put(&format!("{item}.{name}"), cell),
+                Some(name) => {
+                    for (place, value) in Packed::read(cell).0 {
+                        let rest = place.strip_prefix("value").unwrap_or_default();
+                        all.1.0.insert(format!("{item}.{name}{rest}"), value);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn finalize(
+        &self,
+        _: &mut Context<'_>,
+        all: Option<(usize, Packed)>,
+    ) -> rusqlite::Result<String> {
+        let (count, mut all) = all.unwrap_or_default();
+        all.put("value", count.to_string());
+        Ok(all.text())
+    }
 }
 
 /// A text as another kind of value, if it can be read as one.

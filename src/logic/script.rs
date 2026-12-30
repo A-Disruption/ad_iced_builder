@@ -66,6 +66,8 @@ pub struct Program {
     pub touches: HashMap<String, BTreeSet<usize>>,
     /// How the lists that are kept in the database are asked for.
     pub kept: Vec<String>,
+    /// The tables the last of those have the names of the rows from.
+    pub named: Vec<String>,
     /// The tables that go with this script.
     pub schema: Schema,
     /// The pages the window can show, by their variants of `View`.
@@ -288,11 +290,12 @@ impl CodeGeneratorV2<'_> {
             bodies.push(&format!("{place}: {}::{}::new().0,", view.module, view.struct_name));
         }
         // With a database, it only begins once the rows are there.
-        let begins = if project.kept.is_empty() { "begin(&mut run); " } else { "" };
+        let has_database = !project.kept.is_empty() || !types.linked().is_empty();
+        let begins = if !has_database { "begin(&mut run); " } else { "" };
         bodies.push(&format!("}}; {begins}run }}"));
         let shape = bodies.text.clone();
 
-        if !project.kept.is_empty() {
+        if has_database {
             bodies.push("mod database {\nuse crate::types::*;");
             bodies.push(&database::rust(types));
             bodies.push("}");
@@ -316,12 +319,13 @@ impl CodeGeneratorV2<'_> {
             bodies.push(&format!("{app}.{}", method.call()));
         }
         bodies.push("}");
-        let schema = match project.kept.is_empty() {
-            true => Schema::default(),
-            false => Schema::of(types),
+        let schema = match has_database {
+            true => Schema::of(types),
+            false => Schema::default(),
         };
         let mut kept = Vec::new();
-        if !project.kept.is_empty() {
+        let mut named = Vec::new();
+        if has_database {
             bodies.push("fn loaded(run: &mut Run) {\nuse crate::types::*;");
             for list in &project.kept {
                 let name = &types.get_struct(list.of).expect("it is kept").name;
@@ -332,7 +336,11 @@ impl CodeGeneratorV2<'_> {
                      for added in {place}.clone() {{ rows.push(added); }}\n{place} = rows; }}",
                     kept.len()
                 ));
-                kept.push(schema.table(list.of).expect("it has a table").select());
+                kept.push(schema.read(schema.table(list.of).expect("it has a table")));
+            }
+            for table in types.linked().iter().filter_map(|id| schema.table(*id)) {
+                kept.push(table.select_names());
+                named.push(table.name.clone());
             }
             bodies.push("begin(run);\n}");
         }
@@ -441,6 +449,7 @@ impl CodeGeneratorV2<'_> {
             flows,
             touches,
             kept,
+            named,
             schema,
             pages,
             notes,
@@ -662,7 +671,9 @@ fn write_reads(
         if let Err(why) = check::formula(code) {
             notes.push((origin, why));
         } else if !without.contains(&origin) {
-            let name = key.starts_with("rows ").then(|| format!("read_{}", reads.len()));
+            // What stands for a row can change without the list that links to it.
+            let is_long = key.starts_with("rows ") && !text.contains("store::name_of(");
+            let name = is_long.then(|| format!("read_{}", reads.len()));
             match &name {
                 Some(name) => alone.push_from(
                     Some(origin),

@@ -65,6 +65,11 @@ pub fn exports() -> Exports {
         .add::<store_give>()
         .add::<store_give_nothing>()
         .add::<store_change>()
+        .add::<store_name>()
+        .add::<store_unname>()
+        .add::<store_forget>()
+        .add::<store_has_name>()
+        .add::<store_name_of>()
         .add::<pack_put>()
         .add::<pack_has>()
         .add::<pack_get>();
@@ -134,6 +139,31 @@ pub fn store_change(sql: String) {
 }
 
 #[rawr_runtime::export]
+pub fn store_name(table: String, key: String, shown: String) {
+    store::name(&table, key, shown);
+}
+
+#[rawr_runtime::export]
+pub fn store_unname(table: String, key: String) {
+    store::unname(&table, &key);
+}
+
+#[rawr_runtime::export]
+pub fn store_forget(table: String) {
+    store::forget(&table);
+}
+
+#[rawr_runtime::export]
+pub fn store_has_name(table: String, key: String) -> bool {
+    store::has_name(&table, &key)
+}
+
+#[rawr_runtime::export]
+pub fn store_name_of(table: String, key: String) -> String {
+    store::name_of(&table, &key)
+}
+
+#[rawr_runtime::export]
 pub fn pack_put(all: String, name: String, value: String) -> String {
     let mut all = Packed::read(all);
     all.put(&name, value);
@@ -167,6 +197,11 @@ mod store {
         }
         native::store_change(sql.to_string());
     }
+    pub fn name(table: &str, key: String, shown: String) { native::store_name(table.to_string(), key, shown); }
+    pub fn unname(table: &str, key: &str) { native::store_unname(table.to_string(), key.to_string()); }
+    pub fn forget(table: &str) { native::store_forget(table.to_string()); }
+    pub fn has_name(table: &str, key: &str) -> bool { native::store_has_name(table.to_string(), key.to_string()) }
+    pub fn name_of(table: &str, key: &str) -> String { native::store_name_of(table.to_string(), key.to_string()) }
     pub struct Packed { all: String }
     impl Packed {
         pub fn new() -> Packed { Packed { all: "{}".to_string() } }

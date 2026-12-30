@@ -57,6 +57,9 @@ impl std::fmt::Debug for Starting {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shown {
     pub rows: Vec<Row>,
+    /// What stands for the rows it links to: by struct, the keys with their
+    /// names.
+    pub names: Vec<(Uuid, Vec<(String, String)>)>,
     counts: Vec<(Uuid, usize)>,
 }
 
@@ -215,6 +218,13 @@ impl TestDatabase {
                 let page = page.min(shown.count(Some(table.id)).saturating_sub(1) / PAGE);
                 let select = format!("{} LIMIT {PAGE} OFFSET {}", table.select(), page * PAGE);
                 shown.rows = db.rows(&select)?;
+                for link in table.columns.iter().filter_map(|column| column.link) {
+                    let Some(other) = schema.table(link) else { continue };
+                    let select = format!("{} ORDER BY 2 LIMIT 1000", other.select_names());
+                    let names = db.rows(&select)?;
+                    let names = names.iter().map(|row| (row.text(0), row.text(1)));
+                    shown.names.push((link, names.collect()));
+                }
             }
             Ok(shown)
         })

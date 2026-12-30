@@ -13,8 +13,8 @@
 use super::CodeGeneratorV2;
 use super::tests as fixtures;
 use crate::action_system::flow::{
-    AppFlow, Change, Destination, EventRow, FieldRef, FieldSource, Is, Keys, NodeKind, TRIGGER,
-    Test, Trigger, Value as From,
+    AppFlow, Change, Destination, EventRow, FieldRef, FieldSource, Is, ItemChange, Keys, NodeKind,
+    TRIGGER, Test, Trigger, Value as From, Which,
 };
 use crate::data_structures::types::type_implementations::{
     ContainerAlignX, ContainerSizingMode, DataTableColumn, DataTableSelection, FontType,
@@ -839,7 +839,16 @@ fn all_pages_of(types: TypeSystem, order: FieldType, shell: bool, system: Design
 
 /// The same, with the orders in a database, and started over in the middle.
 fn kept_app() -> Compared {
-    let (mut types, order, status) = order_types();
+    let (mut types, order, _) = order_types();
+    let FieldType::CustomStruct(order_id) = order else { unreachable!() };
+    let customer = types.add_struct("Customer".to_string()).unwrap();
+    types.add_struct_field(customer, "id".to_string(), FieldType::I64).unwrap();
+    types.add_struct_field(customer, "name".to_string(), FieldType::String).unwrap();
+    types.keep(customer, true).unwrap();
+    let maybe = |ty| FieldType::Option(Box::new(ty));
+    let link = FieldType::Link(customer);
+    types.add_struct_field(order_id, "buyer".to_string(), link.clone()).unwrap();
+    types.add_struct_field(order_id, "agent".to_string(), maybe(link)).unwrap();
     // One of everything there is, to be compiled.
     let all = types.add_struct("Everything".to_string()).unwrap();
     for (at, ty) in FieldType::choices(&types).into_iter().enumerate() {
@@ -856,14 +865,46 @@ fn kept_app() -> Compared {
         }
     }
     types.keep(all, true).unwrap();
-    let _ = status;
     let mut app = pages_of(types, order, true);
-    let at = app.presses.iter().position(|press| press == "Delete").unwrap();
-    app.presses.splice(
-        at..,
-        ["Back", "New", "Customer<O'Brien", "Total<7", "Save", "!!", "O'Brien", "Delete", "!!"]
-            .map(String::from),
-    );
+    let mut presses = [
+        "New", "Customer<Ann", "Total<12.5", "Save", "Cancel", "!Meet", "!Meet", "New",
+        "Customer<Ann", "Total<12.5", "Choose one>Bee 1", "Save", "Ann", "Edit", "Note<Soon",
+        "Open>Paid", "Bee 1>Bee 2", "Save", "!Stock", "New", "Customer<O'Brien", "Total<7",
+        "Choose one>Bee 1", "Save", "!Rename", "!!", "Ann", "Back", "O'Brien", "Delete", "!!",
+    ]
+    .map(String::from)
+    .to_vec();
+    std::mem::swap(&mut app.presses, &mut presses);
+
+    let view = app.main;
+    let mut field = CustomStateField::new("customers".to_string());
+    field.field_type = FieldType::Vec(Box::new(FieldType::CustomStruct(customer)));
+    field.kept = true;
+    let own = |id| FieldRef { view, source: FieldSource::Own(id), path: Vec::new() };
+    let customers = own(field.id);
+    let shown = app.views.get_mut(&view).unwrap();
+    let orders = own(shown.custom_state.iter().find(|field| field.name == "orders").unwrap().id);
+    shown.custom_state.push(field);
+    let id_of = |of: uuid::Uuid, name: &str| {
+        app.types.structs[&of].fields.iter().find(|field| field.name == name).unwrap().id
+    };
+    let mut flow = |name: &str, node: NodeKind| {
+        let mut flow = AppFlow::new(name, Trigger::Timer { interval_ms: 1000 });
+        flow.then(TRIGGER, 0, node);
+        app.flows.push(flow);
+    };
+    let first = |list, field, code: &str| NodeKind::ChangeItem {
+        list: Some(list),
+        which: Which::At(From::Typed("0".to_string())),
+        changes: vec![ItemChange { field: Some(field), value: From::Formula(code.to_string()) }],
+    };
+    let bee = "Customer { id: 0, name: format!(\"Bee {}\", self.customers.len() + 1) }";
+    let value = From::Formula(bee.to_string());
+    flow("Meet", NodeKind::AddItem { list: Some(customers.clone()), value });
+    flow("Rename", first(customers, id_of(customer, "name"), "\"Wasp\".to_string()"));
+    let items = "vec![Item { name: \"Tea, 'green'\".to_string(), price: rust_decimal::Decimal::new(250, 2), \
+                 parts: vec![Item { name: \"Leaf\".to_string(), ..Item::new() }] }, Item::new()]";
+    flow("Stock", first(orders, id_of(order_id, "items"), items));
     app
 }
 
@@ -880,16 +921,16 @@ fn a_kept_list_is_there_the_next_time() {
     let rows = |state: &[String]| {
         state.iter().filter(|line| line.starts_with("orders: ")).cloned().collect::<Vec<_>>()
     };
-    assert_eq!(
-        rows(last),
-        ["orders: [Text(\"an-id\"), Text(\"Ann\"), Text(\"12.5\"), Integer(0), Null, \
-          Text(\"1970-01-01T00:00:00\"), Text(\"Soon\"), \
-          Text(\"{\\\"value\\\":\\\"Paid\\\",\\\"value.on\\\":\\\"1970-01-01\\\"}\"), \
-          Text(\"{\\\"value\\\":\\\"0\\\"}\")]"]
-    );
+    // The list in it is in a table of its own, and the buyer a key.
+    let row = &rows(last)[..];
+    assert!(row.len() == 1 && row[0].ends_with("Integer(2), Null]"), "{row:?}");
+    assert_eq!(last.iter().filter(|line| line.starts_with("order_items: ")).count(), 2);
     let list = last.iter().find(|line| line.starts_with("Orders.orders")).unwrap();
     assert!(list.contains("customer: \"Ann\", total: 12.5") && !list.contains("Brien"), "{list}");
     assert!(list.contains("status: Paid { on: 1970-01-01, receipt: None }"), "{list}");
+    assert!(list.contains("parts: [Item { name: \"Leaf\", price: 0, parts: [] }]"), "{list}");
+    // One that is not chosen is asked for.
+    assert!(states[3].iter().any(|line| line == "Order form.problem = Choose a buyer"));
 }
 
 #[test]
@@ -960,7 +1001,6 @@ pub(crate) fn order_screen_project() -> Parts {
 /// The screen everything was planned around: an order with its items, a total
 /// that follows them and whether it is paid.
 fn order_screen() -> Compared {
-    use crate::action_system::flow::{ItemChange, Which};
     use crate::templates::{Node as Part, builtin, insert_page};
 
     let mut types = TypeSystem::new();

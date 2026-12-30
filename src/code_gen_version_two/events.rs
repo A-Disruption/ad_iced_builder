@@ -55,7 +55,7 @@ impl<'c> ViewCode<'c> {
 
     /// Whether it is the application, and keeps lists in a database.
     pub fn has_database(&self) -> bool {
-        self.view.is_main && self.kept().next().is_some()
+        self.view.is_main && self.project.has_database()
     }
 
     /// The lists in the database that the application shows somewhere.
@@ -802,7 +802,12 @@ pub fn generate_update(b: &mut CodeBuilder, code: &ViewCode<'_>) {
 fn generate_database_arms(b: &mut CodeBuilder, code: &ViewCode<'_>) {
     b.line("Message::DatabaseLoaded(Ok(lists)) => {");
     b.increase_indent();
-    b.line("// What was added in the meantime comes last.");
+    if !code.project.types.linked().is_empty() {
+        b.line("database::know(lists.names);");
+    }
+    if code.kept().next().is_some() {
+        b.line("// What was added in the meantime comes last.");
+    }
     for kept in code.kept() {
         let place = format!("self{}.{}", code.project.places[&kept.view].path, kept.name);
         let list = database_list(code.project, kept);

@@ -21,7 +21,7 @@ pub fn uses(
     views: &BTreeMap<Uuid, AppView>,
     flows: &[AppFlow],
 ) -> Vec<String> {
-    let of_target = |field_type: &FieldType| field_type.custom() == Some(target);
+    let of_target = |field_type: &FieldType| field_type.about() == Some(target);
     let mut found = Vec::new();
 
     // What a type says about itself goes with it.
@@ -422,7 +422,7 @@ pub struct Initial {
 impl Row {
     /// The table this row points at.
     pub fn target(&self) -> Option<TableId> {
-        self.field_type.as_ref()?.custom().map(TableId::from)
+        self.field_type.as_ref()?.about().map(TableId::from)
     }
 }
 
@@ -726,6 +726,8 @@ pub enum Edit {
     RemoveRow(TableId, RowId),
     /// Whether a struct has a table in the database.
     Keep(Uuid, bool),
+    /// The field that stands for a row of a struct where it is linked to.
+    ShownAs(Uuid, Uuid),
     /// Whether a list in a view's state is kept in the table of its struct.
     KeepList(TableId, RowId, bool),
 }
@@ -738,7 +740,7 @@ impl Edit {
             Self::RemoveTable(table) | Self::RenameTable(table, _) | Self::AddRow(table) => {
                 Some((*table, None))
             }
-            Self::Keep(id, _) => Some((TableId::Struct(*id), None)),
+            Self::Keep(id, _) | Self::ShownAs(id, _) => Some((TableId::Struct(*id), None)),
             Self::AddVariantField(of, variant) => {
                 Some((TableId::Enum(*of), Some(RowId::Variant(*variant))))
             }
@@ -922,6 +924,13 @@ pub fn edit(
             types.remove_field(owner, field)?;
         }
         Edit::SetInitial(..) => return Err("Only state has a value to start with".to_string()),
+        Edit::Keep(id, false) if types.linked().contains(&id) => {
+            return Err("Something links to its rows".to_string());
+        }
+        Edit::ShownAs(id, field) => {
+            let table = types.structs.get_mut(&id).and_then(|def| def.table.as_mut());
+            table.ok_or("The struct has no table")?.shown = Some(field);
+        }
         Edit::Keep(id, kept) => {
             types.keep(id, kept)?;
             keep_a_list(types, views, id);
@@ -1019,7 +1028,7 @@ fn edit_state(
             }
             field.kept = kept;
         }
-        Edit::Keep(..) => return Err("Only a struct can have a table".to_string()),
+        Edit::Keep(..) | Edit::ShownAs(..) => return Err("Only a struct can have a table".to_string()),
         Edit::MoveRow(_, _, down) => {
             shift(&mut view.custom_state, |field| Some(field.id) == id, down);
         }

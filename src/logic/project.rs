@@ -317,7 +317,7 @@ impl<'a> Project<'a> {
     /// written the way a table would, so that an optional one works, too.
     pub fn text_of(&self, view: Uuid, code: &str) -> String {
         match self.type_in(view, code) {
-            Some(ty) => ty.text_expr(code),
+            Some(ty) => ty.text_expr(code, self.types),
             None => format!("({code}).to_string()"),
         }
     }
@@ -347,6 +347,11 @@ impl<'a> Project<'a> {
     }
 
     /// Whether the main view shows a view, itself or through others.
+    pub fn has_database(&self) -> bool {
+        // What is linked to has to be read, whether a list has it or not.
+        self.kept.iter().any(|kept| self.is_shown(kept.view)) || !self.types.linked().is_empty()
+    }
+
     pub fn is_shown(&self, view: Uuid) -> bool {
         self.places.get(&view).is_some_and(|place| Some(place.root) == self.main)
     }

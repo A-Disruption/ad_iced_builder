@@ -95,8 +95,8 @@ pub fn shown(widget: &Widget, project: &Project<'_>, view: uuid::Uuid) -> Vec<Sh
     {
         let ty = FieldType::CustomEnum(def.id);
         let text = match widget.widget_type {
-            WidgetType::PickList => FieldType::Option(Box::new(ty)).text_expr(&choice),
-            _ => ty.text_expr(&choice),
+            WidgetType::PickList => FieldType::Option(Box::new(ty)).text_expr(&choice, types),
+            _ => ty.text_expr(&choice, types),
         };
         all.push(Shown { key: format!("choice {}", widget.id.0), code: choice, text });
     }
@@ -113,7 +113,7 @@ pub fn shown(widget: &Widget, project: &Project<'_>, view: uuid::Uuid) -> Vec<Sh
         let cells: Vec<_> = columns
             .iter()
             .map(|field| match field {
-                Some(field) => field.field_type.text_expr(&format!("row.{}", field.name)),
+                Some(field) => field.field_type.text_expr(&format!("row.{}", field.name), types),
                 // The struct lost the field, and the cell is empty.
                 None => "\"\"".to_string(),
             })

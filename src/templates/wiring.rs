@@ -141,7 +141,7 @@ fn save_field(
     let is_read = |ty: &T| {
         !matches!(
             ty,
-            T::String | T::Bool | T::Date | T::CustomEnum(_) | T::CustomStruct(_) | T::Vec(_)
+            T::String | T::Bool | T::Date | T::CustomEnum(_) | T::CustomStruct(_) | T::Link(_) | T::Vec(_)
                 | T::Option(_) | T::Missing(_)
         )
     };
@@ -166,6 +166,13 @@ fn save_field(
             let left = formula(format!("{code}.date().is_none()"));
             let tests = vec![Test { left, is: Is::Yes, right: Value::default() }];
             let says = format!("Choose a date for {}", label.to_lowercase());
+            check = Some((NodeKind::If { tests, any: false }, 1, says));
+            Value::Field(input)
+        }
+        T::Link(_) => {
+            let left = formula(format!("{code}.is_none()"));
+            let tests = vec![Test { left, is: Is::Yes, right: Value::default() }];
+            let says = format!("Choose a {}", label.to_lowercase());
             check = Some((NodeKind::If { tests, any: false }, 1, says));
             Value::Field(input)
         }

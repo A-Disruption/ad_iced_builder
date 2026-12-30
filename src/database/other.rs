@@ -27,6 +27,10 @@ impl std::fmt::Debug for Found {
 pub struct FoundTable {
     /// What a struct for its rows would be called.
     pub name: String,
+    /// What it is called in the file.
+    pub table: String,
+    /// The fields that have the key of a row in another table, with that.
+    pub links: Vec<(usize, String)>,
     /// Which of the fields tells the rows apart.
     pub key: usize,
     pub fields: Vec<(String, FieldType)>,
@@ -108,6 +112,18 @@ fn read_table(
     }
     *left -= cells.len();
 
+    // One that takes several columns, or not the key, cannot be a link.
+    let mut foreign = file.prepare(
+        "SELECT \"from\", \"table\" FROM pragma_foreign_key_list(?1) f \
+         WHERE (SELECT count(*) FROM pragma_foreign_key_list(?1) g WHERE g.id = f.id) = 1 \
+         AND (\"to\" IS NULL OR EXISTS (SELECT 1 FROM pragma_table_info(f.\"table\") t \
+              WHERE t.pk = 1 AND t.name = f.\"to\" COLLATE NOCASE))",
+    )?;
+    let foreign: Vec<(String, String)> = foreign
+        .query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut links = Vec::new();
+
     let mut fields: Vec<(String, FieldType)> = Vec::new();
     let mut rows = vec![Vec::new(); cells.len()];
     let keys: Vec<_> = columns.iter().filter(|column| column.is_key).collect();
@@ -124,6 +140,10 @@ fn read_table(
         if column.is_key && keys.len() == 1 && super::can_be_key(&ty) {
             key = Some(fields.len());
         }
+        let is_it = |(from, _): &&(String, String)| from.eq_ignore_ascii_case(&column.name);
+        if let Some((_, to)) = foreign.iter().find(is_it) {
+            links.push((fields.len(), to.clone()));
+        }
         let ty = match values.iter().any(Option::is_none) {
             true => FieldType::Option(Box::new(ty)),
             false => ty,
@@ -137,6 +157,7 @@ fn read_table(
     let key = key.unwrap_or_else(|| {
         let name = unused("id".to_string(), |name| fields.iter().any(|f| f.0 == name));
         fields.insert(0, (name, FieldType::I64));
+        links.iter_mut().for_each(|(at, _)| *at += 1);
         for (at, row) in rows.iter_mut().enumerate() {
             row.insert(0, Some((at + 1).to_string()));
         }
@@ -147,7 +168,7 @@ fn read_table(
         notes.push(format!("{table} was left out, as some of its rows have no key"));
         return Ok(None);
     }
-    Ok(Some(FoundTable { name: type_name(table), key, fields, rows }))
+    Ok(Some(FoundTable { name: type_name(table), table: table.to_string(), links, key, fields, rows }))
 }
 
 /// What a column holds, going by how it is declared and what is in it.
@@ -256,8 +277,22 @@ pub fn add(types: &mut TypeSystem, found: &Found) -> Result<Vec<uuid::Uuid>, Str
             types.add_struct_field(id, name.clone(), ty.clone())?;
         }
         let def = types.structs.get_mut(&id).expect("it was just added");
-        def.table = Some(crate::enum_builder::TableDef { key: def.fields[table.key].id });
+        def.table = Some(crate::enum_builder::TableDef { key: def.fields[table.key].id, shown: None });
         made.push(id);
+    }
+    // Now that every struct is there. A link has to be of the same type as
+    // the key it points at.
+    for (table, id) in found.tables.iter().zip(&made) {
+        for (at, other) in &table.links {
+            let Some(to) = found.tables.iter().position(|table| table.table.eq_ignore_ascii_case(other)) else {
+                continue;
+            };
+            let key = types.key_type(made[to]).clone();
+            let field = &mut types.structs.get_mut(id).expect("it was added").fields[*at];
+            if *at != table.key && *field.field_type.base() == key {
+                field.field_type = field.field_type.with_base(&FieldType::Link(made[to]));
+            }
+        }
     }
     Ok(made)
 }

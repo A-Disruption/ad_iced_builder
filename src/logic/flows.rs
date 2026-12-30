@@ -1492,13 +1492,40 @@ fn converted(
     };
     match (have, wanted) {
         (Some(have), Some(wanted)) if have == wanted => taken,
+        // A pick list has the key of the row that is chosen.
+        (Some(T::Link(id)), Some(T::Option(inner))) if **inner == T::String => format!(
+            "Some({place}.to_string()).filter(|key| crate::store::has_name({:?}, key))",
+            crate::database::name_of_table(*id, project.types)
+        ),
+        (Some(T::Option(have)), Some(T::Option(inner)))
+            if matches!(**have, T::Link(_)) && **inner == T::String =>
+        {
+            format!("{place}.as_ref().map(|key| key.to_string())")
+        }
+        (Some(T::Option(have)), Some(wanted))
+            if **have == T::String && matches!(wanted.base(), T::Link(_)) =>
+        {
+            let T::Link(id) = wanted.base() else { unreachable!() };
+            let key = project.types.key_type(*id);
+            let read = match key {
+                T::String => format!("{place}.clone()"),
+                key => format!(
+                    "{place}.clone().and_then(|key| key.parse::<{}>().ok())",
+                    key.rust_type(project.types)
+                ),
+            };
+            match wanted {
+                T::Option(_) => read,
+                _ => format!("{read}.unwrap_or({})", key.default_value(project.types)),
+            }
+        }
         (Some(have), Some(T::Option(inner))) if !matches!(have, T::Option(_)) => {
             format!("Some({})", converted(place, Some(have), Some(inner), project))
         }
         (Some(T::Option(inner)), Some(T::Bool)) if **inner == T::Bool => {
             format!("{place}.unwrap_or_default()")
         }
-        (Some(have), Some(T::String)) => have.text_expr(place),
+        (Some(have), Some(T::String)) => have.text_expr(place, project.types),
         (Some(have), Some(T::Decimal)) if whole(have) => {
             format!("rust_decimal::Decimal::from({place})")
         }
@@ -1582,6 +1609,7 @@ fn literal(
             Ok(id) => Ok(format!("uuid::Uuid::parse_str(\"{id}\").unwrap()")),
             Err(_) => Err("That is not a UUID. For a new one use uuid::Uuid::new_v4()".to_string()),
         },
+        T::Link(id) => literal(text, Some(project.types.key_type(*id)), project),
         T::Option(inner) => Ok(format!("Some({})", literal(text, Some(inner), project)?)),
         T::CustomEnum(_) => Err("Choose a variant".to_string()),
         T::Vec(_) | T::CustomStruct(_) => Err("Use a formula for this".to_string()),

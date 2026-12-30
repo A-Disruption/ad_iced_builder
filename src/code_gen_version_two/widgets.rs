@@ -1596,7 +1596,10 @@ fn generate_picklist(
     // Options
     b.indent();
     let def = props.referenced_enum.and_then(|id| type_system.get_enum(id)).filter(|_| use_self);
-    if let Some(def) = def {
+    let linked = props.linked_table(type_system).filter(|_| use_self);
+    if let Some(table) = &linked {
+        b.push(&format!("crate::store::keys({table:?}),"));
+    } else if let Some(def) = def {
         b.push(&format!("{}::all(),", def.name));
     } else {
         b.push("vec![");
@@ -1610,7 +1613,13 @@ fn generate_picklist(
     }
     b.newline();
 
-    b.line("ToString::to_string,");
+    match &linked {
+        // What is chosen is the key of the row.
+        Some(table) => {
+            b.line(&format!("|key: &String| crate::store::name_of({table:?}, key),"));
+        }
+        None => b.line("ToString::to_string,"),
+    }
 
     b.decrease_indent();
     b.indent();
@@ -4372,7 +4381,7 @@ fn generate_table(
             b.indent();
             let cell_expr = format!(
                 "text({})",
-                field.field_type.shown_expr(&format!("row.{}", field.name))
+                field.field_type.shown_expr(&format!("row.{}", field.name), type_system)
             );
             if props.table_bold_headers {
                 b.push(&format!(
@@ -4536,7 +4545,7 @@ fn generate_data_table(
         let last = props.data_table_columns.len() - 1;
 
         for (index, column) in props.data_table_columns.iter().enumerate() {
-            let cell = data_table_cell_expr(struct_def, &column.field, look.text_size);
+            let cell = data_table_cell_expr(struct_def, &column.field, look.text_size, type_system);
 
             b.indent();
             // The last arm is the catch-all: `column` is a `usize`, so a
@@ -4879,11 +4888,12 @@ fn data_table_cell_expr(
     struct_def: &crate::enum_builder::StructDef,
     field_name: &str,
     text_size: f32,
+    type_system: &TypeSystem,
 ) -> String {
     match struct_def.fields.iter().find(|field| field.name == field_name) {
         Some(field) => format!(
             "text({}){}.boxed()",
-            field.field_type.shown_expr(&format!("row.{field_name}")),
+            field.field_type.shown_expr(&format!("row.{field_name}"), type_system),
             text_size_call(text_size)
         ),
         // The struct lost the field. Better an empty cell than a reference to
@@ -5188,7 +5198,7 @@ pub fn generate_data_table_order_methods(
 
         b.line(&format!(
             "{pattern} => {},",
-            data_table_cell_expr(struct_def, &column.field, look.text_size)
+            data_table_cell_expr(struct_def, &column.field, look.text_size, type_system)
         ));
     }
 

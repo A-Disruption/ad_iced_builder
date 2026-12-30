@@ -482,6 +482,9 @@ pub struct Properties {
     pub picklist_selected: Option<String>,
     pub picklist_placeholder: String,
     pub picklist_options: Vec<String>,
+    /// The struct whose rows it offers, out of the database.
+    #[serde(default)]
+    pub picklist_linked: Option<uuid::Uuid>,
 
     // Scrollable properties
     #[serde(with = "serde_iced::scrollable_direction")]
@@ -1042,6 +1045,7 @@ impl Default for Properties {
             // PickList defaults
             picklist_selected: None,
             picklist_placeholder: String::new(),
+            picklist_linked: None,
             picklist_options: vec![
                 "Option 1".to_string(),
                 "Option 2".to_string(),
@@ -1196,8 +1200,17 @@ impl Default for Properties {
 }
 
 impl Properties {
+    /// The table a pick list offers the rows of, if something links to it.
+    pub fn linked_table(&self, types: &crate::enum_builder::TypeSystem) -> Option<String> {
+        let id = self.picklist_linked.filter(|id| types.linked().contains(id))?;
+        Some(crate::database::name_of_table(id, types))
+    }
+
     /// What a pick list offers: the variants of its enum, or a list of its own.
     pub fn picklist_options(&self, types: &crate::enum_builder::TypeSystem) -> Vec<String> {
+        if let Some(table) = self.linked_table(types) {
+            return crate::database::store::keys(&table);
+        }
         match self.referenced_enum.and_then(|id| types.get_enum(id)) {
             Some(def) => def.variants.iter().map(|variant| variant.name.clone()).collect(),
             None => self.picklist_options.clone(),

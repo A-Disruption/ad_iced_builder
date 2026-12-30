@@ -256,6 +256,8 @@ pub enum PropertyChange {
     PickListOptions(Vec<String>),
     /// The enum its options are.
     PickListEnum(Option<Uuid>),
+    /// The struct its options are the rows of.
+    PickListLinked(Uuid),
     /// Rust for the list a table shows, and the struct that is in it.
     RowsFrom(String, Uuid),
 
@@ -1090,6 +1092,12 @@ pub fn apply_property_change(
         PropertyChange::PickListOptions(value) => properties.picklist_options = value,
         PropertyChange::PickListEnum(id) => {
             properties.referenced_enum = id;
+            properties.picklist_linked = None;
+            properties.picklist_selected = None;
+        }
+        PropertyChange::PickListLinked(id) => {
+            properties.referenced_enum = None;
+            properties.picklist_linked = Some(id);
             properties.picklist_selected = None;
         }
         PropertyChange::RowsFrom(code, item) => {

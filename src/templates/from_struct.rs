@@ -160,6 +160,10 @@ fn entry(field: &FieldDef, shape: Shape, types: &TypeSystem, item: &str) -> Node
             .text("Choose one")
             .named(&field.name)
             .choices_of(*id),
+        FieldType::Link(id) => Node::new(WidgetType::PickList)
+            .text("Choose one")
+            .named(&field.name)
+            .rows_to_choose(*id),
         FieldType::Date => Node::new(WidgetType::DatePicker)
             .text("Choose a date")
             .named(&field.name),

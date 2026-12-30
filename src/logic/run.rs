@@ -372,7 +372,14 @@ impl Run {
             return;
         }
         let rows = match rows {
-            Ok(rows) => rows,
+            Ok(mut rows) => {
+                let lists = rows.len().saturating_sub(self.program.named.len());
+                for (table, rows) in self.program.named.iter().zip(rows.split_off(lists)) {
+                    store::forget(table);
+                    rows.iter().for_each(|row| store::name(table, row.text(0), row.text(1)));
+                }
+                rows
+            }
             Err(problem) => {
                 // What is in the table is not in the list, and saving that
                 // would make it so.
