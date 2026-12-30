@@ -1,7 +1,10 @@
 //! The builder without its window: what an AI, or anyone in a terminal, uses
 //! to find out about a project and to try it.
 
+pub mod press;
+
 use crate::code_gen_version_two::CodeGeneratorV2;
+use crate::database::test_db::TestDatabase;
 use crate::logic::Run;
 use crate::logic::script::Origin;
 use crate::project_file::{self, Read, describe};
@@ -12,6 +15,22 @@ use std::process::ExitCode;
 const HELP: &str = "ad_iced_builder                      opens the builder
 ad_iced_builder check <project>      says what is wrong with a project, line by line
 ad_iced_builder describe [word]      says what there is to write in one
+ad_iced_builder press <project> <what>...
+                                     uses its widgets, and says what changed and what was saved
+ad_iced_builder picture <project> <file.png> [<what>...]
+                                     draws a page, after using its widgets if you say so
+
+What to use is said by the names of the widgets:
+  save               presses the button save, or switches the checkbox
+  customer=Ann       types into a field, picks from a list, or moves a slider
+  items=2            selects a row of a table, from 0
+  title.on_submit    any event by its name, with =value if it brings one
+  Help/back          a widget on a page that is inside the open one
+  \"flow:Every day\"   runs a flow, as when its time has come
+  restart            closes the application and opens it again
+  after.png          draws the page at that point
+Options: --page Help opens another page first, --size 1000x700 is the size of the window.
+All of it happens in a database that only exists for that long. It begins with the starting rows.
 ";
 
 /// Does what the words after the program's name ask for. `None` if there are
@@ -20,9 +39,19 @@ pub fn run() -> Option<ExitCode> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first()?;
+    if std::env::var_os("ICED_TEST_BACKEND").is_none() {
+        // Draws without a graphics card, and starts faster.
+        // SAFETY: nothing has started a thread yet.
+        #[allow(unsafe_code)]
+        unsafe {
+            std::env::set_var("ICED_TEST_BACKEND", "vello-cpu")
+        };
+    }
     let result = match *command {
         "check" => one_project(rest).and_then(check),
         "describe" => describe_words(rest),
+        "press" => press::press(rest),
+        "picture" => press::picture(rest),
         "help" | "--help" | "-h" => Ok((HELP.to_string(), true)),
         other => Err(format!("There is no command `{other}`.\n\n{HELP}")),
     };
@@ -36,6 +65,38 @@ pub fn run() -> Option<ExitCode> {
             ExitCode::from(2)
         }
     })
+}
+
+/// Runs a task to its end, and returns what comes of it.
+pub fn finished<T: 'static>(task: iced::Task<T>) -> Vec<T> {
+    use iced::futures::StreamExt;
+
+    let Some(stream) = iced_runtime::task::into_stream(task) else {
+        return Vec::new();
+    };
+    let done = iced::futures::executor::block_on(stream.collect::<Vec<_>>());
+    done.into_iter()
+        .filter_map(|action| match action {
+            iced_runtime::Action::Output(output) => Some(output),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Has a database do all that a run is waiting for.
+pub fn pump(run: &mut Run, database: &TestDatabase) {
+    let changes = run.unsaved();
+    if !changes.is_empty() {
+        for saved in finished(database.save(changes)) {
+            run.saved(saved);
+        }
+    }
+    if let Some(wanted) = run.wanted_rows() {
+        let asked = run.asked;
+        for rows in finished(database.load(run.schema().clone(), wanted)) {
+            run.loaded(asked, rows);
+        }
+    }
 }
 
 type Said = Result<(String, bool), String>;
@@ -56,7 +117,14 @@ fn read(path: &Path) -> Result<Result<Read, String>, String> {
             path.display()
         ));
     }
-    Ok(project_file::read(&text).map_err(|troubles| {
+    let read = project_file::read(&text).and_then(|mut read| {
+        match crate::persistence::rows_of(path) {
+            Ok(rows) => read.data.starting = rows,
+            Err(text) => return Err(vec![project_file::tree::Trouble { line: 0, text }]),
+        }
+        Ok(read)
+    });
+    Ok(read.map_err(|troubles| {
         let lines = troubles.iter().map(|it| said(path, it.line, &it.text));
         let count = troubles.len();
         let lines: String = lines.collect();

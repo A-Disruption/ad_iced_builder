@@ -70,6 +70,11 @@ fn numbered(text: &str) -> String {
 /// Saves a project, opens it again, and has both make the same application.
 pub fn check(data: &ProjectDataRef<'_>) -> String {
     let text = write(data);
+    if let Some(folder) = std::env::var_os("WRITE_SAMPLES") {
+        // By what is in it, as they have no names here.
+        let name = format!("{}.adui", Ids::derived(&text, 0).simple());
+        std::fs::write(std::path::Path::new(&folder).join(name), &text).unwrap();
+    }
     let read = read(&text).unwrap_or_else(|troubles| {
         panic!("what was written cannot be read: {troubles:#?}\n{}", numbered(&text))
     });

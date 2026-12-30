@@ -102,6 +102,7 @@ combo_box
   combobox_use_on_input
   combobox_use_on_open
   combobox_use_on_option_hovered
+  custom_style_name
   menu_item_enabled in a menu
   menu_item_icon_enabled
   menu_item_icon_family menu_item_icon_enabled: true
@@ -360,16 +361,20 @@ mouse_area
   toast_without_icon in a toast
   widget_name on_scroll: true
 pick_list
+  active_style_name
+  custom_style_name
   menu_item_enabled in a menu
   menu_item_icon_enabled
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
   padding
+  picklist_linked
   picklist_options
   picklist_placeholder
   picklist_selected
   referenced_enum
+  style_condition_field active_style_name: My Brand
   text_size
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -447,6 +452,8 @@ qr_code
   toast_variant in a toast
   toast_without_icon in a toast
 radio
+  active_style_name
+  custom_style_name
   menu_item_enabled in a menu
   menu_item_icon_enabled
   menu_item_icon_family menu_item_icon_enabled: true
@@ -455,6 +462,7 @@ radio
   radio_options
   radio_selected_index
   radio_size
+  style_condition_field active_style_name: My Brand
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -494,6 +502,7 @@ row
   width
   wrapping_align_x is_wrapping_row: true
 rule
+  custom_style_name
   menu_item_enabled in a menu
   menu_item_icon_enabled
   menu_item_icon_family menu_item_icon_enabled: true
@@ -537,6 +546,8 @@ sensor
   widget_name on_show: true
   width
 slider
+  active_style_name
+  custom_style_name
   menu_item_enabled in a menu
   menu_item_icon_enabled
   menu_item_icon_family menu_item_icon_enabled: true
@@ -547,6 +558,7 @@ slider
   slider_min
   slider_step
   slider_value
+  style_condition_field active_style_name: My Brand
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -647,6 +659,7 @@ text
   wrap
 text_editor
   clip
+  custom_style_name
   height
   max_height height: Fill
   max_width
@@ -668,6 +681,7 @@ text_editor
   widget_name
   width
 text_input
+  custom_style_name
   is_secure
   menu_item_enabled in a menu
   menu_item_icon_enabled
@@ -723,11 +737,14 @@ toast
   toast_width
   toast_without_icon in a toast
 toggler
+  active_style_name
+  custom_style_name
   menu_item_enabled in a menu
   menu_item_icon_enabled
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  style_condition_field active_style_name: My Brand
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -749,6 +766,8 @@ tooltip
   tooltip_position
   tooltip_text without children
 vertical_slider
+  active_style_name
+  custom_style_name
   menu_item_enabled in a menu
   menu_item_icon_enabled
   menu_item_icon_family menu_item_icon_enabled: true
@@ -759,6 +778,7 @@ vertical_slider
   slider_step
   slider_value
   slider_width
+  style_condition_field active_style_name: My Brand
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast

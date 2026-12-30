@@ -675,37 +675,7 @@ mod rows {
     include!("rows_in.rs");
 }
 
-/// Runs a task to its end, and returns what comes of it.
-pub(crate) fn finished<T: 'static>(task: iced::Task<T>) -> Vec<T> {
-    use iced::futures::StreamExt;
-
-    let Some(stream) = iced_runtime::task::into_stream(task) else {
-        return Vec::new();
-    };
-    let done = iced::futures::executor::block_on(stream.collect::<Vec<_>>());
-    done.into_iter()
-        .filter_map(|action| match action {
-            iced_runtime::Action::Output(output) => Some(output),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Has a database do all that a run is waiting for.
-pub(crate) fn pump(run: &mut crate::logic::Run, database: &TestDatabase) {
-    let changes = run.unsaved();
-    if !changes.is_empty() {
-        for saved in finished(database.save(changes)) {
-            run.saved(saved);
-        }
-    }
-    if let Some(wanted) = run.wanted_rows() {
-        let asked = run.asked;
-        for rows in finished(database.load(run.schema().clone(), wanted)) {
-            run.loaded(asked, rows);
-        }
-    }
-}
+pub(crate) use crate::command::{finished, pump};
 
 struct Compared {
     design: Design,

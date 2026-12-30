@@ -48,16 +48,22 @@ mod tests {
     use crate::data_structures::types::types::{AppView, WidgetId};
     use crate::enum_builder::{FieldType, TypeSystem};
     use crate::project_file::widgets::options;
-    use crate::views::theme_and_stylefn_builder::CustomThemes;
+    use crate::enum_builder::TableDef;
+    use crate::styles::style_enum::SavedStyleDefinition;
+    use crate::views::theme_and_stylefn_builder::{CustomThemes, Message as StyleMessage, ThemePaneEnum};
     use serde_json::{Map, Value as Json, json};
     use std::fmt::Write as _;
     use uuid::Uuid;
+
+    const MINE: &str = "My Brand";
 
     struct Try {
         types: TypeSystem,
         of: Uuid,
         choices: Uuid,
         page: Uuid,
+        /// One style of the user's own for every kind that can have one.
+        styles: BTreeMap<ThemePaneEnum, BTreeMap<String, SavedStyleDefinition>>,
     }
 
     /// Where a widget can be that makes a difference to its settings.
@@ -86,6 +92,7 @@ mod tests {
             let mut view = AppView::with_id(Uuid::nil(), "Main".to_string(), 0);
             let mut field = CustomStateField::new("list".to_string());
             field.id = Uuid::nil();
+            field.kept = true;
             field.field_type = FieldType::Vec(Box::new(FieldType::CustomStruct(self.of)));
             view.custom_state.push(field);
             let tree = &mut view.hierarchy;
@@ -115,7 +122,11 @@ mod tests {
             let windows = BTreeMap::new();
             let theme = iced::Theme::Dark;
             let files = CodeGeneratorV2::new(&views, &windows, &theme, &self.types, &[])
-                .generate_project_structure(&CustomThemes::new(&theme));
+                .generate_project_structure(&{
+                    let mut styles = CustomThemes::new(&theme);
+                    styles.restore_styles(self.styles.clone());
+                    styles
+                });
             Some(files.into_iter().collect::<BTreeMap<_, _>>().into_values().collect())
         }
 
@@ -144,6 +155,7 @@ mod tests {
                 json!({ "Relative": 3.0 }),
                 json!({ "Fixed": { "value": 77.0 } }),
                 json!("Secondary"),
+                json!(MINE),
                 json!("self.list"),
                 json!("2026-02-03"),
                 json!("Nord"),
@@ -285,12 +297,36 @@ mod tests {
         let mut types = TypeSystem::new();
         let of = types.add_struct("Thing".to_string()).unwrap();
         types.add_struct_field(of, "name".to_string(), FieldType::String).unwrap();
+        let key = types.add_struct_field(of, "id".to_string(), FieldType::I64).unwrap();
+        types.structs.get_mut(&of).unwrap().table = Some(TableDef { key, shown: None });
+        let other = types.add_struct("Other".to_string()).unwrap();
+        types.add_struct_field(other, "thing".to_string(), FieldType::Link(of)).unwrap();
+        let mut styles = CustomThemes::new(&iced::Theme::Dark);
+        for pane in [
+            ThemePaneEnum::Button,
+            ThemePaneEnum::Checkbox,
+            ThemePaneEnum::Combobox,
+            ThemePaneEnum::Container,
+            ThemePaneEnum::Picklist,
+            ThemePaneEnum::Progressbar,
+            ThemePaneEnum::Radio,
+            ThemePaneEnum::Rule,
+            ThemePaneEnum::Slider,
+            ThemePaneEnum::TextEditor,
+            ThemePaneEnum::TextInput,
+            ThemePaneEnum::Toggler,
+        ] {
+            let _ = styles.update(StyleMessage::ChangeView(pane));
+            let _ = styles.update(StyleMessage::UpdateStyleName(MINE.to_string()));
+            let _ = styles.update(StyleMessage::SaveStyle);
+        }
         let choices = types.add_enum("Choice".to_string(), vec!["One".to_string()]).unwrap();
         let it = Try {
             types,
             of,
             choices,
             page: Uuid::from_u128(1),
+            styles: styles.styles().clone(),
         };
         let found: BTreeMap<String, BTreeMap<String, String>> = std::thread::scope(|scope| {
             let next = std::sync::atomic::AtomicUsize::new(0);
