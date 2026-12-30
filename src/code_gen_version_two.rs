@@ -635,7 +635,7 @@ fn default_name(kind: WidgetType) -> String {
 #[cfg(test)]
 mod compile_check;
 #[cfg(test)]
-pub(crate) use compile_check::{build_dir, events_view, {actions_project, lists_project}, order_types, roles_view};
+pub(crate) use compile_check::{build_dir, events_view, {actions_project, lists_project, order_app_project, order_screen_project}, order_types, roles_view};
 
 #[cfg(test)]
 mod tests {

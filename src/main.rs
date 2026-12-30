@@ -1378,6 +1378,7 @@ impl AdUiBuilder {
             self.flow_choices = action_system::node_body::Choices::gather(&project, &self.flows);
         }
         let widget_state = generator.widget_state();
+        self.flow_editor.follow(&self.flows);
         let lists: Vec<_> =
             self.views.keys().map(|view| (*view, self.flow_choices.lists(*view))).collect();
         self.generated_files = generator.generate_project_structure(&self.custom_styles);
@@ -2748,6 +2749,28 @@ mod tests {
         works(&mut app);
     }
 
+    /// The order screen as a project to open. Writes it again with
+    /// `WRITE_EXAMPLES` set.
+    #[test]
+    fn the_order_screen_opens() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/order_screen.adui");
+        let path = path.as_path();
+        if std::env::var_os("WRITE_EXAMPLES").is_some() {
+            let (mut app, _) = AdUiBuilder::new();
+            (app.views, app.flows, app.type_system) = code_gen_version_two::order_screen_project();
+            app.selected_view_id = app.views.values().find(|view| view.is_main).unwrap().id;
+            app.app_name = "Order screen".to_string();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            app.save_to_path(path).unwrap();
+        }
+        let json = std::fs::read_to_string(path).unwrap();
+        let mut app =
+            AdUiBuilder::from_project_data(persistence::deserialize_project(&json).unwrap());
+        app.refresh_run();
+        assert_eq!(app.flows.len(), 7);
+        assert_eq!(app.run.problems().next(), None);
+    }
+
     /// A picture of one flow in the editor. A run of its own, for the same
     /// reason as below.
     #[test]
@@ -2758,11 +2781,14 @@ mod tests {
         let name = std::env::var("PICTURE").unwrap_or_else(|_| "Sort".to_string());
         let (mut app, _) = AdUiBuilder::new();
         let actions = code_gen_version_two::actions_project();
-        (app.views, app.flows, app.type_system) = match actions.1.iter().any(|flow| flow.name == name)
-        {
-            false if name != "Broken" => code_gen_version_two::lists_project(),
-            _ => actions,
-        };
+        let others = [
+            code_gen_version_two::lists_project(),
+            code_gen_version_two::order_app_project(),
+            code_gen_version_two::order_screen_project(),
+        ];
+        let has = |project: &(_, Vec<AppFlow>, _)| project.1.iter().any(|flow| flow.name == name);
+        let other = others.into_iter().find(has).filter(|_| !has(&actions));
+        (app.views, app.flows, app.type_system) = other.unwrap_or(actions);
         app.selected_view_id = app.views.values().find(|view| view.is_main).unwrap().id;
         app.regenerate_code();
         if name == "Broken" {

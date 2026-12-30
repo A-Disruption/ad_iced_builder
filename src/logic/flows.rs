@@ -714,7 +714,7 @@ impl<'p> Writer<'p> {
                 Ok(flow.next(id, 0))
             }
             NodeKind::Read { from, to, name } => {
-                let name = self.named(name)?;
+                self.named(name)?;
                 let text = match (from, self.type_of(from)) {
                     (Value::Typed(text), _) => format!("{text:?}"),
                     (_, None | Some(FieldType::String)) => self.place(from, None)?,
@@ -726,6 +726,16 @@ impl<'p> Writer<'p> {
                 let read = reading(&text, to, types);
                 let opening = |name: &str| format!("if let Ok({name}) = {read} {{");
                 Ok(self.two_ways(node, opening, Vec::new(), depth))
+            }
+            NodeKind::Rust(code) => {
+                let path = self
+                    .project
+                    .path(self.owner, self.home)
+                    .ok_or("It uses a page that nothing shows yet")?;
+                for line in in_view(&super::check::statements(code)?, &path).lines() {
+                    self.line(depth, line);
+                }
+                Ok(flow.next(id, 0))
             }
             _ => unreachable!("node() writes the others"),
         }
@@ -742,6 +752,7 @@ impl<'p> Writer<'p> {
             | NodeKind::RemoveItem { .. }
             | NodeKind::ForEach { .. }
             | NodeKind::Clear(_)
+            | NodeKind::Rust(_)
             | NodeKind::Read { .. } => match self.item_node(node, depth) {
                 Ok(next) => next,
                 Err(problem) => {
@@ -1305,6 +1316,7 @@ macro_rules! values {
             NodeKind::Read { from, .. } => vec![from],
             NodeKind::GoTo(_)
             | NodeKind::Run(_)
+            | NodeKind::Rust(_)
             | NodeKind::ForEach { .. }
             | NodeKind::Clear(_) => Vec::new(),
         }
@@ -1340,7 +1352,12 @@ pub fn fields_of(node: &Node) -> Vec<&FieldRef> {
 
 /// Every formula in a flow, to change what it says.
 pub fn formulas_mut(node: &mut Node) -> Vec<&mut String> {
-    let values: Vec<&mut Value> = values!(&mut node.kind, iter_mut, mut);
+    let kind = &mut node.kind;
+    if matches!(kind, NodeKind::Rust(_)) {
+        let NodeKind::Rust(code) = kind else { unreachable!() };
+        return vec![code];
+    }
+    let values: Vec<&mut Value> = values!(kind, iter_mut, mut);
     values
         .into_iter()
         .filter_map(|value| match value {

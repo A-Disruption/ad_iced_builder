@@ -17,7 +17,7 @@ use crate::logic::flows::{Local, at_hand, covers_all};
 use crate::logic::parts;
 use crate::logic::project::{Found, Project};
 use iced::Widget as _;
-use iced::widget::{button, checkbox, column, container, pick_list, row, space, text, text_input};
+use iced::widget::{button, checkbox, column, container, pick_list, row, space, text, text_editor, text_input};
 use iced::{Alignment, Element, Font, Length};
 use iced_nodegraph::prelude::*;
 use std::collections::HashMap;
@@ -415,7 +415,12 @@ fn more<T: Clone + Default>(all: &[T]) -> Vec<T> {
 }
 
 /// Everything under a node's title.
-pub fn body<'a>(node: &'a Node, flow: &'a AppFlow, choices: &'a Choices) -> Element<'a, Message> {
+pub fn body<'a>(
+    node: &'a Node,
+    flow: &'a AppFlow,
+    choices: &'a Choices,
+    code: Option<&'a text_editor::Content>,
+) -> Element<'a, Message> {
     let id = node.id;
     let here = (flow.id, id);
     let edited = move |kind| Message::Edited(id, kind);
@@ -669,6 +674,19 @@ pub fn body<'a>(node: &'a Node, flow: &'a AppFlow, choices: &'a Choices) -> Elem
                 way("with each", Pin::Way(0)),
                 way("afterwards", Pin::Way(1)),
             ]
+        }
+        NodeKind::Rust(written) => {
+            let editor = match code {
+                Some(code) => text_editor(code)
+                    .placeholder("self.count += 1;")
+                    .on_action(move |action| Message::Coded(id, action))
+                    .font(Font::MONOSPACE)
+                    .size(SMALL)
+                    .padding(6)
+                    .boxed(),
+                None => text(written).font(Font::MONOSPACE).size(SMALL).boxed(),
+            };
+            vec![line(Some(Pin::In), editor, on)]
         }
         NodeKind::Clear(field) => {
             let picker = field_picker(field.as_ref(), choices, move |field| {

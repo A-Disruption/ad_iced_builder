@@ -65,6 +65,7 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("shown", shown_app().files()),
         ("lists", lists_app().files()),
         ("order_app", order_app().files()),
+        ("order_screen", order_screen().files()),
         ("fields_iced", made_pages(true, DesignSystem::Iced).files()),
         ("fields_moonveil", made_pages(true, DesignSystem::Moonveil).files()),
         ("templates_iced", templates_app(DesignSystem::Iced).files()),
@@ -814,6 +815,260 @@ fn pages_made_from_a_struct_work() {
     }
 }
 
+#[test]
+fn the_order_screen_works() {
+    let app = order_screen();
+    let states = draw_preview(&app, &build_dir().join("pictures/order_screen"));
+    for (at, wanted) in [
+        (0, "problem = There is nothing to pay"),
+        (5, "problem = The count is not a whole number"),
+        (6, "problem = Choose an item first"),
+        (9, "total = 0"),
+        (13, "total = 80"),
+        (13, "discount = 0"),
+        // 111.50 without the discount.
+        (17, "discount = 11.150"),
+        (17, "total = 100.350"),
+        (18, "chosen = Some(0)"),
+        (19, "total = 31.5"),
+        (19, "chosen = None"),
+        (22, "problem = This order is paid"),
+    ] {
+        let wanted = format!("Order screen.{wanted}");
+        assert!(states[at].contains(&wanted), "{at}: {wanted}\n{:#?}", states[at]);
+    }
+    let order = states[22].iter().find(|line| line.contains("order = ")).unwrap();
+    assert!(order.contains("status: Paid { on: 2026-02-03, amount: 31.5 }"), "{order}");
+}
+
+type Parts = (BTreeMap<uuid::Uuid, AppView>, Vec<AppFlow>, TypeSystem);
+
+pub(crate) fn order_app_project() -> Parts {
+    let app = order_app();
+    (app.views, app.flows, app.types)
+}
+
+pub(crate) fn order_screen_project() -> Parts {
+    let app = order_screen();
+    (app.views, app.flows, app.types)
+}
+
+/// The screen everything was planned around: an order with its items, a total
+/// that follows them and whether it is paid.
+fn order_screen() -> Compared {
+    use crate::action_system::flow::{ItemChange, Which};
+    use crate::templates::{Node as Part, builtin, insert_page};
+
+    let mut types = TypeSystem::new();
+    let customer = types.add_struct("Customer".to_string()).unwrap();
+    let item = types.add_struct("OrderItem".to_string()).unwrap();
+    let order = types.add_struct("Order".to_string()).unwrap();
+    let status = types
+        .add_enum("PaymentStatus".to_string(), vec!["Unpaid".to_string(), "Paid".to_string()])
+        .unwrap();
+    let [unpaid, paid] = [0, 1].map(|at| types.enums[&status].variants[at].id);
+    let list = |item| FieldType::Vec(Box::new(FieldType::CustomStruct(item)));
+    for (owner, name, ty) in [
+        (customer, "name", FieldType::String),
+        (item, "name", FieldType::String),
+        (item, "price", FieldType::Decimal),
+        (item, "count", FieldType::U32),
+        (order, "customer", FieldType::CustomStruct(customer)),
+        (order, "items", list(item)),
+        (order, "status", FieldType::CustomEnum(status)),
+    ] {
+        types.add_struct_field(owner, name.to_string(), ty).unwrap();
+    }
+    for (name, ty) in [("on", FieldType::Date), ("amount", FieldType::Decimal)] {
+        types.add_variant_field(status, paid, name.to_string(), ty).unwrap();
+    }
+    let inside = |owner: uuid::Uuid, name: &str| {
+        types.structs[&owner].fields.iter().find(|field| field.name == name).unwrap().id
+    };
+
+    let columns = ["name", "price", "count"].map(String::from).to_vec();
+    let paid_or_not = "{match &self.order.status { PaymentStatus::Unpaid => \"Not paid yet\"\
+                       .to_string(), PaymentStatus::Paid { on, amount } => \
+                       format!(\"Paid {amount} on {on}\") }}";
+    let page = builtin::page([
+        builtin::title("Order for {if self.order.customer.name.is_empty() { \"someone\" } \
+                        else { self.order.customer.name.as_str() }}"),
+        builtin::labelled("Customer", builtin::input("Who is it for?", "customer")),
+        builtin::section("card", [
+            builtin::labelled("Item", builtin::input("What is it?", "item name")),
+            builtin::labelled("Price", builtin::input("0.00", "price")),
+            builtin::labelled("Count", builtin::input("1", "count")),
+            builtin::row([
+                builtin::button("Add").lead().named("add item"),
+                builtin::text("{self.problem}"),
+            ]),
+        ]),
+        Part::new(WidgetType::DataTable)
+            .rows_of(item, columns)
+            .rows_from("self.order.items".to_string(), true)
+            .named("items")
+            .fill(),
+        builtin::section("card", [
+            builtin::text("Discount: {self.discount.round_dp(2)}"),
+            builtin::title("Total: {self.total.round_dp(2)}"),
+            builtin::text(paid_or_not),
+            builtin::row([
+                builtin::button("Pay").lead().named("pay"),
+                builtin::button("Remove item").named("remove item"),
+                builtin::button("Start over").named("start over"),
+            ]),
+        ]),
+    ]);
+    let mut views = BTreeMap::new();
+    let mut main = uuid::Uuid::nil();
+    insert_page(&mut views, &mut main, "Order screen", page.widget());
+
+    let view = views.get_mut(&main).unwrap();
+    let mut own = std::collections::HashMap::new();
+    for (name, ty, initial) in [
+        ("order", FieldType::CustomStruct(order), "Order::new()"),
+        ("total", FieldType::Decimal, "rust_decimal::Decimal::ZERO"),
+        ("discount", FieldType::Decimal, "rust_decimal::Decimal::ZERO"),
+        ("problem", FieldType::String, "String::new()"),
+        ("chosen", FieldType::Option(Box::new(FieldType::Usize)), "None"),
+        (
+            "today",
+            FieldType::Date,
+            "chrono::NaiveDate::from_ymd_opt(2026, 2, 3).unwrap()",
+        ),
+    ] {
+        let mut field = CustomStateField::new(name.to_string());
+        field.field_type = ty;
+        field.default_expr = initial.to_string();
+        let source = FieldSource::Own(field.id);
+        own.insert(name, FieldRef { view: main, source, path: Vec::new() });
+        view.custom_state.push(field);
+    }
+    let mut widgets = std::collections::HashMap::new();
+    crate::schema::each_widget(view.hierarchy.root(), &mut |widget| {
+        widgets.insert(widget.properties.widget_name.clone(), widget.id);
+    });
+
+    let at = |name: &str, path: &[uuid::Uuid]| {
+        Some(FieldRef { path: path.to_vec(), ..own[name].clone() })
+    };
+    let input = |name: &str| FieldRef {
+        view: main,
+        source: FieldSource::Widget(widgets[name], "_value".to_string()),
+        path: Vec::new(),
+    };
+    let items = at("order", &[inside(order, "items")]);
+    let its_status = at("order", &[inside(order, "status")]);
+    let set = |field: Option<FieldRef>, value| Change { field, value };
+    let typed = |text: &str| From::Typed(text.to_string());
+    let named = |name: &str| From::Event(name.to_string());
+    let says = |text: &str| NodeKind::Set(vec![set(at("problem", &[]), typed(text))]);
+    let flow = |name: &str, widget: &str, event: &str| {
+        let row = EventRow { widget: Some((main, widgets[widget])), event: event.to_string() };
+        AppFlow::new(name, Trigger::Events(vec![row]))
+    };
+
+    // What only Rust can do.
+    let mut add_up = AppFlow::new("Add up", Trigger::Called);
+    let sum = "use rust_decimal::Decimal;\n\
+               let sum = self.order.items.iter().fold(Decimal::ZERO, |sum, item| {\n    \
+               sum + item.price * Decimal::from(item.count)\n});\n\
+               // Ten percent off from 100 on.\n\
+               self.discount = if sum < Decimal::from(100) { Decimal::ZERO } \
+               else { sum / Decimal::from(10) };\n\
+               self.total = sum - self.discount";
+    let summed = add_up.then(TRIGGER, 0, NodeKind::Rust(sum.to_string()));
+    add_up.then(summed, 0, says(""));
+    let run = || NodeKind::Run(Some(add_up.id));
+
+    let mut name_customer = flow("Name customer", "customer", "on_input");
+    let field = at("order", &[inside(order, "customer"), inside(customer, "name")]);
+    name_customer.then(TRIGGER, 0, NodeKind::Set(vec![set(field, named("text"))]));
+
+    let mut add_item = flow("Add item", "add item", "on_press");
+    let is_paid = Test {
+        left: From::Field(its_status.clone().unwrap()),
+        is: Is::Different,
+        right: From::Variant(unpaid),
+    };
+    let test = add_item.then(TRIGGER, 0, NodeKind::If { tests: vec![is_paid], any: false });
+    add_item.then(test, 0, says("This order is paid"));
+    let read = |from: &str, to, name: &str| NodeKind::Read {
+        from: From::Field(input(from)),
+        to,
+        name: name.to_string(),
+    };
+    let price = add_item.then(test, 1, read("price", FieldType::Decimal, "new_price"));
+    let count = add_item.then(price, 0, read("count", FieldType::U32, "new_count"));
+    let change = |name: &str, value| ItemChange { field: Some(inside(item, name)), value };
+    let made = NodeKind::Make {
+        of: Some(item),
+        name: "new_item".to_string(),
+        fields: vec![
+            change("name", From::Field(input("item name"))),
+            change("price", named("new_price")),
+            change("count", named("new_count")),
+        ],
+    };
+    let made = add_item.then(count, 0, made);
+    let add = NodeKind::AddItem { list: items.clone(), value: named("new_item") };
+    let added = add_item.then(made, 0, add);
+    let clear = ["item name", "price", "count"].map(|name| set(Some(input(name)), typed("")));
+    let cleared = add_item.then(added, 0, NodeKind::Set(clear.to_vec()));
+    add_item.then(cleared, 0, run());
+    add_item.then(price, 1, says("The price is not a number"));
+    add_item.then(count, 1, says("The count is not a whole number"));
+
+    let mut choose = flow("Choose item", "items", "on_rows_selected");
+    choose.then(TRIGGER, 0, NodeKind::Set(vec![set(at("chosen", &[]), named("index"))]));
+
+    let mut remove = flow("Remove item", "remove item", "on_press");
+    let chosen = Which::At(From::Field(own["chosen"].clone()));
+    let removed = remove.then(TRIGGER, 0, NodeKind::RemoveItem { list: items, which: chosen });
+    let none = remove.then(removed, 0, NodeKind::Clear(at("chosen", &[])));
+    let rows = FieldSource::Widget(widgets["items"], "_selected_rows".to_string());
+    let rows = FieldRef { view: main, source: rows, path: Vec::new() };
+    let empty = From::Formula("std::collections::BTreeSet::new()".to_string());
+    let none = remove.then(none, 0, NodeKind::Set(vec![set(Some(rows), empty)]));
+    remove.then(none, 0, run());
+    remove.then(removed, 1, says("Choose an item first"));
+
+    let mut pay = flow("Pay", "pay", "on_press");
+    let whole = From::Formula("self.total".to_string());
+    let nothing = Test { left: whole, is: Is::Equal, right: From::Formula("rust_decimal::Decimal::ZERO".to_string()) };
+    let test = pay.then(TRIGGER, 0, NodeKind::If { tests: vec![nothing], any: false });
+    pay.then(test, 0, says("There is nothing to pay"));
+    let done = "PaymentStatus::Paid { on: self.today, amount: self.total }";
+    let done = set(its_status, From::Formula(done.to_string()));
+    pay.then(test, 1, NodeKind::Set(vec![done, set(at("problem", &[]), typed(""))]));
+
+    let mut restart = flow("Start over", "start over", "on_press");
+    let blank = NodeKind::Clear(at("order", &[]));
+    let blank = restart.then(TRIGGER, 0, blank);
+    let inputs = ["customer", "item name", "price", "count"];
+    let clear = inputs.map(|name| set(Some(input(name)), typed("")));
+    let cleared = restart.then(blank, 0, NodeKind::Set(clear.to_vec()));
+    restart.then(cleared, 0, run());
+
+    let design = Design::default();
+    views.get_mut(&main).unwrap().hierarchy.refresh_looks(&design);
+    Compared {
+        design,
+        views,
+        main,
+        flows: vec![name_customer, add_item, choose, remove, pay, restart, add_up],
+        types,
+        size: [900.0, 1100.0],
+        presses: [
+            "Pay", "Customer<Ann", "Item<Desk", "Price<40", "Count<x", "Add", "Remove item",
+            "Count<2", "Add", "Start over", "Item<Desk", "Price<40", "Count<2", "Add", "Item<Pen",
+            "Price<10.5", "Count<3", "Add", "Desk", "Remove item", "Pay", "Item<Late", "Add",
+        ]
+        .map(String::from)
+        .to_vec(),
+    }
+}
+
 /// Puts the shell around some pages, and has each of them looked at.
 fn in_shell(
     design: Design,
@@ -872,6 +1127,12 @@ fn draw_preview(app: &Compared, path: &Path) -> Vec<Vec<String>> {
             crate::design_system::moonveil::host_theme(&app.design.moon_theme.theme())
         }
     };
+    // The previews share their fonts with each other, so an icon has to have
+    // its own from the start, here and in the application.
+    let settings = || iced::Settings {
+        fonts: crate::icon::FONTS.iter().map(|font| (*font).into()).collect(),
+        ..Default::default()
+    };
     let styles = CustomThemes::new(&theme);
     let mut run = app.run();
     run.page = Some(app.main);
@@ -893,7 +1154,7 @@ fn draw_preview(app: &Compared, path: &Path) -> Vec<Vec<String>> {
             // Each press needs a simulator of its own, over the views as they
             // are.
             let mut simulator =
-                iced_test::Simulator::with_size(Default::default(), app.size, preview);
+                iced_test::Simulator::with_size(settings(), app.size, preview);
             match press {
                 Some(press) => {
                     match press.split_once('<') {
@@ -989,6 +1250,10 @@ fn add_picture_test(app: &Compared, states: &[Vec<String>], package: &Path, pict
     let code = std::fs::read_to_string(&main).unwrap();
     let picture = picture.to_string_lossy().replace('\\', "/");
     let size = app.size;
+    let fonts = match code.contains("icon::FONTS") {
+        true => "fonts: icon::FONTS.iter().map(|font| (*font).into()).collect(),",
+        false => "",
+    };
     let presses = &app.presses;
 
     std::fs::write(
@@ -997,6 +1262,7 @@ fn add_picture_test(app: &Compared, states: &[Vec<String>], package: &Path, pict
             r#"{code}
 #[test]
 fn looks_like_the_preview() {{
+    let settings = || iced::Settings {{ {fonts} ..Default::default() }};
     let (mut app, _) = App::new();
     let presses: &[&str] = &{presses:?};
     let states: &[&[&str]] = &{states:?};
@@ -1007,7 +1273,7 @@ fn looks_like_the_preview() {{
                 {signals}
                 press => {{
                     let mut simulator =
-                        iced_test::Simulator::with_size(Default::default(), {size:?}, app.view());
+                        iced_test::Simulator::with_size(settings(), {size:?}, app.view());
                     match press.split_once('<') {{
                         Some((name, typed)) => {{
                             #[allow(unused_imports)]
@@ -1034,7 +1300,7 @@ fn looks_like_the_preview() {{
         {all}
         assert_eq!(all, states[index], "after {{:?}}", presses.get(index));
 
-        let drawn = iced_test::Simulator::with_size(Default::default(), {size:?}, app.view())
+        let drawn = iced_test::Simulator::with_size(settings(), {size:?}, app.view())
             .snapshot(&app.theme())
             .unwrap();
         if !drawn.matches_image(format!("{picture}-{{index}}")).unwrap() {{
@@ -1888,17 +2154,19 @@ fn generated_projects_compile() {
     took("projects written");
     let pictures = dir.join("pictures");
     let _ = std::fs::remove_dir_all(&pictures);
-    let compared: [(&str, fn() -> Compared); 10] = [
+    let compared: [(&str, fn() -> Compared); 11] = [
+        // The ones that take longest come first.
+        ("order_screen", order_screen),
+        ("order_app", order_app),
+        ("actions", actions_app),
+        ("lists", lists_app),
         ("roles_iced", || roles_app(DesignSystem::Iced)),
         ("roles_moonveil", || roles_app(DesignSystem::Moonveil)),
-        ("order_app", order_app),
         ("fields_iced", || made_pages(true, DesignSystem::Iced)),
         ("fields_moonveil", || made_pages(true, DesignSystem::Moonveil)),
         ("templates_iced", || templates_app(DesignSystem::Iced)),
         ("templates_moonveil", || templates_app(DesignSystem::Moonveil)),
-        ("actions", actions_app),
         ("shown", shown_app),
-        ("lists", lists_app),
     ];
     std::thread::scope(|scope| {
         for (name, app) in compared {
@@ -1941,19 +2209,21 @@ fn generated_projects_compile() {
     let programs = programs(&dir, &packages);
     took("tests built");
     // A graphics driver gives up on many more programs than this at a time.
-    let mut same = Vec::new();
-    for some in compared.chunks(3) {
-        let running: Vec<_> = some
-            .iter()
-            .map(|(name, _)| {
-                let program = programs.get(*name).expect("it was built");
-                (*name, Command::new(program).arg("--quiet").spawn().expect("it runs"))
-            })
-            .collect();
-        for (name, mut program) in running {
-            same.push((name, program.wait().unwrap().success()));
+    let left = std::sync::Mutex::new(compared.map(|(name, _)| name).into_iter());
+    let same = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                loop {
+                    let Some(name) = left.lock().unwrap().next() else { break };
+                    let program = programs.get(name).expect("it was built");
+                    let status = Command::new(program).arg("--quiet").status().expect("it runs");
+                    same.lock().unwrap().push((name, status.success()));
+                }
+            });
         }
-    }
+    });
+    let same = same.into_inner().unwrap();
     took("applications drawn");
     let different: Vec<_> =
         same.into_iter().filter(|(_, same)| !same).map(|(name, _)| name).collect();

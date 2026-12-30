@@ -83,6 +83,30 @@ pub fn formula(code: &str) -> Result<(), String> {
     }
 }
 
+/// Some statements, ready to have others after them.
+pub fn statements(code: &str) -> Result<String, String> {
+    closed(code)?;
+    let mut code = code.trim_end().to_string();
+    // Lines are moved in to fit what is around them.
+    if tokens(&code).any(|(token, piece)| token == Token::Text && piece.contains('\n')) {
+        return Err("Write a line break in a text as \\n".to_string());
+    }
+    let mut at = 0;
+    let mut last = None;
+    for (token, piece) in tokens(&code) {
+        at += piece.len();
+        if token != Token::Comment && !piece.trim().is_empty() {
+            last = Some((at, piece == ";" || piece == "}"));
+        }
+    }
+    match last {
+        None => return Err("There is no Rust in it yet".to_string()),
+        Some((_, true)) => {}
+        Some((end, false)) => code.insert(end, ';'),
+    }
+    Ok(code)
+}
+
 /// Whether everything that is opened is closed, in the right order.
 pub fn closed(code: &str) -> Result<(), String> {
     let mut open = Vec::new();
@@ -115,6 +139,21 @@ pub fn closed(code: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statements_leave_room_for_more() {
+        for (code, wanted) in [
+            ("a()", "a();"),
+            ("a(); // done\n", "a(); // done"),
+            ("a() // done", "a(); // done"),
+            ("if a { b() }", "if a { b() }"),
+        ] {
+            assert_eq!(statements(code), Ok(wanted.to_string()));
+        }
+        for code in ["", " // later", "a(", "\"a\nb\""] {
+            assert!(statements(code).is_err(), "{code}");
+        }
+    }
 
     #[test]
     fn what_is_open_has_to_be_closed() {

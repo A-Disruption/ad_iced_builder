@@ -98,6 +98,9 @@ pub enum NodeKind {
     /// Reads a number or a date in a text, and goes another way if it has
     /// none.
     Read { from: Value, to: FieldType, name: String },
+    /// Rust, for what the others cannot do. `self` is the view the flow is
+    /// about.
+    Rust(String),
 }
 
 /// A new value for a field of a struct, or for all of it.
@@ -301,8 +304,9 @@ impl NodeKind {
             Self::Read {
                 from: Value::default(),
                 to: FieldType::Decimal,
-                name: "number".to_string(),
+                name: "value".to_string(),
             },
+            Self::Rust(String::new()),
         ]
     }
 
@@ -318,6 +322,7 @@ impl NodeKind {
             Self::ChangeItem { changes, .. } => 6 + 2 * changes.len(),
             Self::RemoveItem { .. } | Self::Read { .. } => 5,
             Self::ForEach { .. } => 4,
+            Self::Rust(code) => 1 + code.lines().count().max(4),
         };
         40.0 + 26.0 * rows as f32
     }
@@ -336,6 +341,7 @@ impl NodeKind {
             Self::ForEach { .. } => "For each",
             Self::Clear(_) => "Clear",
             Self::Read { .. } => "Read text",
+            Self::Rust(_) => "Rust",
         }
     }
 
@@ -353,6 +359,7 @@ impl NodeKind {
             Self::ForEach { .. } => "Do something with every item of a list",
             Self::Clear(_) => "Empty a list, a text or another field",
             Self::Read { .. } => "Find the number or date in a text",
+            Self::Rust(_) => "Write what the other nodes cannot do",
         }
     }
 }
@@ -432,8 +439,9 @@ impl AppFlow {
     /// Adds a node after a way out of another, beside it.
     pub fn then(&mut self, from: u64, way: usize, kind: NodeKind) -> u64 {
         let beside = self.node(from).map_or(self.trigger_position, |node| node.position);
-        // Below what follows the ways before it.
-        let above = (0..way).filter_map(|way| self.node(self.next(from, way)?));
+        // Below what follows the other ways.
+        let others = self.wires.iter().filter(|wire| wire.from == from && wire.way != way);
+        let above = others.filter_map(|wire| self.node(wire.to));
         let y = above
             .map(|node| node.position.y + node.kind.height() + 30.0)
             .fold(beside.y + way as f32 * 60.0, f32::max);

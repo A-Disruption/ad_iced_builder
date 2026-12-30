@@ -5,7 +5,6 @@ use iced::widget::{
 };
 use iced::{Alignment, Color, Length, Padding, Point, Theme, Vector};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::data_structures::types::type_implementations::*;

@@ -4,7 +4,7 @@ use super::{Content, Node, Place, Slot, Template, TemplateId};
 use crate::data_structures::types::types::WidgetType;
 use crate::design_system::{Across, Prop, SpaceStep, Value};
 
-fn section(role: &'static str, children: impl IntoIterator<Item = Node>) -> Node {
+pub fn section(role: &'static str, children: impl IntoIterator<Item = Node>) -> Node {
     let mut node = Node::new(WidgetType::Container);
     node.role = Some(role);
     node.children([column(children).fill_width()])
@@ -14,7 +14,7 @@ fn column(children: impl IntoIterator<Item = Node>) -> Node {
     Node::new(WidgetType::Column).children(children)
 }
 
-fn row(children: impl IntoIterator<Item = Node>) -> Node {
+pub fn row(children: impl IntoIterator<Item = Node>) -> Node {
     Node::new(WidgetType::Row)
         .decide(Prop::Align, Value::Across(Across::Center))
         .children(children)
@@ -24,7 +24,7 @@ pub fn text(text: impl Into<String>) -> Node {
     Node::new(WidgetType::Text).text(text)
 }
 
-fn title(content: impl Into<String>) -> Node {
+pub fn title(content: impl Into<String>) -> Node {
     text(content).lead()
 }
 
@@ -50,7 +50,7 @@ pub fn page(children: impl IntoIterator<Item = Node>) -> Node {
 
 /// Content that scrolls once it no longer fits. The column keeps it at its own
 /// height when it does.
-fn scrolling(content: Node) -> Node {
+pub fn scrolling(content: Node) -> Node {
     Node::new(WidgetType::Scrollable)
         .fill()
         .children([column([content]).fill_width()])
@@ -121,7 +121,7 @@ pub fn detail() -> Node {
     ])
 }
 
-fn input(placeholder: &str, name: &str) -> Node {
+pub fn input(placeholder: &str, name: &str) -> Node {
     Node::new(WidgetType::TextInput).text(placeholder).named(name)
 }
 

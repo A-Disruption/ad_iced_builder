@@ -7,9 +7,10 @@ use super::flow::{AppFlow, NodeKind, TRIGGER, Trigger, Wire};
 use super::node_body::{self, Choices, NODE_WIDTH};
 use crate::logic::Run;
 use iced::Widget as _;
-use iced::widget::{button, checkbox, column, container, row, scrollable, space, text, text_input};
+use iced::widget::{button, checkbox, column, container, row, scrollable, space, text, text_editor, text_input};
 use iced::{Alignment, Element, Length, Point, Vector};
 use iced_nodegraph::prelude::*;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Where a wire attaches to a node.
@@ -65,6 +66,8 @@ pub enum Message {
     WayAdded(u64, NodeKind),
     /// The same, with ways that have nothing to do with the old ones.
     Rearmed(u64, NodeKind),
+    /// Something done to the Rust in a node.
+    Coded(u64, text_editor::Action),
     TriggerSet(Trigger),
     TriggerWayRemoved(usize, Trigger),
 }
@@ -76,6 +79,8 @@ pub struct Editor {
     /// Where the cursor is on the canvas. A right press does not say.
     cursor: Point,
     palette: Option<Palette>,
+    /// The Rust in the nodes of the open flow, each with its cursor.
+    code: HashMap<(Uuid, u64), text_editor::Content>,
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +93,24 @@ struct Palette {
 }
 
 impl Editor {
+    /// Reads the Rust in the open flow again, where something else changed it.
+    pub fn follow(&mut self, flows: &[AppFlow]) {
+        let nodes = self.open(flows).into_iter().flat_map(|flow| {
+            flow.nodes.iter().filter_map(|node| match &node.kind {
+                NodeKind::Rust(code) => Some(((flow.id, node.id), code)),
+                _ => None,
+            })
+        });
+        let nodes: Vec<_> = nodes.collect();
+        self.code.retain(|id, _| nodes.iter().any(|(other, _)| other == id));
+        for (id, code) in nodes {
+            let same = |held: &text_editor::Content| held.text().trim_end() == code.trim_end();
+            if !self.code.get(&id).is_some_and(same) {
+                self.code.insert(id, text_editor::Content::with_text(code));
+            }
+        }
+    }
+
     /// The flow that is open: the one that was chosen, or else the first.
     pub fn open<'f>(&self, flows: &'f [AppFlow]) -> Option<&'f AppFlow> {
         flows.iter().find(|flow| Some(flow.id) == self.open).or(flows.first())
@@ -96,6 +119,17 @@ impl Editor {
 
 /// Makes a change. Returns whether the project is another one now.
 pub fn update(
+    flows: &mut Vec<AppFlow>,
+    editor: &mut Editor,
+    choices: &Choices,
+    message: Message,
+) -> bool {
+    let changed = change(flows, editor, choices, message);
+    editor.follow(flows);
+    changed
+}
+
+fn change(
     flows: &mut Vec<AppFlow>,
     editor: &mut Editor,
     choices: &Choices,
@@ -229,6 +263,15 @@ pub fn update(
             node.kind = kind;
             flow.wires.retain(|wire| wire.from != id);
         }
+        Message::Coded(id, action) => {
+            let edits = action.is_edit();
+            let Some(content) = editor.code.get_mut(&(flow.id, id)) else { return false };
+            content.perform(action);
+            if let Some(node) = flow.node_mut(id).filter(|_| edits) {
+                node.kind = NodeKind::Rust(content.text());
+            }
+            return edits;
+        }
         Message::TriggerSet(trigger) => {
             flow.trigger = trigger;
             keep_ways(flow, TRIGGER, choices);
@@ -347,7 +390,7 @@ fn canvas<'a>(
     };
     graph = graph.push_node(put(TRIGGER, flow.trigger_position, "Trigger", body));
     for data in &flow.nodes {
-        let body = node_body::body(data, flow, choices);
+        let body = node_body::body(data, flow, choices, editor.code.get(&(flow.id, data.id)));
         graph = graph.push_node(put(data.id, data.position, data.kind.label(), body));
     }
     for wire in &flow.wires {

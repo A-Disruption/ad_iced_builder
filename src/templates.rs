@@ -54,8 +54,6 @@ pub struct Node {
     centered: bool,
     /// Hides what is typed.
     secret: bool,
-    /// What a pick list offers.
-    options: Vec<String>,
     /// The struct a data table shows, and its columns.
     rows_of: Option<(Uuid, Vec<String>)>,
     /// Rust for the list a data table shows, and whether its rows can be
@@ -81,7 +79,6 @@ impl Node {
             fit_height: false,
             centered: false,
             secret: false,
-            options: Vec::new(),
             rows_of: None,
             rows_from: None,
             choices_of: None,
@@ -138,11 +135,6 @@ impl Node {
 
     pub fn secret(mut self) -> Self {
         self.secret = true;
-        self
-    }
-
-    pub fn options(mut self, options: Vec<String>) -> Self {
-        self.options = options;
         self
     }
 
@@ -252,9 +244,6 @@ impl Node {
             props.container_center_length = Length::Fill;
         }
         props.is_secure = self.secret;
-        if self.kind == WidgetType::PickList && !self.options.is_empty() {
-            props.picklist_options = self.options.clone();
-        }
         if let Some((struct_id, columns)) = &self.rows_of {
             props.data_table_referenced_struct = Some(*struct_id);
             props.sync_data_table_columns(columns);
