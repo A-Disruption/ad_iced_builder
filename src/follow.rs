@@ -36,6 +36,8 @@ impl Files {
 /// What the builder has to say about the file.
 #[derive(Debug, Clone, PartialEq)]
 pub enum News {
+    /// Something was done, in words.
+    Done(String),
     /// Something did not work, in words.
     Problem(String),
     /// The file has mistakes, so it is not what is on screen.
@@ -118,8 +120,9 @@ pub fn view<'a>(news: &News, project: Option<&Path>) -> Element<'a, Message> {
         }
         shown
     };
+    let good = matches!(news, News::Done(_));
     let (title, more, buttons) = match news {
-        News::Problem(problem) => (
+        News::Done(problem) | News::Problem(problem) => (
             lines(problem),
             None,
             row![small("Close", Message::Dismiss).style(button::text)],
@@ -161,8 +164,9 @@ pub fn view<'a>(news: &News, project: Option<&Path>) -> Element<'a, Message> {
     let bar = container(row![words, space(), buttons.spacing(8)].spacing(12).align_y(Center));
     bar.padding([8, 16])
         .width(Fill)
-        .style(|theme: &Theme| {
-            let pair = theme.palette().warning.weak;
+        .style(move |theme: &Theme| {
+            let palette = theme.palette();
+            let pair = if good { palette.success.weak } else { palette.warning.weak };
             container::Style::default().background(pair.color).color(pair.text)
         })
         .boxed()

@@ -60,7 +60,11 @@ fn takes(kind: WidgetType, key: &str) -> String {
         "data_table_columns" => {
             let column = serde_json::to_value(DataTableColumn::default()).unwrap_or_default();
             let start = one_line(&to_node(&column));
-            return format!("a list of fields, or of groups for more: {start}");
+            return format!(
+                "a list of fields, or for more of columns such as {start}. sizing: Fit (as wide as what is in it, \
+                 from min_width to max_width), Fixed (width) or Fill (a share of what is left, by weight, but not \
+                 under min_width). align: Left, Center, Right"
+            );
         }
         "custom_style_name" => return format!("a style; {}", styles_of(kind)),
         "active_style_name" => return "the style while style_condition_field has style_condition_value".to_string(),
@@ -188,12 +192,12 @@ fn meaning(kind: WidgetType) -> &'static str {
         W::Markdown => "formatted text",
         W::MouseArea => "reports what the mouse does over its child",
         W::QRCode => "a QR code",
-        W::DataTable => "rows from a list in columns, to select, sort and size",
+        W::DataTable => "rows from a list in columns, to select, sort and size; the state `name_selected_rows`",
         W::Table => "rows from a list in plain columns",
-        W::ViewReference => "another page inside this one; with `more_pages` it switches between them",
-        W::Popover => "its first child, and the second in a small window when it is pressed",
-        W::Menu => "its first child, and the others as a menu when it is pressed",
-        W::Layer => "its child over everything else, as for a dialog; the state `name_open`",
+        W::ViewReference => "another page inside this one; with `more_pages` it switches between them, by `go to` with `in: name`",
+        W::Popover => "its first child, and the second in a small window when it is pressed; the state `name_open`",
+        W::Menu => "its first child, and the others as a menu when it is pressed; the state `name_open`",
+        W::Layer => "its child over everything else, as for a dialog, while the state `name_open` is true; not there otherwise",
         W::Toast => "its children as notifications in a corner",
         W::DatePicker => "a button for a day or a range of days; the state `name_selection`",
         W::Collapsible => "a title that folds its child away",

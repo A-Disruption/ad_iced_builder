@@ -245,7 +245,10 @@ impl Open {
         let events = parts::events(found, &self.names[&view], types);
         let known = events.iter().map(|event| event.name).collect::<Vec<_>>().join(", ");
         let brings = |event: &&WidgetEvent| event.carries.iter().any(|carried| !carried.maybe);
-        let is_switch = matches!(found.widget_type, WidgetType::Checkbox | WidgetType::Toggler);
+        let is_switch = matches!(
+            found.widget_type,
+            WidgetType::Checkbox | WidgetType::Toggler | WidgetType::Popover | WidgetType::Menu | WidgetType::Layer
+        );
         let event = match (event, value) {
             (Some(name), _) => events.iter().find(|event| event.name == name),
             (None, Some(_)) => events.iter().find(brings),
@@ -267,6 +270,7 @@ impl Open {
                 Some(value) => value.to_string(),
                 None if found.widget_type == WidgetType::Checkbox => (!props.checkbox_checked).to_string(),
                 None if found.widget_type == WidgetType::Toggler => (!props.toggler_active).to_string(),
+                None if is_switch => (!props.overlay_initially_open).to_string(),
                 None => return Err(format!("`{}` brings a value: say `{target}=…`", event.name)),
             };
             let wants = |what: &str| format!("`{name}` takes {what}, and not `{text}`");
@@ -281,7 +285,13 @@ impl Open {
                 ty if ty.contains("BTreeSet<usize>") => {
                     let all = text.split(',').filter(|n| !n.trim().is_empty());
                     let all: Result<Vec<i64>, _> = all.map(|n| n.trim().parse::<u32>().map(i64::from)).collect();
-                    Arg::Wholes(all.map_err(|_| wants("the places of rows from 0, such as 2 or 0,3"))?)
+                    let all = all.map_err(|_| wants("the places of rows from 0, such as 2 or 0,3"))?;
+                    if let Some(rows) = props.live_rows.as_ref().filter(|_| event.name == "on_rows_selected")
+                        && let Some(gone) = all.iter().find(|row| **row >= rows.len() as i64)
+                    {
+                        return Err(format!("`{name}` has no row {gone}: there are {}, from 0", rows.len()));
+                    }
+                    Arg::Wholes(all)
                 }
                 _ if found.widget_type == WidgetType::PickList => {
                     let linked = props.linked_table(types);
@@ -329,7 +339,19 @@ impl Open {
             let mut found = self.names[view].iter().filter(|(_, known)| to_snake_case(known) == wanted);
             found.next().map(|(id, _)| (*view, *id))
         };
-        let fits = |view: &&Uuid| page.is_none_or(|page| views[*view].name == page);
+        // A page is also known by the widget it is in.
+        let mut inside = Vec::new();
+        for view in pages.iter().filter_map(|page| views.get(page)) {
+            crate::schema::each_widget(view.hierarchy.root(), &mut |widget| {
+                let props = &widget.properties;
+                if widget.widget_type == WidgetType::ViewReference
+                    && page.is_some_and(|page| to_snake_case(page) == to_snake_case(&props.widget_name))
+                {
+                    inside.extend(props.referenced_view_id.iter().chain(&props.extra_view_ids).copied());
+                }
+            });
+        }
+        let fits = |view: &&Uuid| page.is_none_or(|page| views[*view].name == page || inside.contains(view));
         if let Some(found) = pages.iter().filter(fits).find_map(on) {
             return Ok(found);
         }
@@ -380,7 +402,11 @@ impl Open {
         }
     }
 
-    fn draw(&self, to: &Path) -> Result<(), String> {
+    fn draw(&mut self, to: &Path) -> Result<(), String> {
+        // Only the builder shows where there is nothing.
+        for view in self.it.run.views.values_mut() {
+            hide_bounds(view.hierarchy.root_mut());
+        }
         let data = &self.it.read.data;
         let design = data.design.clone().unwrap_or_default();
         let theme = theme(&design, &data.theme_name);
@@ -404,7 +430,14 @@ impl Open {
         // Its name gets what drew it at the end, and what is there already is
         // compared rather than written over.
         let folder = std::env::temp_dir().join(format!("adui-picture-{}", Uuid::new_v4()));
-        let drawn = iced_test::Simulator::with_size(settings, self.size, preview)
+        super::draw_without_graphics_card();
+        let mut window = iced_test::Simulator::with_size(settings, self.size, preview);
+        // What opens slowly is open by the second time.
+        for later in [0, 10] {
+            let now = iced::time::Instant::now() + std::time::Duration::from_secs(later);
+            window.simulate([iced::Event::Window(iced::window::Event::RedrawRequested(now))]);
+        }
+        let drawn = window
             .snapshot(&theme)
             .map_err(|error| error.to_string())
             .and_then(|picture| {
@@ -418,6 +451,11 @@ impl Open {
         let _ = std::fs::remove_dir_all(folder);
         moved.map(drop)
     }
+}
+
+fn hide_bounds(widget: &mut crate::data_structures::types::types::Widget) {
+    widget.properties.show_widget_bounds = false;
+    widget.children.iter_mut().for_each(hide_bounds);
 }
 
 fn theme(design: &Design, name: &str) -> iced::Theme {
@@ -479,6 +517,25 @@ mod tests {
             let (out, good) = said(&file, &[what]);
             assert!(!good && out.contains(says), "{what}: {out}");
         }
+    }
+
+    /// The second example in the guide, which has a bit of everything.
+    #[test]
+    fn the_books_are_lent_and_deleted() {
+        let (folder, file) = Folder::new(include_str!("books.adui"));
+        let read = crate::command::read(Path::new(&file)).unwrap().unwrap();
+        assert!(read.hints.is_empty() && read.notes.is_empty(), "{:?} {:?}", read.hints, read.notes);
+        let picture = folder.0.join("page.png").to_string_lossy().into_owned();
+        let begin = ["title=Momo", "add", "title=Dune", "title.on_submit", "list=1"];
+        let lend = [&begin[..], &["lend", "borrower=Ann", "lending/lend", "back", "only_lent", &picture]].concat();
+        let (out, good) = said(&file, &[&lend[..], &["restart"]].concat());
+        assert!(good && out.contains("note = \"Who is it?\""), "{out}");
+        assert!(out.contains("title: Dune, borrower: Ann, lent_on: 20"), "{out}");
+        // The row is counted in what is shown.
+        let (out, good) = said(&file, &[&lend[..], &["list=0", "returned", "ask", "delete"]].concat());
+        assert!(good && out.contains("books: 1 rows\n    id: 1, title: Momo, borrower: , lent_on: nothing"), "{out}");
+        let (out, good) = said(&file, &[&begin[..4], &["list=2"]].concat());
+        assert!(!good && out.contains("has no row 2: there are 2"), "{out}");
     }
 
     #[test]

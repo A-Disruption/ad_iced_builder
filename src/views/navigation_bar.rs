@@ -12,6 +12,7 @@ pub enum Message {
     OpenProject,
     SaveProject,
     SaveProjectAs,
+    ForAnAi,
 }
 
 pub fn navigation_bar<'a>(
@@ -107,6 +108,14 @@ pub fn navigation_bar<'a>(
                     .style(button::text)
                     .on_press(Message::SaveProjectAs),
                 "Save As… (Ctrl+Shift+S)",
+            )
+            .position(tooltip::Position::Bottom),
+            tooltip(
+                button(icon::bot().center())
+                    .width(35)
+                    .style(button::text)
+                    .on_press(Message::ForAnAi),
+                "Let an AI work on this project",
             )
             .position(tooltip::Position::Bottom),
             //button(icon::settings().center())

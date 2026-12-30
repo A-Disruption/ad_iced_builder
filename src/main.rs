@@ -661,6 +661,16 @@ impl AdUiBuilder {
                         navigation_bar::Message::SaveProjectAs => {
                             return Task::done(Message::SaveProjectAs);
                         }
+                        navigation_bar::Message::ForAnAi => {
+                            let said = match &self.save_path {
+                                Some(path) => command::guide::write_beside(path),
+                                None => Err("Save the project first, so that an AI can find it.".to_string()),
+                            };
+                            self.file.news = Some(match said {
+                                Ok(said) => follow::News::Done(said),
+                                Err(problem) => follow::News::Problem(problem),
+                            });
+                        }
                     },
                     ViewMessage::WidgetTree(msg) => {
                         // The picker's open state belongs to the application,

@@ -20,21 +20,32 @@ pages:
       note: String
       urgent: i64
     layout:
-      column:
-      spacing: 12
-      padding: 20
+      container:
+      role: page
       children:
-        - text: "{self.tickets.len()} tickets, {self.urgent} urgent"
-        - text_input: What is wrong?
-          name: title
-        - row:
-          spacing: 8
+        - column:
+          width: fill
+          height: fill
           children:
-            - button: Add
-              name: add
-            - button: Close all
-              name: close_all
-        - text: "{self.note}"
+            - text: "{self.tickets.len()} tickets, {self.urgent} urgent"
+              lead: true
+            - container:
+              role: card
+              children:
+                - column:
+                  width: fill
+                  children:
+                    - text_input: What is wrong?
+                      name: title
+                      on_submit: true
+                    - row:
+                      children:
+                        - button: Add
+                          name: add
+                          lead: true
+                        - button: Close all
+                          name: close_all
+                    - text: "{self.note}"
   Help:
     layout:
       text: Ask somebody.

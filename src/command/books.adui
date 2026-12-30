@@ -1,0 +1,208 @@
+app: Books
+
+types:
+  Book:
+    key: id
+    fields:
+      id: i64
+      title: String
+      borrower: String
+      lent_on: Option<Date>
+
+pages:
+  Books:
+    main: true
+    state:
+      books: { type: Vec<Book>, kept: true }
+      note: String
+    layout:
+      container:
+      role: page
+      children:
+        - column:
+          width: fill
+          height: fill
+          children:
+            - text: "Books{if self.books.is_empty() { \": none yet\" } else { \"\" }}"
+              lead: true
+            - row:
+              children:
+                - text_input: Title
+                  name: title
+                  on_submit: true
+                - button: Add
+                  name: add
+                  lead: true
+            - checkbox: Only lent books
+              name: only_lent
+            - text: "{self.note}"
+            - data_table:
+              name: list
+              of: Book
+              rows_from: "self.books.iter().filter(|book| !self.only_lent_checked || !book.borrower.is_empty()).cloned().collect::<Vec<_>>()"
+              row_selection: Single
+              overflow: Shrink
+              columns:
+                - { field: title, header: Title, sizing: Fill, weight: 2, min_width: 150 }
+                - { field: borrower, header: Lent to, sizing: Fill, min_width: 150 }
+
+  Book details:
+    state:
+      book: Book
+    layout:
+      container:
+      role: page
+      children:
+        - column:
+          width: fill
+          height: fill
+          children:
+            - button: Back
+              name: back
+            - text: "{self.book.title}"
+              lead: true
+            - view_reference: On the shelf
+              name: lending
+              more_pages: [Lent out]
+            - button: Delete…
+              name: ask
+            - layer:
+              name: sure
+              children:
+                - container:
+                  role: dialog
+                  children:
+                    - column:
+                      children:
+                        - text: Delete this book?
+                          lead: true
+                        - text: It will be gone for good.
+                        - row:
+                          children:
+                            - button: Delete
+                              name: delete
+                              lead: true
+                            - button: Keep
+                              name: keep
+
+  On the shelf:
+    state: { note: String }
+    layout:
+      container:
+      role: card
+      children:
+        - column:
+          width: fill
+          children:
+            - text_input: Who borrows it?
+              name: borrower
+            - button: Lend
+              name: lend
+              lead: true
+            - text: "{self.note}"
+
+  Lent out:
+    state: { text: String }
+    layout:
+      container:
+      role: card
+      children:
+        - column:
+          width: fill
+          children:
+            - text: "{self.text}"
+            - button: It is back
+              name: returned
+              lead: true
+
+flows:
+  Add book:
+    when: [add.on_press, title.on_submit]
+    do:
+      - if: "=self.title_value.trim().is_empty()"
+        then:
+          - set: { note: A book needs a title }
+          - stop
+      - make: Book
+        as: new_book
+        with: { title: "=self.title_value.trim().to_string()" }
+      - add: =new_book
+        to: books
+      - set: { note: "", title_value: "" }
+
+  Open book:
+    when: list.on_rows_selected
+    do:
+      - set: { Book details/book: =event.row }
+      - clear: list_selected_rows
+      - run: Show lending
+      - go to: Book details
+
+  Show lending:
+    when: called
+    do:
+      - if: =Book details/book.borrower is empty
+        then:
+          - go to: On the shelf
+            in: Book details/lending
+        else:
+          - set: { Lent out/text: =Book details/book.borrower }
+          - go to: Lent out
+            in: Book details/lending
+
+  Lend:
+    page: On the shelf
+    when: lend.on_press
+    do:
+      - if: =borrower_value is empty
+        then:
+          - set: { note: Who is it? }
+          - stop
+      - set:
+          Book details/book.borrower: =borrower_value
+          Book details/book.lent_on: =Some(chrono::Local::now().date_naive())
+          borrower_value: ""
+          note: ""
+      - run: Keep book
+
+  Return:
+    page: Lent out
+    when: returned.on_press
+    do:
+      - set: { Book details/book.borrower: "", Book details/book.lent_on: =None }
+      - run: Keep book
+
+  Keep book:
+    when: called
+    do:
+      - change: books
+        where: { id: =Book details/book.id }
+        set: { borrower: =Book details/book.borrower, lent_on: =Book details/book.lent_on }
+      - run: Show lending
+
+  Ask:
+    page: Book details
+    when: ask.on_press
+    do:
+      - set: { sure_open: "true" }
+
+  Keep:
+    page: Book details
+    when: keep.on_press
+    do:
+      - set: { sure_open: "false" }
+
+  Delete:
+    page: Book details
+    when: delete.on_press
+    do:
+      - set: { sure_open: "false" }
+      - remove: Books/books
+        where: { id: =book.id }
+      - go to: Books
+
+  Back:
+    page: Book details
+    when: back.on_press
+    do:
+      - go to: Books

@@ -1351,6 +1351,7 @@ fn draw_preview(app: &Compared, path: &Path) -> Vec<Vec<String>> {
             &app.types,
         );
         use iced_test::selector::Bounded as _;
+        crate::command::draw_without_graphics_card();
         let mut simulator = iced_test::Simulator::with_size(settings(), app.size, preview);
         if let Some(index) = picture {
             simulator

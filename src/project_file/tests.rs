@@ -78,10 +78,7 @@ pub fn check(data: &ProjectDataRef<'_>) -> String {
     let read = read(&text).unwrap_or_else(|troubles| {
         panic!("what was written cannot be read: {troubles:#?}\n{}", numbered(&text))
     });
-    let mut read = read.data;
-    for view in read.views.values_mut() {
-        view.hierarchy.refresh_looks(read.design.as_ref().unwrap());
-    }
+    let read = read.data;
     let again = borrowed(&read);
     let (before, after) = (files(data), files(&again));
     assert_eq!(
@@ -295,6 +292,14 @@ flows:
         assert_eq!(it.read.hints, [], "{step}");
         assert!(flows::about(step).is_some());
     }
+}
+
+#[test]
+fn a_page_is_not_called_like_a_type() {
+    let text = include_str!("sample.adui").replace("  Help:\n", "  Ticket:\n").replace("go to: Help", "go to: Ticket");
+    let text = text.replace("  Help:\r\n", "  Ticket:\r\n");
+    let notes = read(&text).unwrap().notes;
+    assert!(notes.iter().any(|note| note.line > 0 && note.text.contains("is a type already")), "{notes:?}");
 }
 
 #[test]

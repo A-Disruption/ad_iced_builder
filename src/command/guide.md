@@ -1,0 +1,76 @@
+# Building applications in ad_iced_builder
+
+A project is one text file, `name.adui`, in YAML. It becomes a desktop application in Rust with iced. You write the file; the builder shows it at once if it is open there, and the person can go on with it by hand. There is nothing to compile while you work.
+
+`PROGRAM` below stands for this program:
+    {program}
+
+## How to work
+
+1. Write or change the file. Write it in one go where you can: a file that is half done shows up as mistakes in the builder.
+2. `PROGRAM check shop.adui` says what is wrong, with line numbers. Do this after every change. `hint` lines do not stop anything, but are usually right.
+3. `PROGRAM press shop.adui title="No light" add` uses the application and says what changed in the state and what was saved (more below). This is how you find out that a flow does what it should. Try what should fail as well.
+4. `PROGRAM picture shop.adui page.png title="No light" add` draws it. Look at the picture: it shows what `check` cannot, such as text that does not fit or a gap that looks wrong.
+5. `PROGRAM describe pick_list` says everything about one kind of widget; `describe shop.adui` lists what is in a project, with the state each page has. Look things up rather than guess: there are many settings.
+
+Never touch `name.test.db`, the person's own test data. `press` and `picture` do not use it.
+
+## An example
+
+```yaml
+{example}```
+
+## A larger example
+
+It has a table, a page for one row with a copy of it, a part that changes with the state, and a question before something is deleted.
+
+```yaml
+{books}```
+
+- **Show something only sometimes:** a text can come out empty, as in the title of the first page. For anything else make small pages, put a `view_reference` with `more_pages` where they go, and switch it, as `Show lending` does. The small pages have state of their own, so `set` what they show.
+- **Ask first:** a `layer` is there while its state `name_open` is true.
+- **A table that filters:** `rows_from` is any Rust that makes a list. `=event.row` is the row that was pressed; `=event.index` counts in what is shown, so find the row by its key. Clear `name_selected_rows` when you leave the page, so that the same row can be pressed again.
+- An `Option` is set with `=Some(…)` or `=None`. Today is `chrono::Local::now().date_naive()`, and `.format("%-d %B %Y")` writes a day out.
+
+## The file
+
+- Names of types, pages, flows and state are the keys. Order matters for fields, variants, columns and children, and for nothing else.
+- A page is `state:` and `layout:`. The layout is one widget. One page has `main: true`; it is the one that opens.
+- A widget is written as its kind with its text, and its settings beside that, at the same depth: `- button: Save`, then `name: save` under `button`. A kind without a text is `- column:`.
+- **Give a widget a `name`** if a flow listens to it. Its name is written `add item` or `add_item`; in `when:` it is always `add_item`.
+- **Widgets make state by themselves.** A `text_input` named `title` keeps its text in `title_value`; the list of widgets below says which state each kind makes. Do not declare it, just use it. Declare the rest under `state:`.
+- `state:` takes a type, or `{ type: i64, starts: "5" }` where `starts` is Rust. `kept: true` on a `Vec` of a type with a `key` saves its rows in the application's database: they are loaded at the start and every change is saved, with nothing more to do. Other pages can use it as `Main/tickets`.
+- A `key` is a field of type i64 or Uuid. New rows get theirs by themselves; do not set it in `make`.
+- Text with `{…}` holds Rust: `"{self.note}"`, `"{self.tickets.len()} open"`. State of the same page is always `self.name` in Rust. Put such text in quotes, as YAML gives braces a meaning of their own.
+- Quote anything YAML would read differently: text with `: ` or ` #` in it, and text that is a number, `yes`, `null` or begins with one of `{ [ & * ! | > ' " % @`.
+- A `pick_list` with `choices_from: Level` holds an `Option<Level>` in `name_selected`. To put it in a field of type Level: `=self.level_selected.clone().unwrap_or_default()`.
+- With `options: [Small, Large]` it holds an `Option<String>`. Use that where the words have to read well: a variant is one word of letters, digits and `_`, and is shown the way it is written.
+- Comments you write are lost when the person saves in the builder.
+- **Leave the part `builder:` at the end alone.** The builder makes it; a new file has none. When you rename a type, a field, a variant, a page or a flow, write `was: old name` in it, so the builder knows it is the same one and the rows in the database stay. A plain field becomes `new_name: { type: String, was: old_name }`.
+- A list of rows to start with is something the person makes in the builder. Do not write `name.rows.json`.
+
+{types}
+## Trying it out
+
+{press}
+## Looks
+
+Leave looks to the design. Put `role: page` on a container around everything, `role: card` on a container around what belongs together, `lead: true` on the title and on the main button. The widgets inside follow, except on a page inside a `view_reference`, which needs a container with a role of its own. They stay right when the person changes the design. Set sizes and styles by hand only where that is not enough, and then with the steps of the design, as in `spacing: MD`.
+
+A `column` or `row` is as large as what is in it, unless it has `width: fill` or `height: fill`. What should fill the window has to say so all the way down.
+
+{design}
+## Pages
+
+- `go to: Help` shows another page in place of this one.
+- To keep something around the pages, such as a menu, write `- view_reference: Orders` in the main page, with `name: shown` and `more_pages: [Customers, Help]`. Then `- go to: Help` with `in: shown` switches it. It works on any page; from another one say `in: Orders/shown`.
+- A flow for a widget that is not on the main page says which page it is on, as in `page: Help`, and `self` is that page. All other flows belong to the main page, also those that are `called`. State of another page is `Help/note`, alone or as `=Help/note`. Rust sees only `self`, the page of the flow, so to calculate with something from another page, `set` it to a field of this one first.
+
+## Flows
+
+{steps}
+Rust in a flow is real Rust and is checked as such. `self` is borrowed, so `.clone()` what you take out of it. A field alone, as in `=order.customer`, needs no `self` and no `clone`.
+
+## Widgets
+
+{widgets}

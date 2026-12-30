@@ -3295,7 +3295,10 @@ fn build_layer_preview<'a>(
 
     // A closed `Layer` draws nothing and occupies no space, which would leave
     // it unselectable on the canvas. The handle beside it is the builder's own
-    // affordance and is not part of the generated code.
+    // affordance, there while the bounds of the widgets are shown.
+    if !highlight_selected {
+        return layer.boxed();
+    }
     row![
         button(text(if is_open { "Layer (open)" } else { "Layer" }))
             .style(button::secondary)

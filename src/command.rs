@@ -1,6 +1,7 @@
 //! The builder without its window: what an AI, or anyone in a terminal, uses
 //! to find out about a project and to try it.
 
+pub mod guide;
 pub mod press;
 
 use crate::code_gen_version_two::CodeGeneratorV2;
@@ -14,18 +15,22 @@ use std::process::ExitCode;
 
 const HELP: &str = "ad_iced_builder [project]            opens the builder
 ad_iced_builder check <project>      says what is wrong with a project, line by line
+ad_iced_builder guide                says all an AI has to know to build a project
+ad_iced_builder guide <project>      writes an AGENTS.md and a CLAUDE.md beside a project, for an AI to find
 ad_iced_builder describe [word]      says what there is to write in one
 ad_iced_builder press <project> <what>...
                                      uses its widgets, and says what changed and what was saved
 ad_iced_builder picture <project> <file.png> [<what>...]
                                      draws a page, after using its widgets if you say so
 
-What to use is said by the names of the widgets:
+";
+
+pub const HOW_TO_PRESS: &str = "What to use is said by the names of the widgets:
   save               presses the button save, or switches the checkbox
   customer=Ann       types into a field, picks from a list, or moves a slider
   items=2            selects a row of a table, from 0
   title.on_submit    any event by its name, with =value if it brings one
-  Help/back          a widget on a page that is inside the open one
+  Help/back          a widget on the page Help, where another one that is open has a widget of that name
   \"flow:Every day\"   runs a flow, as when its time has come
   restart            closes the application and opens it again
   after.png          draws the page at that point
@@ -42,21 +47,20 @@ pub fn run() -> Option<ExitCode> {
     if project_to_open().is_some() {
         return None;
     }
-    if std::env::var_os("ICED_TEST_BACKEND").is_none() {
-        // Draws without a graphics card, and starts faster.
-        // SAFETY: nothing has started a thread yet.
-        #[allow(unsafe_code)]
-        unsafe {
-            std::env::set_var("ICED_TEST_BACKEND", "vello-cpu")
-        };
-    }
+    draw_without_graphics_card();
     let result = match *command {
         "check" => one_project(rest).and_then(check),
         "describe" => describe_words(rest),
+        "guide" => match rest {
+            [] => Ok((guide::text(), true)),
+            _ => one_project(rest).and_then(|path| {
+                guide::write_beside(path).map(|said| (format!("{said}\n"), true))
+            }),
+        },
         "press" => press::press(rest),
         "picture" => press::picture(rest),
-        "help" | "--help" | "-h" => Ok((HELP.to_string(), true)),
-        other => Err(format!("There is no command `{other}`.\n\n{HELP}")),
+        "help" | "--help" | "-h" => Ok((format!("{HELP}{HOW_TO_PRESS}"), true)),
+        other => Err(format!("There is no command `{other}`.\n\n{HELP}{HOW_TO_PRESS}")),
     };
     Some(match result {
         Ok((text, good)) => {
@@ -68,6 +72,22 @@ pub fn run() -> Option<ExitCode> {
             ExitCode::from(2)
         }
     })
+}
+
+/// What is drawn without a window from now on needs no graphics card. That
+/// starts faster, and graphics drivers have crashed when several drew at once.
+pub fn draw_without_graphics_card() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if std::env::var_os("ICED_TEST_BACKEND").is_none() {
+            // SAFETY: Windows allows this at any time. Elsewhere it is called
+            // before there are other threads, but for tests.
+            #[allow(unsafe_code)]
+            unsafe {
+                std::env::set_var("ICED_TEST_BACKEND", "vello-cpu")
+            };
+        }
+    });
 }
 
 /// The project that the builder should open with.
@@ -139,7 +159,7 @@ fn read(path: &Path) -> Result<Result<Read, String>, String> {
         let lines = troubles.iter().map(|it| said(path, it.line, &it.text));
         let count = troubles.len();
         let lines: String = lines.collect();
-        format!("{lines}{}. Nothing else is checked until the file can be read.\n", problems(count))
+        format!("{lines}{}. There may be more, which only shows once this is put right.\n", problems(count))
     }))
 }
 

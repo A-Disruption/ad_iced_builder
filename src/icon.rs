@@ -67,6 +67,8 @@ chrome_icons! {
     code => "code",
     /// Copy to clipboard.
     copy => "copy",
+    /// Help for an AI.
+    bot => "bot",
     /// The project's data.
     database => "database",
     /// New project.

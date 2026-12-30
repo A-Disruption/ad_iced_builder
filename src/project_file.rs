@@ -725,6 +725,14 @@ fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
         {
             troubles.note(entry.line, "A page's name begins with a letter, and has only letters, digits and spaces");
         }
+        // Both become a struct, but the main page's is called App.
+        let names = types.structs.values().map(|def| &def.name);
+        let mut names = names.chain(types.enums.values().map(|def| &def.name));
+        let is_main = entry.value.get("main").and_then(Node::as_text) == Some("true");
+        if !is_main && names.any(|name| to_snake_case(name) == to_snake_case(&entry.key)) {
+            let text = format!("`{0}` is a type already. Give the page another name, such as `{0} details`", entry.key);
+            troubles.note(entry.line, text);
+        }
         pages.push((id, entry.key.clone()));
     }
     let flow_nodes = root.get("flows").map(Node::entries).unwrap_or_default();
@@ -821,6 +829,9 @@ fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
                 format!("What was exported cannot be read. Leave this part as the builder wrote it ({error})"),
             ),
         }
+    }
+    for view in data.views.values_mut() {
+        view.hierarchy.refresh_looks(&design);
     }
     data.design = Some(design);
     Read { data, lines, notes: Vec::new(), hints: Vec::new() }

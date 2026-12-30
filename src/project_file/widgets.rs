@@ -122,7 +122,7 @@ fn prefixes(kind: WidgetType) -> &'static [&'static str] {
 pub fn head(kind: WidgetType) -> Option<&'static str> {
     use WidgetType as W;
     Some(match kind {
-        W::Button | W::Text | W::Popover | W::Menu | W::Toast | W::Layer => "text_content",
+        W::Button | W::Text | W::Popover | W::Menu | W::Toast => "text_content",
         W::TextEditor => "text_editor_placeholder",
         W::TextInput => "text_input_placeholder",
         W::Checkbox => "checkbox_label",

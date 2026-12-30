@@ -769,8 +769,12 @@ impl<'p> Writer<'p> {
             NodeKind::Clear(field) => {
                 let field = field.as_ref().ok_or("Choose a field to clear")?;
                 let (found, place) = self.field(field)?;
-                let ty = found.ty.ok_or(format!("{} cannot be cleared", found.name))?;
-                for (text, export_only) in assigned(field, &place, &ty.default_value(types)) {
+                let empty = match &found.ty {
+                    Some(ty) => ty.default_value(types),
+                    None if found.rust.contains("BTreeSet<") => "std::collections::BTreeSet::new()".to_string(),
+                    None => return Err(format!("{} cannot be cleared", found.name)),
+                };
+                for (text, export_only) in assigned(field, &place, &empty) {
                     self.push(depth, text, export_only);
                 }
                 self.keep_whole(&Some(field.clone()), depth);

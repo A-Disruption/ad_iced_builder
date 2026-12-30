@@ -804,7 +804,7 @@ pub fn help() -> String {
         "A flow has `when:`, what sets it off, and `do:`, a list of steps.
 when: save.on_press, a list of such events, start (the application opens), called (another flow runs it), \
 every 5 seconds, or keys ctrl+s
-enabled: false switches it off. A flow for the widgets of a page that is not the main one says `page: Help`.
+enabled: false switches it off. A flow for the widgets of a page that is not the main one says `page: Help`. All other flows, also those that are called, belong to the main page and have no `page`.
 
 Values: `=` begins a field (=order.total), what an event brought (=event.text), a name made with `as:`, \
 a variant (=Status::Paid) or Rust (=self.items.len() > 3). Anything else is text, and is turned into a \
@@ -904,7 +904,17 @@ pub fn read(
     }
     let seen = home(&flow, project.main);
     if seen != page && reader.troubles.is_empty() {
-        let text = format!("This flow is about the page {0}. Give it `page: {0}`", book.page_word(seen));
+        let text = match &flow.trigger {
+            Trigger::Events(_) => {
+                format!("This flow is about the page {0}. Give it `page: {0}`", book.page_word(seen))
+            }
+            _ => format!(
+                "Only a flow for a widget can have a page of its own. One that is called, or set off by \
+                 the start, time or a key, belongs to {}: leave out `page`, and write `{}/name` for the other page",
+                book.page_word(seen),
+                book.page_word(page)
+            ),
+        };
         reader.troubles.add(node.line, text);
     }
     reader.words.carried = carried(project, &flow);
