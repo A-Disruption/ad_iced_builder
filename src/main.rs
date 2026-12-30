@@ -1573,7 +1573,7 @@ impl AdUiBuilder {
 
                 self.preview_frame.view(
                     window_id,
-                    &window.config.title,
+                    &self.app_name,
                     None,
                     title_bar,
                     content,
@@ -3468,6 +3468,9 @@ mod tests {
         assert_eq!(app.export.note.as_ref().map(|(bad, _)| *bad), Some(false), "{:?}", app.export);
         let read = |file: &str| std::fs::read_to_string(folder.join("ann_s_shop").join(file)).unwrap();
         assert!(read("Cargo.toml").contains("name = \"ann_s_shop\""));
+        let main = read("src/main.rs");
+        let title = main.split("fn title").nth(1).unwrap().lines().nth(1).unwrap().trim();
+        assert_eq!(title, "String::from(\"Ann's shop\")");
         assert!(read("src/starting.json").contains("Ann"));
         assert!(read("src/database.rs").contains("include_str!(\"starting.json\")"));
         assert_eq!(app.exported.updates.len(), 1);

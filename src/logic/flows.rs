@@ -874,6 +874,17 @@ impl<'p> Writer<'p> {
                         self.line(depth, "}");
                     }
                     (false, no_else) => {
+                        // A formula by itself needs no brackets, except
+                        // around a struct that is written out.
+                        let alone = match &tests[..] {
+                            [Test { left: Value::Formula(code), is: Is::Yes, .. }]
+                                if !code.contains('{') =>
+                            {
+                                self.formula(code).ok()
+                            }
+                            _ => None,
+                        };
+                        let condition = alone.unwrap_or(condition);
                         self.line(depth, format!("if {condition} {{"));
                         self.follow(yes, join, depth + 1);
                         self.at = id;

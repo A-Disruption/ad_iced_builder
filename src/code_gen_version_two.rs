@@ -118,15 +118,7 @@ impl<'a> CodeGeneratorV2<'a> {
         self.app_name = if name.trim().is_empty() {
             "App".to_string()
         } else {
-            name.chars()
-                .map(|c| {
-                    if c.is_alphanumeric() || c == '_' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect::<String>()
+            name.trim().to_string()
         };
     }
 
@@ -164,8 +156,13 @@ impl<'a> CodeGeneratorV2<'a> {
     /// The window the generated application opens.
     ///
     /// The builder's own Visualizer window stands in for it: that is the one
-    /// showing the project, so its settings are the project's settings.
+    /// showing the project, so its settings are the project's settings. What it
+    /// is called there is the builder's own name for it, though.
     fn generated_window_config(&self) -> WindowConfig {
+        WindowConfig { title: self.app_name.clone(), ..self.window_config() }
+    }
+
+    fn window_config(&self) -> WindowConfig {
         let fallback =
             || WindowConfig::new("Visualizer".to_string(), window::Settings::default());
 

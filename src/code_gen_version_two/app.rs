@@ -382,7 +382,7 @@ fn emit_new_fields(b: &mut CodeBuilder, code: &ViewCode<'_>) {
 fn generate_title_method(b: &mut CodeBuilder, window_title: &str) {
     b.line("fn title(&self) -> String {");
     b.increase_indent();
-    b.line(&format!("String::from(\"{}\")", window_title));
+    b.line(&format!("String::from({window_title:?})"));
     b.decrease_indent();
     b.line("}");
 }
