@@ -1,3 +1,4 @@
+use crate::design_system::resolve::Looks;
 use iced::widget::{
     combo_box, markdown, progress_bar, qr_code, radio, slider, text, text_editor, toggler,
     vertical_slider,
@@ -1650,7 +1651,9 @@ pub struct CommonProperties {
 
 impl CommonProperties {
     /// Check widgets to find common properties
-    pub fn from_widgets(widgets: &[&Widget]) -> Self {
+    /// Values are read off the looks: a widget that follows its section still
+    /// has older ones of its own underneath.
+    pub fn from_widgets(widgets: &[&Widget], looks: &Looks) -> Self {
         if widgets.is_empty() {
             return Self::default();
         }
@@ -1684,25 +1687,25 @@ impl CommonProperties {
         });
 
         // Check for uniform values
-        let uniform_width = Self::get_uniform_property(widgets, |w| w.properties.width);
-        let uniform_height = Self::get_uniform_property(widgets, |w| w.properties.height);
+        let uniform_width = Self::get_uniform_property(widgets, |w| looks.look(w).width);
+        let uniform_height = Self::get_uniform_property(widgets, |w| looks.look(w).height);
         let uniform_padding_mode =
-            Self::get_uniform_property(widgets, |w| w.properties.padding_mode);
-        let uniform_padding = Self::get_uniform_property(widgets, |w| w.properties.padding);
+            Self::get_uniform_property(widgets, |w| looks.look(w).padding_mode);
+        let uniform_padding = Self::get_uniform_property(widgets, |w| looks.look(w).padding);
         let uniform_spacing = if has_spacing {
-            Self::get_uniform_property(widgets, |w| w.properties.spacing)
+            Self::get_uniform_property(widgets, |w| looks.look(w).spacing)
         } else {
             None
         };
         let uniform_text_size = if has_text_properties {
-            Self::get_uniform_property(widgets, |w| w.properties.text_size)
+            Self::get_uniform_property(widgets, |w| looks.look(w).text_size)
         } else {
             None
         };
 
         let shared_widget_type = Self::get_uniform_property(widgets, |w| w.widget_type);
         let uniform_custom_style = shared_widget_type.and_then(|_| {
-            Self::get_uniform_property(widgets, |w| w.properties.custom_style_name.clone())
+            Self::get_uniform_property(widgets, |w| looks.look(w).style)
         })
         .flatten();
 

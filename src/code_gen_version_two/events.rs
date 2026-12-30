@@ -9,12 +9,8 @@ use crate::action_system::semantic::{
     lower_widget_event_flows_with_view_refs, validate_and_lower_flow_graph_with_view_refs,
 };
 use crate::action_system::state_ref::StateRefSource;
-use crate::data_structures::types::type_implementations::{
-    ContainerAlignX, ContainerAlignY, FontType, PaddingMode,
-};
 use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
 use crate::enum_builder::TypeSystem;
-use iced::Alignment;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 

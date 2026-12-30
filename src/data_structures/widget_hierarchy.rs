@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use crate::data_structures::properties::messages::*;
 use crate::data_structures::properties::properties::CommonProperties;
 use crate::data_structures::types::types::*;
-use crate::design_system::Design;
+use crate::design_system::{Design, Prop};
 use crate::design_system::resolve::{Look, Looks};
 use crate::enum_builder::TypeSystem;
 
@@ -462,6 +462,20 @@ impl WidgetHierarchy {
     /// the tree or the design.
     pub fn refresh_looks(&mut self, design: &Design) {
         self.looks = Looks::resolve(&self.root, design);
+
+        // What a selection has in common is read off the looks.
+        if self.common_properties.is_some() {
+            self.update_uniform_values();
+        }
+    }
+
+    /// Makes a property a widget's own, starting from what is on screen.
+    pub fn pin(&mut self, id: WidgetId, prop: Prop) {
+        let looks = std::mem::take(&mut self.looks);
+        if let Some(widget) = self.get_widget_by_id_mut(id) {
+            looks.pin(widget, prop);
+        }
+        self.looks = looks;
     }
 
     pub fn looks(&self) -> &Looks {
@@ -834,7 +848,22 @@ impl WidgetHierarchy {
 
         // Start with all possible properties as "common"
         // Then eliminate any that aren't shared by ALL selected widgets
-        CommonProperties::from_widgets(&selected)
+        CommonProperties::from_widgets(&selected, &self.looks)
+    }
+
+    /// Reads the shared values again, keeping what is half typed.
+    fn update_uniform_values(&mut self) {
+        let fresh = self.get_common_properties();
+
+        if let Some(old) = self.common_properties.take() {
+            self.common_properties = Some(CommonProperties {
+                draft_fixed_width: old.draft_fixed_width,
+                draft_fixed_height: old.draft_fixed_height,
+                draft_fill_portion_width: old.draft_fill_portion_width,
+                draft_fill_portion_height: old.draft_fill_portion_height,
+                ..fresh
+            });
+        }
     }
 
     /// Applies a property change to all currently selected widgets

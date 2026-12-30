@@ -2,6 +2,7 @@
 pub mod action_editor;
 pub mod add_views;
 pub mod add_widgets;
+pub mod design_controls;
 pub mod enum_editor;
 pub mod editor_panes;
 pub mod full_code_view;

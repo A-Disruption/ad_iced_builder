@@ -731,6 +731,8 @@ impl<'a> CodeGeneratorV2<'a> {
 
 #[cfg(test)]
 mod compile_check;
+#[cfg(test)]
+pub(crate) use compile_check::roles_view;
 
 #[cfg(test)]
 mod tests {

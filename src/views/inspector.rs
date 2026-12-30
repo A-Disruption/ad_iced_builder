@@ -26,7 +26,8 @@ use crate::enum_builder::TypeSystem;
 use crate::icon;
 use crate::controls::scroll_y;
 use crate::views::theme_and_stylefn_builder::CustomThemes;
-use crate::views::{add_widgets, widget_tree};
+use crate::design_system::Design;
+use crate::views::{add_widgets, design_controls, widget_tree};
 
 /// What the inspector reports.
 ///
@@ -41,6 +42,8 @@ pub enum Message {
     /// Something that applies to the whole selection — a batch property, or
     /// wrapping it all in a new parent.
     Batch(add_widgets::Message),
+    /// What the selection follows, or decides for itself.
+    Design(design_controls::Message),
     /// One of the panel's dividers was dragged.
     SplitMoved(Divider, f32),
 }
@@ -97,8 +100,17 @@ pub fn view<'a>(
     preview_content: &'a iced::widget::text_editor::Content,
     view_id: Uuid,
     splits: Splits,
+    design: &'a Design,
 ) -> Element<'a, Message> {
     let selected = hierarchy.selected_ids();
+    let design_section = design_controls::view(
+        hierarchy,
+        design,
+        custom_styles,
+        &hierarchy.get_selected_widgets(),
+    )
+    .map(|section| section.map(Message::Design).boxed())
+    .unwrap_or_else(crate::controls::nothing);
 
     match selected.len() {
         0 => empty(
@@ -160,7 +172,7 @@ pub fn view<'a>(
             );
 
             let body = horizontal_split(
-                scroll_y(properties).height(Length::Fill),
+                scroll_y(column![design_section, properties].spacing(15)).height(Length::Fill),
                 under,
                 splits.body,
                 |ratio| Message::SplitMoved(Divider::Body, ratio),
@@ -184,6 +196,7 @@ pub fn view<'a>(
                 column![
                     wrap_controls(hierarchy),
                     rule::horizontal(1),
+                    design_section,
                     batch_editor_controls(hierarchy, custom_styles).map(Message::Batch),
                 ]
                 .spacing(10)

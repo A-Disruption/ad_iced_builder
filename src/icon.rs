@@ -69,6 +69,8 @@ chrome_icons! {
     palette => "palette",
     /// Add.
     plus => "plus",
+    /// Put a value back to what it follows.
+    rotate_ccw => "rotate-ccw",
     /// Save the project.
     save => "save",
     /// The add-widget picker's search box.

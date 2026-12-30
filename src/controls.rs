@@ -10,6 +10,7 @@ use crate::data_structures::types::type_implementations::*;
 use crate::data_structures::types::types::*;
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
 use crate::enum_builder::TypeSystem;
+use crate::design_system::Prop;
 use crate::icon;
 use crate::icon_lucide;
 use iced::widget::{
@@ -23,6 +24,7 @@ use uuid::Uuid;
 use widgets::anchor;
 use widgets::popover::popover;
 
+use crate::views::design_controls::shows_own_control;
 use crate::views::theme_and_stylefn_builder::{CustomThemes, ThemePaneEnum};
 use crate::views::widget_tree::Message;
 use control_styling::*;
@@ -251,9 +253,10 @@ pub fn container_controls<'a>(
 ) -> Element<'a, Message> {
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
+    let own = |prop| shows_own_control(h.looks(), widget, prop);
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Container),
+        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Container, own(Prop::Style)),
         conditional_style_section(
             widget_id,
             props,
@@ -400,8 +403,12 @@ pub fn container_controls<'a>(
             }
         },
         // Padding Controls
-        padding_controls(props.padding, widget_id, props.padding_mode, theme,),
-        advanced_section(widget_id, props, theme),
+        if own(Prop::PadY) || own(Prop::PadX) {
+            padding_controls(props.padding, widget_id, props.padding_mode, theme)
+        } else {
+            nothing()
+        },
+        advanced_section_with(widget_id, props, theme, own(Prop::MaxWidth)),
     ]
     .spacing(MAIN_SPACING)
     .boxed();
@@ -419,6 +426,7 @@ pub fn row_controls<'a>(
 ) -> Element<'a, Message> {
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
+    let own = |prop| shows_own_control(h.looks(), widget, prop);
 
     let content = column![
         section(
@@ -435,9 +443,13 @@ pub fn row_controls<'a>(
                     .spacing(LABEL_SPACING)
                     .align_y(Alignment::Center),
                 ),
-                slider_field("Spacing", 0.0..=50.0, props.spacing, move |v| {
-                    Message::PropertyChanged(widget_id, PropertyChange::Spacing(v))
-                }),
+                if own(Prop::Spacing) {
+                    slider_field("Spacing", 0.0..=50.0, props.spacing, move |v| {
+                        Message::PropertyChanged(widget_id, PropertyChange::Spacing(v))
+                    })
+                } else {
+                    nothing()
+                },
                 // A wrapping row aligns its lines; a plain one aligns its
                 // children across the axis it does not lay out along.
                 if props.is_wrapping_row {
@@ -479,6 +491,8 @@ pub fn row_controls<'a>(
                             PropertyChange::WrappingAlignX(align),
                         ),
                     )
+                } else if !own(Prop::Align) {
+                    nothing()
                 } else {
                     pick_field(
                         "Align children",
@@ -523,15 +537,20 @@ pub fn column_controls<'a>(
 ) -> Element<'a, Message> {
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
+    let own = |prop| shows_own_control(h.looks(), widget, prop);
 
     let content = column![
         section(
             "Layout",
             field_grid(vec![
-                slider_field("Spacing", 0.0..=50.0, props.spacing, move |v| {
-                    Message::PropertyChanged(widget_id, PropertyChange::Spacing(v))
-                }),
-                pick_field(
+                if own(Prop::Spacing) {
+                    slider_field("Spacing", 0.0..=50.0, props.spacing, move |v| {
+                        Message::PropertyChanged(widget_id, PropertyChange::Spacing(v))
+                    })
+                } else {
+                    nothing()
+                },
+                if !own(Prop::Align) { nothing() } else { pick_field(
                     "Align children",
                     AlignmentXOption::from_alignment(props.align_items),
                     vec![
@@ -543,7 +562,7 @@ pub fn column_controls<'a>(
                         widget_id,
                         PropertyChange::AlignItems(sel.to_alignment()),
                     ),
-                ),
+                ) },
             ]),
         ),
         size_controls_scrollable_aware(
@@ -575,6 +594,7 @@ pub fn button_controls<'a>(
 ) -> Element<'a, Message> {
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
+    let own = |prop| shows_own_control(h.looks(), widget, prop);
     let palette = theme.palette();
 
     // Determine which handler is currently selected
@@ -609,7 +629,14 @@ pub fn button_controls<'a>(
             },
         ]
         .spacing(LABEL_SPACING),
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Button),
+        if own(Prop::TextSize) {
+            slider_field("Text size", 8.0..=72.0, props.text_size, move |v| {
+                Message::PropertyChanged(widget_id, PropertyChange::TextSize(v))
+            })
+        } else {
+            nothing()
+        },
+        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Button, own(Prop::Style)),
         conditional_style_section(widget_id, props, theme, view_id, h.root(), views, type_system),
         column![
             text("Events").size(SECTION_SIZE),
@@ -671,7 +698,11 @@ pub fn button_controls<'a>(
             h,
             widget_id,
         ),
-        padding_controls(props.padding, widget_id, props.padding_mode, theme,),
+        if own(Prop::PadY) || own(Prop::PadX) {
+            padding_controls(props.padding, widget_id, props.padding_mode, theme)
+        } else {
+            nothing()
+        },
         advanced_section(widget_id, props, theme),
     ]
         .spacing(MAIN_SPACING)
@@ -690,6 +721,7 @@ pub fn text_controls<'a>(
 ) -> Element<'a, Message> {
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
+    let own = |prop| shows_own_control(h.looks(), widget, prop);
 
     let content = column![
         section(
@@ -698,21 +730,29 @@ pub fn text_controls<'a>(
                 text_field("Content", "Content", &props.text_content, move |v| {
                     Message::PropertyChanged(widget_id, PropertyChange::TextContent(v))
                 }),
-                slider_field("Font size", 8.0..=72.0, props.text_size, move |v| {
-                    Message::PropertyChanged(widget_id, PropertyChange::TextSize(v))
-                }),
+                if own(Prop::TextSize) {
+                    slider_field("Font size", 8.0..=72.0, props.text_size, move |v| {
+                        Message::PropertyChanged(widget_id, PropertyChange::TextSize(v))
+                    })
+                } else {
+                    nothing()
+                },
                 pick_field(
                     "Font",
                     props.font,
                     vec![FontType::Default, FontType::Monospace],
                     move |v| Message::PropertyChanged(widget_id, PropertyChange::Font(v)),
                 ),
-                field(
-                    "Colour",
-                    color_hex_input("", &props.draft_text_color, move |c| {
-                        Message::PropertyChanged(widget_id, PropertyChange::DraftTextColor(c))
-                    }),
-                ),
+                if own(Prop::Style) {
+                    field(
+                        "Colour",
+                        color_hex_input("", &props.draft_text_color, move |c| {
+                            Message::PropertyChanged(widget_id, PropertyChange::DraftTextColor(c))
+                        }),
+                    )
+                } else {
+                    nothing()
+                },
                 pick_field(
                     "Wrapping",
                     TextWrapping::from(props.wrap),
@@ -1022,7 +1062,7 @@ pub fn text_editor_controls<'a>(
     }
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::TextEditor),
+        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::TextEditor, true),
         section(
             "Editor",
             column![
@@ -1149,7 +1189,7 @@ pub fn checkbox_controls<'a>(
     let props = &widget.properties;
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Checkbox),
+        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Checkbox, true),
         conditional_style_section(
             widget_id,
             props,
@@ -1213,7 +1253,7 @@ pub fn toggler_controls<'a>(
     let props = &widget.properties;
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Toggler),
+        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Toggler, true),
         conditional_style_section(
             widget_id,
             props,
@@ -1273,7 +1313,7 @@ pub fn radio_controls<'a>(
     let props = &widget.properties;
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Radio),
+        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Radio, true),
         conditional_style_section(
             widget_id,
             props,
@@ -1397,7 +1437,7 @@ pub fn picklist_controls<'a>(
     let props = &widget.properties;
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Picklist),
+        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Picklist, true),
         conditional_style_section(
             widget_id,
             props,
@@ -1543,7 +1583,7 @@ pub fn slider_controls<'a>(
     let slider_height = format!("{:.0}", props.slider_height);
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Slider),
+        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Slider, true),
         conditional_style_section(
             widget_id,
             props,
@@ -1649,7 +1689,7 @@ pub fn vertical_slider_controls<'a>(
     let slider_width = format!("{:.0}", props.slider_width);
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Slider),
+        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Slider, true),
         conditional_style_section(
             widget_id,
             props,
@@ -1745,7 +1785,7 @@ pub fn rule_controls<'a>(
     let p = &widget.properties;
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, p, ThemePaneEnum::Rule),
+        custom_style_picker(custom_styles, widget_id, p, ThemePaneEnum::Rule, true),
         section(
             "Rule",
             column![
@@ -1920,7 +1960,7 @@ pub fn progress_controls<'a>(
     let clamp_step = ((p.progress_max - p.progress_min) / 100.0).abs().max(0.001);
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, p, ThemePaneEnum::Progressbar),
+        custom_style_picker(custom_styles, widget_id, p, ThemePaneEnum::Progressbar, true),
         conditional_style_section(widget_id, p, theme, view_id, h.root(), views, type_system),
         section(
             "Bar",
@@ -3367,7 +3407,7 @@ pub fn overlay_controls<'a>(
                     .size(LABEL_SIZE)
                     .color(Color::from_rgb(0.6, 0.6, 0.6)),
                 field_grid(behaviour),
-                custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Button),
+                custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Button, true),
                 conditional_style_section(
                     widget_id,
                     props,
@@ -3547,7 +3587,7 @@ pub fn date_picker_controls<'a>(
         nothing()
     };
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Button),
+        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Button, true),
         conditional_style_section(
             widget_id,
             props,
@@ -5228,9 +5268,12 @@ pub fn size_controls_scrollable_aware<'a>(
 ) -> Element<'a, Message> {
     let widget = hierarchy.get_widget_by_id(widget_id);
     let props = widget.map(|w| &w.properties);
+    let own = |prop| {
+        widget.is_none_or(|widget| shows_own_control(hierarchy.looks(), widget, prop))
+    };
 
     row![
-        length_picker_with_draft(
+        if !own(Prop::Width) { nothing() } else { length_picker_with_draft(
             "Width",
             width_now,
             props.map(|p| {
@@ -5252,8 +5295,8 @@ pub fn size_controls_scrollable_aware<'a>(
             hierarchy,
             widget_id,
             false,
-        ),
-        length_picker_with_draft(
+        ) },
+        if !own(Prop::Height) { nothing() } else { length_picker_with_draft(
             "Height",
             height_now,
             props.map(|p| {
@@ -5275,7 +5318,7 @@ pub fn size_controls_scrollable_aware<'a>(
             hierarchy,
             widget_id,
             true,
-        ),
+        ) },
     ]
     .spacing(MAIN_SPACING)
     .boxed()
@@ -6060,11 +6103,24 @@ pub fn advanced_section<'a>(
     props: &'a Properties,
     theme: &Theme,
 ) -> Element<'a, Message> {
+    advanced_section_with(widget_id, props, theme, true)
+}
+
+fn advanced_section_with<'a>(
+    widget_id: WidgetId,
+    props: &'a Properties,
+    theme: &Theme,
+    show_max_width: bool,
+) -> Element<'a, Message> {
     section(
         "Advanced",
         field_grid(vec![
             widget_id_control(widget_id, props.widget_id.clone(), theme),
-            max_width_control(widget_id, props.max_width),
+            if show_max_width {
+                max_width_control(widget_id, props.max_width)
+            } else {
+                nothing()
+            },
             max_height_control(widget_id, props.max_height),
             clip_control(widget_id, props.clip, theme),
         ]),
@@ -6387,6 +6443,8 @@ fn custom_style_picker<'a>(
     widget_id: WidgetId,
     props: &'a Properties,
     widget_type_enum: ThemePaneEnum,
+    // Off while the design section is what picks the style.
+    show_base: bool,
 ) -> Element<'a, Message> {
     let style_options = style_options_for_widget_type(custom_themes, widget_type_enum);
     let supports_active_style = matches!(
@@ -6406,8 +6464,10 @@ fn custom_style_picker<'a>(
         return Space::new().boxed();
     }
 
-    let mut content = column![
-        text("Style").size(LABEL_SIZE),
+    let mut content = column![].spacing(LABEL_SPACING);
+
+    if show_base {
+        content = content.push(text("Style").size(LABEL_SIZE).boxed()).push(
         pick_list(
             props.custom_style_name.clone(),
             style_options.clone(),
@@ -6419,9 +6479,10 @@ fn custom_style_picker<'a>(
                     PropertyChange::CustomStyle(Some(selection.to_string())),
                 )
             })
-        .placeholder("default"),
-    ]
-    .spacing(LABEL_SPACING);
+        .placeholder("default")
+        .boxed(),
+        );
+    }
 
     if supports_active_style {
         content = content.push(text("Alternate style").size(LABEL_SIZE).boxed()).push(

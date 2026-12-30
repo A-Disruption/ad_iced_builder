@@ -58,6 +58,10 @@ rfd = "0.17"
 #tree_sitter_highlighter = { path = "C:/Rust Projects/tree_sitter_highlighter" }
 tree_sitter_highlighter = { git = "https://github.com/A-Disruption/tree_sitter_highlighter", branch = "master" }
 
+[dev-dependencies]
+# Draws a view without a window, so a test can look at it.
+iced_test = "0.15.0-dev"
+
 [build-dependencies]
 #iced_lucide = { path = "C:/Users/ktwinam/Documents/GitHub/iced_lucide", features = ["all"] }
 iced_lucide = { git = "https://github.com/A-Disruption/iced_lucide.git", features = ["all"] }
@@ -82,3 +86,4 @@ iced = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e
 iced_runtime = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
 iced_widget = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
 iced_wgpu = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
+iced_test = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }

@@ -11,10 +11,10 @@
 //! everything.
 
 use iced::{Alignment, Color, Length, Padding};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{
-    Across, Design, DesignSystem, Prop, RoleKey, SystemDesign, TypeStep, Value, Weight,
+    Across, Design, DesignSystem, Prop, RoleKey, SystemDesign, Value, Weight,
 };
 use crate::data_structures::types::type_implementations::PaddingMode;
 use crate::data_structures::types::types::{Widget, WidgetId, WidgetType};
@@ -33,6 +33,10 @@ pub struct Looks {
     system: DesignSystem,
     scales: Option<SystemDesign>,
     auto: HashMap<WidgetId, BTreeMap<Prop, Auto>>,
+    /// Widgets with a role somewhere above them.
+    in_section: HashSet<WidgetId>,
+    /// Lengths with no end to fill to, because something above scrolls.
+    endless: HashSet<(WidgetId, Prop)>,
 }
 
 /// One widget's governed properties, decided and in pixels.
@@ -172,6 +176,17 @@ impl Looks {
         self.auto.get(&id)?.get(&prop)
     }
 
+    /// Whether a role anywhere above has a say in this widget.
+    pub fn in_section(&self, id: WidgetId) -> bool {
+        self.in_section.contains(&id)
+    }
+
+    /// Whether a width or height may fill. Something that scrolls has no end
+    /// to fill to, which is the rule the width and height controls keep too.
+    pub fn can_fill(&self, id: WidgetId, prop: Prop) -> bool {
+        !self.endless.contains(&(id, prop))
+    }
+
     pub fn look(&self, widget: &Widget) -> Look {
         let own = Look::own(widget);
 
@@ -197,7 +212,11 @@ impl Looks {
                 },
             };
 
-            look.set(prop, value, scales);
+            if *value == Value::Fill && !self.can_fill(widget.id, prop) {
+                look.set(prop, &Value::Fit, scales);
+            } else {
+                look.set(prop, value, scales);
+            }
         }
 
         if look.padding != own.padding {
@@ -275,7 +294,7 @@ impl Looks {
         let mut looks = Self {
             system: design.system,
             scales: Some(design.current().clone()),
-            auto: HashMap::new(),
+            ..Self::default()
         };
 
         looks.walk(root, &Context::default(), Place::default(), design);
@@ -283,6 +302,11 @@ impl Looks {
     }
 
     fn walk(&mut self, widget: &Widget, context: &Context, place: Place, design: &Design) {
+        // A button's label follows the button, so the section never reaches it.
+        if !context.values.is_empty() && place.button.is_none() {
+            self.in_section.insert(widget.id);
+        }
+
         let role = (widget.widget_type == WidgetType::Container)
             .then_some(widget.design.role.as_ref())
             .flatten()
@@ -317,12 +341,14 @@ impl Looks {
             }
             .or_else(|| system_default(design.system, widget.widget_type, prop, &place));
 
+            if (prop == Prop::Height && place.endless_height)
+                || (prop == Prop::Width && place.endless_width)
+            {
+                self.endless.insert((widget.id, prop));
+            }
+
             if let Some(mut auto) = auto {
-                // The same rule the width and height controls keep: something
-                // that scrolls has no end to fill to.
-                let endless = (prop == Prop::Height && place.endless_height)
-                    || (prop == Prop::Width && place.endless_width);
-                if endless && auto.value == Value::Fill {
+                if auto.value == Value::Fill && !self.can_fill(widget.id, prop) {
                     auto.value = Value::Fit;
                 }
 

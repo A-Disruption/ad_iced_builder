@@ -211,6 +211,8 @@ enum ViewMessage {
     EditorPanes(editor_panes::Message),
     /// One of the inspector's dividers was dragged.
     InspectorSplit(inspector::Divider, f32),
+    /// What a widget follows, or decides for itself.
+    Design(design_controls::Message),
     Preview(preview::Message),
     WindowSettings(settings_views::window_settings::Message),
     /// The action editor reported an edit.
@@ -530,6 +532,14 @@ impl AdUiBuilder {
                     }
                     ViewMessage::InspectorSplit(divider, ratio) => {
                         self.inspector_splits.set(divider, ratio);
+                        return Task::none();
+                    }
+                    ViewMessage::Design(msg) => {
+                        self.push_undo();
+                        if let Some(view) = self.views.get_mut(&self.selected_view_id) {
+                            design_controls::update(msg, &mut view.hierarchy);
+                        }
+                        self.regenerate_code();
                         return Task::none();
                     }
                     ViewMessage::Preview(preview::Message::NavigatedToView(view_id)) => {
@@ -1440,6 +1450,7 @@ impl AdUiBuilder {
                     &self.widget_preview_content,
                     selected_view.id,
                     self.inspector_splits,
+                    &self.design,
                 )
                 .map(|msg| match msg {
                     // A single widget's controls are the same `PropertyChanged`
@@ -1450,6 +1461,9 @@ impl AdUiBuilder {
                     ),
                     inspector::Message::Batch(msg) => {
                         Message::ViewMessages(ViewMessage::AddWidgets(msg))
+                    }
+                    inspector::Message::Design(msg) => {
+                        Message::ViewMessages(ViewMessage::Design(msg))
                     }
                     inspector::Message::SplitMoved(divider, ratio) => Message::ViewMessages(
                         ViewMessage::InspectorSplit(divider, ratio),
@@ -2015,5 +2029,84 @@ mod tests {
 
         let _ = app.update(Message::Undo);
         assert_eq!(sizes(&app), before);
+    }
+
+    /// Draws the editor and the preview to `target/pictures`, to be looked at.
+    /// `cargo test pictures -- --ignored`
+    #[test]
+    #[ignore = "draws pictures for a person to look at"]
+    fn pictures() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pictures");
+        let _ = std::fs::remove_dir_all(&folder);
+
+        let shoot = |name: &str, size: [f32; 2], element: Element<'_, Message>, app: &AdUiBuilder| {
+            let settings = iced::Settings {
+                fonts: icon::FONTS.iter().map(|font| (*font).into()).collect(),
+                ..Default::default()
+            };
+
+            iced_test::Simulator::with_size(settings, size, element)
+                .snapshot(&app.theme)
+                .expect("drawn")
+                .matches_image(folder.join(name))
+                .expect("saved");
+        };
+
+        let (mut app, _) = AdUiBuilder::new();
+        let view = code_gen_version_two::roles_view(&app.design);
+        app.selected_view_id = view.id;
+        app.views = BTreeMap::from([(view.id, view)]);
+        app.regenerate_code();
+
+        let of_kind = |app: &AdUiBuilder, kind| {
+            let mut found = Vec::new();
+            let mut left = vec![app.views[&app.selected_view_id].hierarchy.root()];
+            while let Some(widget) = left.pop() {
+                if widget.widget_type == kind {
+                    found.push(widget.id);
+                }
+                left.extend(widget.children.iter().rev());
+            }
+            found
+        };
+        let select = |app: &mut AdUiBuilder, ids: &[WidgetId]| {
+            app.views
+                .get_mut(&app.selected_view_id)
+                .unwrap()
+                .hierarchy
+                .set_selected_ids(ids.iter().copied().collect());
+        };
+
+        let containers = of_kind(&app, WidgetType::Container);
+        let buttons = of_kind(&app, WidgetType::Button);
+        let texts = of_kind(&app, WidgetType::Text);
+
+        for (name, ids) in [
+            ("inspector_container", &containers[4..5]),
+            ("inspector_button", &buttons[2..3]),
+            ("inspector_text", &texts[0..1]),
+            ("inspector_several", &buttons[..]),
+        ] {
+            select(&mut app, ids);
+            shoot(name, [1400.0, 900.0], app.main_panes(), &app);
+        }
+
+        let view = &app.views[&app.selected_view_id];
+        shoot(
+            "preview",
+            [900.0, 900.0],
+            preview::view(
+                &view.hierarchy,
+                &app.theme,
+                &app.custom_styles,
+                false,
+                &app.views,
+                Some(view.id),
+                &app.type_system,
+            )
+            .map(|msg| Message::ViewMessages(ViewMessage::Preview(msg)))
+            .boxed(),
+            &app,
+        );
     }
 }

@@ -4,7 +4,9 @@ use crate::data_structures::properties::messages::*;
 use crate::data_structures::properties::properties::*;
 use crate::data_structures::types::type_implementations::*;
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
+use crate::design_system::Prop;
 use crate::styles::container::*;
+use crate::views::design_controls::shows_own_control;
 use crate::views::add_widgets::Message;
 use crate::views::theme_and_stylefn_builder::{CustomThemes, ThemePaneEnum};
 use iced::widget::{
@@ -38,23 +40,33 @@ pub fn batch_editor_controls<'a>(
         content = content.push(batch_size_controls(common, hierarchy));
     }
 
+    // Whatever the design section above already decides for all of them is left
+    // to it, the same as for a single widget.
+    let own = |prop| {
+        selected
+            .iter()
+            .any(|widget| shows_own_control(hierarchy.looks(), widget, prop))
+    };
+
     // Padding (only for widgets that support it)
-    if common.has_padding {
+    if common.has_padding && (own(Prop::PadY) || own(Prop::PadX)) {
         content = content.push(batch_padding_controls(common));
     }
 
     // Spacing (only for Row/Column)
-    if common.has_spacing {
+    if common.has_spacing && own(Prop::Spacing) {
         content = content.push(batch_spacing_controls(common));
     }
 
     // Text properties (for Text, Button, TextInput)
-    if common.has_text_properties {
+    if common.has_text_properties && own(Prop::TextSize) {
         content = content.push(batch_text_size_controls(common));
     }
 
     // Style, when every selected widget is the same kind of widget.
-    if let Some(styles) = batch_style_controls(common, custom_themes) {
+    if own(Prop::Style)
+        && let Some(styles) = batch_style_controls(common, custom_themes)
+    {
         content = content.push(styles);
     }
 
