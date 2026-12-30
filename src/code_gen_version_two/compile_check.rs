@@ -54,6 +54,8 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("roles_iced", roles_project(DesignSystem::Iced)),
         ("roles_moonveil", roles_project(DesignSystem::Moonveil)),
         ("hosted_moonveil", hosted_project()),
+        ("templates_iced", templates_app(DesignSystem::Iced).files()),
+        ("templates_moonveil", templates_app(DesignSystem::Moonveil).files()),
     ]
 }
 
@@ -527,45 +529,149 @@ fn hosted_project() -> Files {
     )
 }
 
-/// The size both sides are drawn at when they are compared.
-const PICTURE: [f32; 2] = [900.0, 1700.0];
+/// An application drawn both by the preview and by its own code, to be
+/// compared.
+struct Compared {
+    design: Design,
+    views: BTreeMap<uuid::Uuid, AppView>,
+    main: uuid::Uuid,
+    flows: Vec<AppFlow>,
+    types: TypeSystem,
+    size: [f32; 2],
+    /// Buttons pressed one after the other, with a picture after each. With
+    /// none there is one picture, of how the application starts.
+    presses: Vec<String>,
+}
 
-/// Draws the project the way the builder's preview does, to `path`.
-fn draw_preview(system: DesignSystem, path: &Path) {
+impl Compared {
+    fn files(&self) -> Files {
+        let windows = BTreeMap::new();
+        let theme = iced::Theme::Dark;
+        let mut generator =
+            CodeGeneratorV2::new(&self.views, &windows, &theme, &self.types, &self.flows);
+        generator.set_design(&self.design);
+        generator.generate_project_structure(&CustomThemes::new(&theme))
+    }
+}
+
+fn roles_app(system: DesignSystem) -> Compared {
     let design = Design { system, ..Design::default() };
     let view = roles_view(&design);
-    let theme = match system {
+    Compared {
+        design,
+        main: view.id,
+        views: BTreeMap::from([(view.id, view)]),
+        flows: Vec::new(),
+        types: TypeSystem::new(),
+        size: [900.0, 1700.0],
+        presses: Vec::new(),
+    }
+}
+
+/// Every template on a page of its own, in the shell.
+fn templates_app(system: DesignSystem) -> Compared {
+    use crate::templates::{Place, builtin, insert_page, insert_shell, page_with};
+
+    let design = Design { system, ..Design::default() };
+    let mut views = BTreeMap::new();
+    let mut main = uuid::Uuid::nil();
+    for template in builtin::all() {
+        match template.place {
+            Place::Shell => {}
+            Place::Page => insert_page(&mut views, &mut main, &template.name, &template.node),
+            Place::Section => {
+                let page = page_with(&template.node);
+                insert_page(&mut views, &mut main, &template.name, &page);
+            }
+        }
+    }
+    let mut pages: Vec<_> = views.values().map(|view| (view.order, view.name.clone())).collect();
+    pages.sort();
+
+    let flow = insert_shell(&mut views, &mut main, &builtin::shell(), None);
+    for view in views.values_mut() {
+        view.hierarchy.refresh_looks(&design);
+    }
+
+    Compared {
+        design,
+        views,
+        main,
+        flows: flow.into_iter().collect(),
+        types: TypeSystem::new(),
+        size: [900.0, 700.0],
+        presses: pages.into_iter().map(|(_, name)| name).collect(),
+    }
+}
+
+/// Draws the project the way the builder's preview does, to `path` and a
+/// number.
+fn draw_preview(mut app: Compared, path: &Path) {
+    let theme = match app.design.system {
         DesignSystem::Iced => iced::Theme::Dark,
         DesignSystem::Moonveil => {
-            crate::design_system::moonveil::host_theme(&design.moon_theme.theme())
+            crate::design_system::moonveil::host_theme(&app.design.moon_theme.theme())
         }
     };
     let styles = CustomThemes::new(&theme);
-    let views = BTreeMap::new();
-    let type_system = TypeSystem::new();
-    let preview = crate::views::preview::view(
-        &view.hierarchy,
-        &theme,
-        &styles,
-        false,
-        &views,
-        Some(view.id),
-        &type_system,
-    );
+    let drawn = |app: &Compared| {
+        let preview = crate::views::preview::view(
+            &app.views[&app.main].hierarchy,
+            &theme,
+            &styles,
+            false,
+            &app.views,
+            Some(app.main),
+            &app.types,
+        )
+;
+        // Each press needs a simulator of its own, over the views as they are.
+        let mut simulator =
+            iced_test::Simulator::with_size(Default::default(), app.size, preview);
+        let press = app.presses.first().cloned();
+        if let Some(press) = press {
+            simulator.click(press.as_str()).expect("the button is there");
+        }
+        simulator.into_messages().collect::<Vec<_>>()
+    };
 
-    iced_test::Simulator::with_size(Default::default(), PICTURE, preview)
-        .snapshot(&theme)
-        .expect("the preview draws")
-        .matches_image(path)
-        .expect("the picture is saved");
+    for index in 0..app.presses.len().max(1) {
+        for message in drawn(&app) {
+            let _ = crate::views::preview::update(
+                &app.flows,
+                &mut app.views,
+                &mut app.types,
+                message,
+            );
+        }
+        if !app.presses.is_empty() {
+            app.presses.remove(0);
+        }
+
+        let preview = crate::views::preview::view(
+            &app.views[&app.main].hierarchy,
+            &theme,
+            &styles,
+            false,
+            &app.views,
+            Some(app.main),
+            &app.types,
+        );
+        iced_test::Simulator::with_size(Default::default(), app.size, preview)
+            .snapshot(&theme)
+            .expect("the preview draws")
+            .matches_image(format!("{}-{index}", path.display()))
+            .expect("the picture is saved");
+    }
 }
 
 /// Has a generated project draw itself and compare that with the preview.
-fn add_picture_test(package: &Path, picture: &Path) {
+fn add_picture_test(app: &Compared, package: &Path, picture: &Path) {
     let main = package.join("src/main.rs");
     let code = std::fs::read_to_string(&main).unwrap();
     let picture = picture.to_string_lossy().replace('\\', "/");
-    let [width, height] = PICTURE;
+    let size = app.size;
+    let presses = &app.presses;
 
     std::fs::write(
         main,
@@ -573,18 +679,27 @@ fn add_picture_test(package: &Path, picture: &Path) {
             r#"{code}
 #[test]
 fn looks_like_the_preview() {{
-    let (app, _) = App::new();
-    let drawn = iced_test::Simulator::with_size(
-        Default::default(),
-        [{width:?}, {height:?}],
-        app.view(),
-    )
-    .snapshot(&app.theme())
-    .unwrap();
+    let (mut app, _) = App::new();
+    let presses: &[&str] = &{presses:?};
 
-    if !drawn.matches_image("{picture}").unwrap() {{
-        drawn.matches_image("{picture}-generated").unwrap();
-        panic!("the application and the preview differ; compare {picture}*");
+    for index in 0..presses.len().max(1) {{
+        if let Some(press) = presses.get(index) {{
+            let mut simulator =
+                iced_test::Simulator::with_size(Default::default(), {size:?}, app.view());
+            simulator.click(*press).unwrap();
+            let messages: Vec<_> = simulator.into_messages().collect();
+            for message in messages {{
+                let _ = app.update(message);
+            }}
+        }}
+
+        let drawn = iced_test::Simulator::with_size(Default::default(), {size:?}, app.view())
+            .snapshot(&app.theme())
+            .unwrap();
+        if !drawn.matches_image(format!("{picture}-{{index}}")).unwrap() {{
+            drawn.matches_image(format!("{picture}-{{index}}-generated")).unwrap();
+            panic!("the application and the preview differ; compare {picture}-{{index}}*");
+        }}
     }}
 }}
 "#
@@ -686,12 +801,17 @@ fn generated_projects_compile() {
 
     let pictures = dir.join("pictures");
     let _ = std::fs::remove_dir_all(&pictures);
-    for (name, system) in [
-        ("roles_iced", DesignSystem::Iced),
-        ("roles_moonveil", DesignSystem::Moonveil),
-    ] {
-        draw_preview(system, &pictures.join(name));
-        add_picture_test(&dir.join(name), &pictures.join(name));
+    let compared = [
+        ("roles_iced", roles_app(DesignSystem::Iced)),
+        ("roles_moonveil", roles_app(DesignSystem::Moonveil)),
+        ("templates_iced", templates_app(DesignSystem::Iced)),
+        ("templates_moonveil", templates_app(DesignSystem::Moonveil)),
+    ];
+    let mut test = vec!["test", "--quiet", "--no-fail-fast"];
+    for (name, app) in compared {
+        add_picture_test(&app, &dir.join(name), &pictures.join(name));
+        draw_preview(app, &pictures.join(name));
+        test.extend(["-p", name]);
     }
 
     let cargo = |args: &[&str]| {
@@ -714,7 +834,7 @@ fn generated_projects_compile() {
         dir.display()
     );
     assert!(
-        cargo(&["test", "--quiet", "-p", "roles_iced", "-p", "roles_moonveil"]),
+        cargo(&test),
         "a generated application does not look like its preview; see {}",
         pictures.display()
     );

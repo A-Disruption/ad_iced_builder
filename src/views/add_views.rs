@@ -2,7 +2,7 @@ use iced::Widget as _;
 use crate::data_structures::types::types::AppView;
 use crate::enum_builder::TypeSystem;
 use crate::icon;
-use crate::views::schema_page;
+use crate::views::{schema_page, template_picker};
 use crate::widget_tree;
 use iced::{
     Alignment, Element, Length, Task, padding,
@@ -22,6 +22,8 @@ pub enum Message {
     RenameView(Uuid, String),
     ToggleExplain(Uuid),
     TreeMessage(widget_tree::Message),
+    /// Handled by the app: a new view, blank or from a template.
+    Template(template_picker::Message),
     /// Handled by the app: a change to the view's state.
     Schema(schema_page::Message),
 }
@@ -110,7 +112,7 @@ pub fn update<'a>(
                 view.show_widget_bounds = !view.show_widget_bounds;
             }
         }
-        Message::Schema(_) => {}
+        Message::Schema(_) | Message::Template(_) => {}
     }
     Task::none()
 }
@@ -121,14 +123,14 @@ pub fn view<'a>(
     schema: &'a schema_page::State,
     picker: &'a crate::views::widget_picker::PickerState,
     hovered: Option<crate::data_structures::types::types::WidgetId>,
+    templates: &'a [crate::templates::Template],
+    adding: bool,
 ) -> Element<'a, Message> {
     let header = row![
         space::horizontal(),
         text("Views").size(18),
         space::horizontal(),
-        button(icon::plus())
-            .on_press(Message::AddView)
-            .style(button::text)
+        template_picker::view(templates, adding).map(Message::Template),
     ]
     .align_y(Alignment::Center)
     .padding(padding::right(10));

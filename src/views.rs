@@ -11,6 +11,7 @@ pub mod navigation_bar;
 pub mod preview;
 pub mod schema_page;
 pub mod settings_views;
+pub mod template_picker;
 pub mod theme_and_stylefn_builder;
 pub mod widget_picker;
 pub mod widget_tree;

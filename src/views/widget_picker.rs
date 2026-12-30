@@ -18,9 +18,9 @@ use iced::{Alignment, Element, Length, padding};
 use widgets::anchor::{Align, Side};
 use widgets::popover::popover;
 
-use crate::data_structures::types::type_implementations::WidgetCategory;
 use crate::data_structures::types::types::{WidgetId, WidgetType};
 use crate::icon;
+use crate::templates::{Place, Template, TemplateId};
 
 /// The search box's identity, so opening the picker can focus it.
 ///
@@ -56,6 +56,8 @@ const LIST_SCROLL_THRESHOLD: usize = 10;
 /// Which branch's picker is open, and what has been typed into it.
 #[derive(Debug, Clone, Default)]
 pub struct PickerState {
+    /// The templates that go inside other widgets, offered after the widgets.
+    sections: Vec<Section>,
     /// The branch whose `+` is showing its picker, if any.
     open_for: Option<WidgetId>,
     /// The current search text. Cleared whenever the picker opens.
@@ -67,7 +69,38 @@ pub struct PickerState {
     highlight: usize,
 }
 
+#[derive(Debug, Clone)]
+struct Section {
+    id: TemplateId,
+    name: String,
+    kind: WidgetType,
+}
+
+/// Something the picker can add.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pick {
+    Widget(WidgetType),
+    Template(TemplateId),
+}
+
 impl PickerState {
+    pub fn new(templates: &[Template]) -> Self {
+        let sections = templates
+            .iter()
+            .filter(|template| template.place == Place::Section)
+            .map(|template| Section {
+                id: template.id.clone(),
+                name: template.name.clone(),
+                kind: template.node.kind,
+            })
+            .collect();
+
+        Self {
+            sections,
+            ..Self::default()
+        }
+    }
+
     pub fn is_open_for(&self, id: WidgetId) -> bool {
         self.open_for == Some(id)
     }
@@ -170,8 +203,8 @@ pub enum Message {
     Toggled(WidgetId, bool),
     /// The search box changed.
     QueryChanged(String),
-    /// A type was chosen. The child is added and the picker stays open.
-    Picked(WidgetId, WidgetType),
+    /// Something was chosen. The child is added and the picker stays open.
+    Picked(WidgetId, Pick),
     /// Return was pressed in the search box: take the highlighted result.
     ///
     /// The result is resolved when the message is handled rather than when the
@@ -191,7 +224,11 @@ pub enum Message {
 /// Public because Return is resolved when the message is handled rather than
 /// when the box was drawn: after adding a child, what the branch will accept
 /// has usually changed.
-pub fn first_matches(available: &[WidgetType], query: &str) -> Vec<WidgetType> {
+///
+/// Templates come last, after every widget.
+pub fn first_matches(available: &[WidgetType], state: &PickerState) -> Vec<Pick> {
+    let query = state.query();
+
     let mut matches: Vec<WidgetType> = available
         .iter()
         .copied()
@@ -201,7 +238,17 @@ pub fn first_matches(available: &[WidgetType], query: &str) -> Vec<WidgetType> {
     // Stable, so within a category the parent's own order survives.
     matches.sort_by_key(|ty| ty.category());
 
+    let wanted = query.trim().to_lowercase();
+    let sections = state.sections.iter().filter(|section| {
+        available.contains(&section.kind)
+            && (section.name.to_lowercase().contains(&wanted) || "template".starts_with(&wanted))
+    });
+
     matches
+        .into_iter()
+        .map(Pick::Widget)
+        .chain(sections.map(|section| Pick::Template(section.id.clone())))
+        .collect()
 }
 
 /// The `+` button for a branch, with its picker hanging off it.
@@ -254,7 +301,7 @@ fn picker_content<'a>(
     .spacing(8)
     .align_y(Alignment::Center);
 
-    let matches = first_matches(available, state.query());
+    let matches = first_matches(available, state);
 
     let body: Element<'a, Message> = if matches.is_empty() {
         container(
@@ -271,20 +318,25 @@ fn picker_content<'a>(
         // indexes into — with a heading emitted wherever the category turns
         // over, rather than regrouping and risking a different one.
         let mut list = column![].spacing(2);
-        let mut current: Option<WidgetCategory> = None;
+        let mut current = None;
 
-        for (index, &ty) in matches.iter().enumerate() {
-            if current != Some(ty.category()) {
-                current = Some(ty.category());
+        for (index, pick) in matches.iter().enumerate() {
+            let heading = match pick {
+                Pick::Widget(ty) => ty.category().label(),
+                Pick::Template(_) => "Templates",
+            };
+
+            if current != Some(heading) {
+                current = Some(heading);
 
                 list = list.push(
-                    container(text(ty.category().label()).size(10).style(text::secondary))
+                    container(text(heading).size(10).style(text::secondary))
                         .padding(padding::top(6).bottom(2))
                         .boxed(),
                 );
             }
 
-            list = list.push(entry(ty, parent_id, index == state.highlight()));
+            list = list.push(entry(pick, state, parent_id, index == state.highlight()));
         }
 
         // Short lists size to their content; only a long one is capped and
@@ -306,12 +358,13 @@ fn picker_content<'a>(
     .boxed()
 }
 
-/// One widget type in the list.
+/// One widget type or template in the list.
 ///
 /// The highlighted entry is drawn as the primary action rather than merely
 /// tinted, because it is what Return will take.
 fn entry<'a>(
-    widget_type: WidgetType,
+    pick: &Pick,
+    state: &'a PickerState,
     parent_id: WidgetId,
     highlighted: bool,
 ) -> Element<'a, Message> {
@@ -321,17 +374,26 @@ fn entry<'a>(
         button::text
     };
 
+    let (icon, label) = match pick {
+        Pick::Widget(ty) => (icon::widget_type(*ty), ty.label()),
+        Pick::Template(id) => (
+            icon::layout_template(),
+            state
+                .sections
+                .iter()
+                .find(|section| section.id == *id)
+                .map_or("", |section| section.name.as_str()),
+        ),
+    };
+
     button(
-        row![
-            icon::widget_type(widget_type).size(13),
-            text(widget_type.label()).size(13),
-        ]
+        row![icon.size(13), text(label).size(13)]
         .spacing(8)
         .align_y(Alignment::Center),
     )
     .style(style)
     .padding(padding::left(6).right(6).top(3).bottom(3))
     .width(Length::Fill)
-    .on_press(Message::Picked(parent_id, widget_type))
+    .on_press(Message::Picked(parent_id, pick.clone()))
     .boxed()
 }

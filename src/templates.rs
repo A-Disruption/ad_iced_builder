@@ -1,0 +1,491 @@
+//! Page templates: starting points that turn into ordinary widgets.
+//!
+//! A template says what a page is made of and which role each section has. It
+//! names no colors and no pixels, so it looks like the project it lands in and
+//! follows when a role changes. Once inserted it is a copy like any other
+//! widgets; nothing remembers which template it came from.
+//!
+//! Some parts are [slots](Slot): what is in them is a sample, which something
+//! that knows better, like a struct's fields, can replace.
+
+pub mod builtin;
+
+use iced::{Length, Point};
+use std::collections::{BTreeMap, HashSet};
+use uuid::Uuid;
+
+use crate::action_system::flow::{AppFlow, FlowTrigger, WidgetEventRow};
+use crate::action_system::flow_model::PortDef;
+use crate::action_system::graph::ActionNodeData;
+use crate::action_system::node_kinds::{ActionNodeKind, NavigateTarget};
+use crate::code_gen_version_two::builder::to_snake_case;
+use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
+use crate::design_system::{Prop, RoleId, Value};
+
+/// A place in a template that takes other content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    /// The buttons that switch pages.
+    Nav,
+    /// What a list lists.
+    Rows,
+    /// One entry per field.
+    Fields,
+}
+
+/// One widget of a template.
+#[derive(Debug, Clone)]
+pub struct Node {
+    pub kind: WidgetType,
+    role: Option<&'static str>,
+    lead: bool,
+    slot: Option<Slot>,
+    /// What it says: a label, a placeholder, a button's text.
+    text: String,
+    name: String,
+    fill_width: bool,
+    fill_height: bool,
+    overrides: BTreeMap<Prop, Value>,
+    /// Anything about a widget that only its kind has.
+    set: Option<fn(&mut Widget)>,
+    children: Vec<Node>,
+}
+
+impl Node {
+    pub fn new(kind: WidgetType) -> Self {
+        Self {
+            kind,
+            role: None,
+            lead: false,
+            slot: None,
+            text: String::new(),
+            name: String::new(),
+            fill_width: false,
+            fill_height: false,
+            overrides: BTreeMap::new(),
+            set: None,
+            children: Vec::new(),
+        }
+    }
+
+    pub fn text(mut self, text: impl Into<String>) -> Self {
+        self.text = text.into();
+        self
+    }
+
+    /// Names the widget, and with it its state and messages.
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    /// The section's title, or its main button.
+    pub fn lead(mut self) -> Self {
+        self.lead = true;
+        self
+    }
+
+    pub fn slot(mut self, slot: Slot) -> Self {
+        self.slot = Some(slot);
+        self
+    }
+
+    pub fn fill_width(mut self) -> Self {
+        self.fill_width = true;
+        self
+    }
+
+    pub fn fill(mut self) -> Self {
+        self.fill_height = true;
+        self.fill_width()
+    }
+
+    pub fn decide(mut self, prop: Prop, value: Value) -> Self {
+        self.overrides.insert(prop, value);
+        self
+    }
+
+    pub fn set(mut self, set: fn(&mut Widget)) -> Self {
+        self.set = Some(set);
+        self
+    }
+
+    pub fn children(mut self, children: impl IntoIterator<Item = Node>) -> Self {
+        self.children.extend(children);
+        self
+    }
+
+    /// Replaces a slot's sample content.
+    pub fn with(mut self, slot: Slot, content: &[Node]) -> Self {
+        if self.slot == Some(slot) {
+            self.children = content.to_vec();
+        } else {
+            self.children = self
+                .children
+                .into_iter()
+                .map(|child| child.with(slot, content))
+                .collect();
+        }
+        self
+    }
+
+    /// Changes the title, which every page and most sections have one of.
+    pub fn titled(mut self, title: &str) -> Self {
+        fn find(node: &mut Node) -> Option<&mut Node> {
+            if node.kind == WidgetType::Text && node.lead {
+                return Some(node);
+            }
+            node.children.iter_mut().find_map(find)
+        }
+
+        if let Some(node) = find(&mut self) {
+            node.text = title.to_string();
+        }
+        self
+    }
+
+    /// The widget itself. Every ID is a stand-in until it is inserted.
+    pub fn widget(&self) -> Widget {
+        let mut widget = Widget::new(self.kind, WidgetId(0));
+        let props = &mut widget.properties;
+
+        if !self.text.is_empty() {
+            match self.kind {
+                WidgetType::TextInput => props.text_input_placeholder = self.text.clone(),
+                WidgetType::Checkbox => props.checkbox_label = self.text.clone(),
+                WidgetType::PickList => props.picklist_placeholder = self.text.clone(),
+                _ => props.text_content = self.text.clone(),
+            }
+        }
+        props.widget_name = self.name.clone();
+        if self.fill_width {
+            props.width = Length::Fill;
+        }
+        if self.fill_height {
+            props.height = Length::Fill;
+        }
+
+        widget.design.role = self.role.map(|id| RoleId(id.to_string()));
+        widget.design.lead = self.lead;
+        widget.design.overrides = self.overrides.clone();
+        if let Some(set) = self.set {
+            set(&mut widget);
+        }
+        widget.children = self.children.iter().map(Node::widget).collect();
+        widget
+    }
+}
+
+/// Where a template can go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// A frame around the project's pages, with buttons to switch them.
+    Shell,
+    /// A view of its own.
+    Page,
+    /// Inside another widget.
+    Section,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateId(pub String);
+
+#[derive(Debug, Clone)]
+pub struct Template {
+    pub id: TemplateId,
+    pub name: String,
+    pub about: String,
+    pub place: Place,
+    pub node: Node,
+}
+
+/// Whether nothing has been put in a view yet.
+pub fn is_blank(view: &AppView) -> bool {
+    view.hierarchy.root().children.is_empty() && view.custom_state.is_empty()
+}
+
+/// Turns `view`, which is blank, into `page`.
+///
+/// A page is a container with one child, and so is a view's root, so the root
+/// becomes the page rather than holding another container.
+fn put(view: &mut AppView, page: &Node) {
+    let page = page.widget();
+    let root = view.hierarchy.root_mut();
+    root.design = page.design;
+    root.properties = page.properties;
+
+    let id = root.id;
+    for child in page.children {
+        view.hierarchy
+            .insert_subtree(id, child, usize::MAX)
+            .expect("a template's page fits in a view");
+    }
+}
+
+/// Makes a page: out of the selected view while that is blank, or as a new
+/// one. Either way it ends up selected.
+pub fn insert_page(
+    views: &mut BTreeMap<Uuid, AppView>,
+    selected: &mut Uuid,
+    name: &str,
+    page: &Node,
+) {
+    if !views.get(selected).is_some_and(is_blank) {
+        *selected = add_view(views, name);
+    } else if views[selected].name == "Main View" || views[selected].name == "New View" {
+        let name = free_name(views, name);
+        views.get_mut(selected).expect("checked above").name = name;
+    }
+
+    put(views.get_mut(selected).expect("just made"), page);
+}
+
+/// Adds a blank view after the others.
+fn add_view(views: &mut BTreeMap<Uuid, AppView>, name: &str) -> Uuid {
+    let order = views.values().map(|view| view.order + 1).max().unwrap_or(0);
+    let mut view = AppView::new(free_name(views, name), order);
+    view.is_main = views.is_empty();
+
+    let id = view.id;
+    views.insert(id, view);
+    id
+}
+
+/// A name no view has. Views become modules, so two that differ only in case
+/// or spaces are the same name.
+fn free_name(views: &BTreeMap<Uuid, AppView>, name: &str) -> String {
+    let taken: HashSet<_> = views.values().map(|view| to_snake_case(&view.name)).collect();
+
+    (1..)
+        .map(|n| match n {
+            1 => name.to_string(),
+            _ => format!("{name} {n}"),
+        })
+        .find(|name| !taken.contains(&to_snake_case(name)))
+        .expect("some number is free")
+}
+
+/// Puts a frame around the project's pages and returns the flow that switches
+/// them.
+///
+/// Every view that has something in it and is not shown by another becomes a
+/// page. A project with none gets three to start from. The frame is what the
+/// application opens with, so if the main view is a page already, a new one
+/// takes over as the main view.
+pub fn insert_shell(
+    views: &mut BTreeMap<Uuid, AppView>,
+    selected: &mut Uuid,
+    shell: &Node,
+    title_bar: Option<Uuid>,
+) -> Option<AppFlow> {
+    let mut shown: HashSet<Uuid> = title_bar.into_iter().collect();
+    for view in views.values() {
+        crate::schema::each_widget(view.hierarchy.root(), &mut |widget| {
+            shown.extend(widget.properties.referenced_view_id);
+            shown.extend(&widget.properties.extra_view_ids);
+        });
+    }
+
+    let mut pages: Vec<_> = views
+        .values()
+        .filter(|view| !is_blank(view) && !shown.contains(&view.id))
+        .map(|view| (view.order, view.id))
+        .collect();
+    pages.sort();
+    let mut pages: Vec<Uuid> = pages.into_iter().map(|(_, id)| id).collect();
+
+    let main = views.values().find(|view| view.is_main).map(|view| view.id);
+    let frame = match main {
+        Some(main) if is_blank(&views[&main]) => main,
+        _ => {
+            for view in views.values_mut() {
+                view.is_main = false;
+                view.order += 1;
+            }
+            let mut view = AppView::new(free_name(views, "App shell"), 0);
+            view.is_main = true;
+            let id = view.id;
+            views.insert(id, view);
+            id
+        }
+    };
+
+    if pages.is_empty() {
+        for (name, page) in builtin::sample_pages() {
+            let id = add_view(views, name);
+            put(views.get_mut(&id).expect("just added"), &page.titled(name));
+            pages.push(id);
+        }
+    }
+
+    let buttons: Vec<Node> = pages
+        .iter()
+        .map(|id| {
+            let name = &views[id].name;
+            builtin::button(name).named(format!("show {}", name.to_lowercase()))
+        })
+        .collect();
+    let view = views.get_mut(&frame).expect("found or made above");
+    put(view, &shell.clone().with(Slot::Nav, &buttons));
+    *selected = frame;
+
+    // The buttons and the page switcher have their IDs now.
+    let mut nav = Vec::new();
+    let mut switcher = None;
+    crate::schema::each_widget(view.hierarchy.root(), &mut |widget| match widget.widget_type {
+        WidgetType::Button => nav.push(widget.id),
+        WidgetType::ViewReference => switcher = Some(widget.id),
+        _ => {}
+    });
+    let switcher = switcher.expect("a shell shows pages");
+    let props = &mut view
+        .hierarchy
+        .get_widget_by_id_mut(switcher)
+        .expect("just found")
+        .properties;
+    props.referenced_view_id = Some(pages[0]);
+    props.extra_view_ids = pages[1..].to_vec();
+
+    // With one page there is nothing to switch.
+    (pages.len() > 1).then(|| switch_pages(frame, switcher, &nav, &pages))
+}
+
+/// A flow in which each button shows its page.
+fn switch_pages(
+    frame: Uuid,
+    switcher: WidgetId,
+    buttons: &[WidgetId],
+    pages: &[Uuid],
+) -> AppFlow {
+    let rows = loop {
+        let rows: Vec<_> = buttons
+            .iter()
+            .map(|button| WidgetEventRow {
+                target: Some((frame, button.0)),
+                ..WidgetEventRow::new()
+            })
+            .collect();
+        // A row's port is numbered from the end of its ID, and two that came
+        // out the same would both show one page.
+        let ports: HashSet<_> = rows.iter().map(|row| row.id.as_u128() & 0xFFF).collect();
+        if ports.len() == rows.len() {
+            break rows;
+        }
+    };
+
+    let mut flow = AppFlow::new("Switch pages".to_string(), FlowTrigger::WidgetEvent { rows });
+    flow.sync_trigger_topology();
+
+    let show = ActionNodeData::new(
+        2,
+        ActionNodeKind::NavigateToView {
+            targets: pages
+                .iter()
+                .map(|page| {
+                    Some(NavigateTarget::ViewReference {
+                        owner_view_id: frame,
+                        widget_id: switcher,
+                        target_view_id: *page,
+                    })
+                })
+                .collect(),
+        },
+        Point::new(520.0, 80.0),
+    );
+
+    let ports = |ports: &[PortDef]| -> Vec<u64> {
+        ports.iter().map(|port| port.id.0).collect()
+    };
+    let from = ports(&flow.graph.nodes[0].cached_ports_out);
+    let to = ports(&show.cached_ports_in);
+
+    flow.graph.nodes.push(show);
+    flow.graph.z_order.push(2);
+    flow.graph.next_id = 3;
+    for (from, to) in from.into_iter().zip(to) {
+        let connected = flow.graph.connect_ports(1, from, 2, to);
+        debug_assert!(connected);
+    }
+
+    flow
+}
+
+/// A page with one section on it, for a section chosen without a place to go.
+pub fn page_with(section: &Node) -> Node {
+    builtin::page([section.clone()])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data_structures::widget_hierarchy::WidgetHierarchy;
+
+    /// Checks a whole tree against the rules for adding widgets by hand.
+    fn check(hierarchy: &WidgetHierarchy, widget: &Widget) {
+        for child in &widget.children {
+            hierarchy
+                .check_accepts_child(widget.id, child.widget_type, true)
+                .unwrap_or_else(|why| panic!("{:?} in {:?}: {why}", child.widget_type, widget.widget_type));
+            check(hierarchy, child);
+        }
+    }
+
+    #[test]
+    fn every_template_is_a_tree_a_person_could_have_built() {
+        for template in builtin::all() {
+            let node = match template.place {
+                Place::Section => page_with(&template.node),
+                _ => template.node.clone(),
+            };
+            let mut view = AppView::new("Test".to_string(), 0);
+            put(&mut view, &node);
+            check(&view.hierarchy, view.hierarchy.root());
+        }
+    }
+
+    #[test]
+    fn templates_name_no_pixels_and_no_missing_roles() {
+        fn walk(node: &Node, name: &str) {
+            for value in node.overrides.values() {
+                assert!(!matches!(value, Value::Px(_) | Value::Own), "{name}: {value:?}");
+            }
+            if let Some(role) = node.role {
+                let id = RoleId(role.to_string());
+                for system in [
+                    crate::design_system::presets::iced(),
+                    crate::design_system::presets::moonveil(),
+                ] {
+                    assert!(system.role(&id).is_some(), "{name}: no role {role}");
+                }
+            }
+            node.children.iter().for_each(|child| walk(child, name));
+        }
+
+        for template in builtin::all() {
+            walk(&template.node, &template.name);
+        }
+    }
+
+    #[test]
+    fn a_shell_goes_around_the_pages_there_are() {
+        let mut views = BTreeMap::new();
+        let mut selected = add_view(&mut views, "Main View");
+        let list = builtin::list();
+
+        insert_page(&mut views, &mut selected, "List", &list);
+        let first = selected;
+        insert_page(&mut views, &mut selected, "List", &list);
+        let second = selected;
+        assert_eq!(views[&first].name, "List");
+        assert_eq!(views[&second].name, "List 2");
+
+        let flow = insert_shell(&mut views, &mut selected, &builtin::shell(), None);
+        assert_eq!(views.len(), 3);
+        assert!(views[&selected].is_main && !views[&first].is_main);
+        assert_eq!(flow.expect("two pages to switch").graph.edges.len(), 2);
+
+        // Shown already, so a second frame leaves them alone.
+        let again = insert_shell(&mut views, &mut selected, &builtin::shell(), None);
+        assert!(again.is_none());
+    }
+}

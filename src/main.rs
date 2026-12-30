@@ -18,6 +18,7 @@ mod persistence;
 mod preview_runtime;
 mod schema;
 mod styles;
+mod templates;
 mod views;
 
 use design_system::Design;
@@ -56,6 +57,10 @@ struct UndoStep {
     views: BTreeMap<Uuid, Arc<str>>,
     design: Design,
     type_system: enum_builder::TypeSystem,
+    /// Flows made along with this step's widgets. They go when it is undone
+    /// and come back when it is redone. No other flow is touched: those are
+    /// edited on a page of their own, which undo does not cover.
+    flows: Vec<action_system::flow::AppFlow>,
 }
 
 struct AdUiBuilder {
@@ -93,6 +98,10 @@ struct AdUiBuilder {
     /// Which branch's `+` is showing the add-widget picker, and what has been
     /// typed into its search box.
     widget_picker: views::widget_picker::PickerState,
+    /// What a new view or section can start from.
+    templates: Vec<templates::Template>,
+    /// Whether the `+` above the views is open.
+    adding_view: bool,
 
     /// The tree row under the cursor, which is the only row that shows its
     /// actions.
@@ -231,6 +240,7 @@ impl AdUiBuilder {
     fn new() -> (Self, Task<Message>) {
         let view_id = Uuid::new_v4();
         let initial_view = AppView::with_id(view_id, "Main View".to_string(), 0);
+        let templates = templates::builtin::all();
 
         let mut editor = Self {
             frame: NativeFrame::new(NativeFrameConfig::platform_default()),
@@ -254,7 +264,9 @@ impl AdUiBuilder {
             code_view_content: text_editor::Content::new(),
             widget_preview_content: text_editor::Content::new(),
 
-            widget_picker: views::widget_picker::PickerState::default(),
+            widget_picker: views::widget_picker::PickerState::new(&templates),
+            templates,
+            adding_view: false,
             hovered_row: None,
             focused_row: None,
             inspector_splits: views::inspector::Splits::default(),
@@ -443,6 +455,9 @@ impl AdUiBuilder {
                             add_views::Message::Schema(msg) => {
                                 return self
                                     .update(Message::ViewMessages(ViewMessage::SchemaPage(msg)));
+                            }
+                            add_views::Message::Template(msg) => {
+                                return self.add_view_from(msg);
                             }
                             add_views::Message::TreeMessage(widget_tree::Message::Picker(
                                 picker_msg,
@@ -960,7 +975,11 @@ impl AdUiBuilder {
 
             Message::Undo => {
                 if let Some(step) = self.undo_stack.pop() {
-                    let now = self.undo_step();
+                    let mut now = self.undo_step();
+                    now.flows = self
+                        .flows
+                        .extract_if(.., |flow| step.flows.iter().any(|made| made.id == flow.id))
+                        .collect();
                     self.restore(step);
                     self.redo_stack.push(now);
                 }
@@ -968,8 +987,10 @@ impl AdUiBuilder {
             }
 
             Message::Redo => {
-                if let Some(step) = self.redo_stack.pop() {
-                    let now = self.undo_step();
+                if let Some(mut step) = self.redo_stack.pop() {
+                    let mut now = self.undo_step();
+                    now.flows = step.flows.clone();
+                    self.flows.append(&mut step.flows);
                     self.restore(step);
                     self.undo_stack.push(now);
                 }
@@ -1435,6 +1456,8 @@ impl AdUiBuilder {
                     &self.schema_page,
                     &self.widget_picker,
                     self.hovered_row,
+                    &self.templates,
+                    self.adding_view,
                 )
                 .map(|msg| Message::ViewMessages(ViewMessage::AddViews(msg)))
                 .boxed(),
@@ -1542,22 +1565,80 @@ impl AdUiBuilder {
             Picker::QueryChanged(query) => {
                 self.widget_picker.set_query(query);
             }
-            Picker::Picked(parent_id, widget_type) => {
-                return self.add_from_picker(parent_id, widget_type);
+            Picker::Picked(parent_id, pick) => {
+                return self.add_from_picker(parent_id, pick);
             }
             Picker::SubmitHighlighted(parent_id) => {
                 // Resolved now rather than when the box was drawn: adding a
                 // child can change what the branch will accept next.
                 let matches = self.picker_matches(parent_id);
 
-                let Some(&widget_type) = matches.get(self.widget_picker.highlight()) else {
+                let Some(pick) = matches.get(self.widget_picker.highlight()) else {
                     return Task::none();
                 };
 
-                return self.add_from_picker(parent_id, widget_type);
+                return self.add_from_picker(parent_id, pick.clone());
             }
         }
 
+        Task::none()
+    }
+
+    /// Adds a view, blank or from a template, as one step to undo.
+    fn add_view_from(&mut self, message: views::template_picker::Message) -> Task<Message> {
+        use templates::Place;
+        use views::template_picker::Message as Picker;
+
+        let id = match message {
+            Picker::TriggerPressed => return Task::none(),
+            Picker::Toggled(open) => {
+                self.adding_view = open;
+                return Task::none();
+            }
+            Picker::Blank => {
+                self.adding_view = false;
+                return self.update(Message::ViewMessages(ViewMessage::AddViews(
+                    add_views::Message::AddView,
+                )));
+            }
+            Picker::Picked(id) => id,
+        };
+
+        self.adding_view = false;
+        let Some(template) = self.templates.iter().find(|it| it.id == id).cloned() else {
+            return Task::none();
+        };
+
+        self.push_undo();
+        let (views, selected) = (&mut self.views, &mut self.selected_view_id);
+
+        match template.place {
+            Place::Shell => {
+                let title_bar = self
+                    .windows
+                    .values()
+                    .find(|window| window.windowtype == WindowEnum::Visualizer)
+                    .and_then(|window| window.config.title_bar_view_id);
+                let flow = templates::insert_shell(views, selected, &template.node, title_bar);
+
+                self.undo_stack
+                    .last_mut()
+                    .expect("just pushed")
+                    .flows
+                    .extend(flow.clone());
+                self.flows.extend(flow);
+            }
+            Place::Page => {
+                templates::insert_page(views, selected, &template.name, &template.node);
+            }
+            Place::Section => {
+                let page = templates::page_with(&template.node);
+                templates::insert_page(views, selected, &template.name, &page);
+            }
+        }
+
+        self.focused_row = None;
+        self.regenerate_code();
         Task::none()
     }
 
@@ -1632,6 +1713,7 @@ impl AdUiBuilder {
                 .collect(),
             design: self.design.clone(),
             type_system: self.type_system.clone(),
+            flows: Vec::new(),
         }
     }
 
@@ -1723,14 +1805,14 @@ impl AdUiBuilder {
     fn picker_matches(
         &self,
         parent_id: WidgetId,
-    ) -> Vec<data_structures::types::types::WidgetType> {
+    ) -> Vec<views::widget_picker::Pick> {
         let Some(view) = self.views.get(&self.selected_view_id) else {
             return Vec::new();
         };
 
         let available = add_widgets::get_available_types(&view.hierarchy, &parent_id);
 
-        views::widget_picker::first_matches(&available, self.widget_picker.query())
+        views::widget_picker::first_matches(&available, &self.widget_picker)
     }
 
     /// Adds one child from the picker, leaving the picker open.
@@ -1744,8 +1826,10 @@ impl AdUiBuilder {
     fn add_from_picker(
         &mut self,
         parent_id: WidgetId,
-        widget_type: data_structures::types::types::WidgetType,
+        pick: views::widget_picker::Pick,
     ) -> Task<Message> {
+        use views::widget_picker::Pick;
+
         self.push_undo();
 
         let view = self
@@ -1753,7 +1837,19 @@ impl AdUiBuilder {
             .get_mut(&self.selected_view_id)
             .expect("Selected view must exist");
 
-        if view.hierarchy.add_child(parent_id, widget_type).is_err() {
+        let added = match pick {
+            Pick::Widget(widget_type) => view.hierarchy.add_child(parent_id, widget_type),
+            Pick::Template(id) => match self.templates.iter().find(|it| it.id == id) {
+                Some(template) => view.hierarchy.insert_subtree(
+                    parent_id,
+                    template.node.widget(),
+                    usize::MAX,
+                ),
+                None => Err("No such template".to_string()),
+            },
+        };
+
+        if added.is_err() {
             self.undo_stack.pop();
             return Task::none();
         }
@@ -1899,6 +1995,7 @@ impl AdUiBuilder {
 
         let mut custom_styles = CustomThemes::new(&theme);
         custom_styles.restore_styles(data.custom_styles.styles);
+        let templates = templates::builtin::all();
 
         let mut builder = Self {
             frame: NativeFrame::new(NativeFrameConfig::platform_default()),
@@ -1918,7 +2015,9 @@ impl AdUiBuilder {
             generated_files: std::collections::HashMap::new(),
             code_view_content: text_editor::Content::new(),
             widget_preview_content: text_editor::Content::new(),
-            widget_picker: views::widget_picker::PickerState::default(),
+            widget_picker: views::widget_picker::PickerState::new(&templates),
+            templates,
+            adding_view: false,
             hovered_row: None,
             focused_row: None,
             inspector_splits: views::inspector::Splits::default(),
@@ -2429,6 +2528,61 @@ mod tests {
         schema::TableId::Struct(app.type_system.get_struct_by_name(name).unwrap().id)
     }
 
+    fn add_template(app: &mut AdUiBuilder, name: &str) {
+        let id = templates::TemplateId(name.to_string());
+        let _ = app.update(Message::ViewMessages(ViewMessage::AddViews(
+            add_views::Message::Template(views::template_picker::Message::Picked(id)),
+        )));
+    }
+
+    #[test]
+    fn an_app_shell_makes_three_pages_and_undoes_in_one_step() {
+        let (mut app, _) = AdUiBuilder::new();
+        let before = app.undo_step();
+        app.flows.push(action_system::flow::AppFlow::new(
+            "Mine".to_string(),
+            action_system::flow::FlowTrigger::Callable,
+        ));
+
+        add_template(&mut app, "App shell");
+        assert_eq!((app.views.len(), app.flows.len()), (4, 2));
+        let main = app.generated_files["main.rs"].clone();
+        assert!(main.contains("PageSelection::Settings"), "{main}");
+
+        // The pages are not told apart by anything but their role, so they
+        // all follow it.
+        for name in ["items.rs", "details.rs", "settings.rs"] {
+            assert!(app.generated_files.contains_key(name), "{name}");
+        }
+
+        let _ = app.update(Message::Undo);
+        assert!(app.undo_step().views == before.views);
+        assert_eq!(app.flows.len(), 1);
+        let _ = app.update(Message::Redo);
+        assert_eq!((app.views.len(), app.flows.len()), (4, 2));
+        assert_eq!(app.generated_files["main.rs"], main);
+        let _ = app.update(Message::Undo);
+        assert_eq!((app.views.len(), app.flows.len()), (1, 1));
+    }
+
+    #[test]
+    fn a_section_goes_into_the_picked_row() {
+        use views::widget_picker::Pick;
+
+        let mut app = orders_app();
+        let column = app.views[&app.selected_view_id].hierarchy.root().children[0].id;
+        let dialog = Pick::Template(templates::TemplateId("Dialog".to_string()));
+        assert!(app.picker_matches(column).contains(&dialog));
+
+        let _ = app.add_from_picker(column, dialog);
+        let column = &app.views[&app.selected_view_id].hierarchy.root().children[0];
+        let added = column.children.last().unwrap();
+        assert_eq!(added.design.role.as_ref().unwrap().0, "dialog");
+        let _ = app.update(Message::Undo);
+        let column = &app.views[&app.selected_view_id].hierarchy.root().children[0];
+        assert_eq!(column.children.len(), 3);
+    }
+
     #[test]
     fn data_is_edited_on_the_schema_page() {
         use enum_builder::FieldType;
@@ -2604,6 +2758,13 @@ mod tests {
         shoot("design_page", [900.0, 2000.0], page, &app);
         app.design.system = design_system::DesignSystem::Iced;
         app.regenerate_code();
+
+        app.adding_view = true;
+        shoot("template_picker", [1400.0, 900.0], app.main_panes(), &app);
+
+        let (mut shell, _) = AdUiBuilder::new();
+        add_template(&mut shell, "App shell");
+        shoot("template_shell", [1400.0, 900.0], shell.main_panes(), &shell);
 
         let view = &app.views[&app.selected_view_id];
         shoot(

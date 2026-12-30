@@ -2469,26 +2469,21 @@ fn build_scrollable_preview<'a>(
     type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
-    let mut content = column![];
-
-    if widget.children.is_empty() {
-        for i in 1..=10 {
-            content = content.push(text(format!("Scrollable Item {}", i)).boxed());
-        }
-    } else {
-        for child in &widget.children {
-            content = content.push(build_widget_preview(
-                hierarchy,
-                child,
-                theme,
-                custom_themes,
-                highlight_selected,
-                all_views,
-                current_view_id,
-                type_system,
-            ));
-        }
-    }
+    // The child goes in as it is, as it does in the generated code: a
+    // scrollable sizes its content, and a column in between would change how.
+    let content = match widget.children.first() {
+        Some(child) => build_widget_preview(
+            hierarchy,
+            child,
+            theme,
+            custom_themes,
+            highlight_selected,
+            all_views,
+            current_view_id,
+            type_system,
+        ),
+        None => column((1..=10).map(|i| text(format!("Scrollable Item {i}")).boxed())).boxed(),
+    };
 
     scrollable(content)
         .direction(props.scroll_dir)

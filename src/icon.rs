@@ -49,6 +49,8 @@ chrome_icons! {
     swatch_book => "swatch-book",
     /// Swap two things over.
     arrow_right_left => "arrow-right-left",
+    /// A ready-made section.
+    layout_template => "layout-template",
     /// The widget palette.
     blocks => "blocks",
     /// A tree row that is open.
