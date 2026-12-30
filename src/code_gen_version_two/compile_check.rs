@@ -54,6 +54,9 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("roles_iced", roles_project(DesignSystem::Iced)),
         ("roles_moonveil", roles_project(DesignSystem::Moonveil)),
         ("hosted_moonveil", hosted_project()),
+        ("order_pages", order_pages(DesignSystem::Iced, true).files()),
+        ("fields_iced", order_pages(DesignSystem::Iced, false).files()),
+        ("fields_moonveil", order_pages(DesignSystem::Moonveil, false).files()),
         ("templates_iced", templates_app(DesignSystem::Iced).files()),
         ("templates_moonveil", templates_app(DesignSystem::Moonveil).files()),
     ]
@@ -570,7 +573,7 @@ fn roles_app(system: DesignSystem) -> Compared {
 
 /// Every template on a page of its own, in the shell.
 fn templates_app(system: DesignSystem) -> Compared {
-    use crate::templates::{Place, builtin, insert_page, insert_shell, page_with};
+    use crate::templates::{Place, builtin, insert_page, page_with};
 
     let design = Design { system, ..Design::default() };
     let mut views = BTreeMap::new();
@@ -585,10 +588,46 @@ fn templates_app(system: DesignSystem) -> Compared {
             }
         }
     }
+    in_shell(design, views, TypeSystem::new())
+}
+
+/// The order screen's pages, made from its struct. `tables` also brings what
+/// is a table: the list, and an order's items. Those are filled in with
+/// samples in the preview and start out empty in the application, so they
+/// cannot be compared.
+fn order_pages(system: DesignSystem, tables: bool) -> Compared {
+    use crate::templates::from_struct::{Shape, insert};
+
+    let (mut types, order, _) = order_types();
+    let FieldType::CustomStruct(order) = order else {
+        unreachable!()
+    };
+    if !tables {
+        types.structs.get_mut(&order).unwrap().fields.retain(|field| field.name != "items");
+    }
+
+    let mut views = BTreeMap::new();
+    let mut main = uuid::Uuid::nil();
+    for shape in Shape::ALL {
+        if tables || shape != Shape::List {
+            assert!(insert(&mut views, &mut main, &types, order, shape));
+        }
+    }
+    in_shell(Design { system, ..Design::default() }, views, types)
+}
+
+/// Puts the shell around some pages, and has each of them looked at.
+fn in_shell(
+    design: Design,
+    mut views: BTreeMap<uuid::Uuid, AppView>,
+    types: TypeSystem,
+) -> Compared {
     let mut pages: Vec<_> = views.values().map(|view| (view.order, view.name.clone())).collect();
     pages.sort();
 
-    let flow = insert_shell(&mut views, &mut main, &builtin::shell(), None);
+    let mut main = uuid::Uuid::nil();
+    let shell = crate::templates::builtin::shell();
+    let flow = crate::templates::insert_shell(&mut views, &mut main, &shell, None);
     for view in views.values_mut() {
         view.hierarchy.refresh_looks(&design);
     }
@@ -598,8 +637,8 @@ fn templates_app(system: DesignSystem) -> Compared {
         views,
         main,
         flows: flow.into_iter().collect(),
-        types: TypeSystem::new(),
-        size: [900.0, 700.0],
+        types,
+        size: [900.0, 900.0],
         presses: pages.into_iter().map(|(_, name)| name).collect(),
     }
 }
@@ -791,28 +830,67 @@ fn write_workspace(dir: &Path, projects: &[(&str, Files)]) {
     .expect("the builder has a lockfile");
 }
 
+/// Makes `to` the same as `from`, touching only what differs, so that cargo
+/// builds only the projects that changed. What cargo and the pictures keep in
+/// `to` stays.
+fn replace_changed(from: &Path, to: &Path) {
+    fn sync(from: &Path, to: &Path, top: bool) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(to).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            let kept = top && (name == "target" || name == "pictures");
+            if kept || from.join(&name).exists() {
+                continue;
+            }
+            match entry.file_type().unwrap().is_dir() {
+                true => std::fs::remove_dir_all(entry.path()).unwrap(),
+                false => std::fs::remove_file(entry.path()).unwrap(),
+            }
+        }
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                sync(&entry.path(), &target, false);
+                continue;
+            }
+            let new = std::fs::read(entry.path()).unwrap();
+            if std::fs::read(&target).ok().as_ref() != Some(&new) {
+                std::fs::write(target, new).unwrap();
+            }
+        }
+    }
+    sync(from, to, true);
+}
+
 #[test]
 #[ignore = "compiles every generated project; run it by name"]
 fn generated_projects_compile() {
     let dir = build_dir().join("generated-check");
-    std::fs::create_dir_all(&dir).unwrap();
+    let fresh = build_dir().join("generated-check-new");
+    let _ = std::fs::remove_dir_all(&fresh);
+    std::fs::create_dir_all(&fresh).unwrap();
 
-    write_workspace(&dir, &projects());
+    write_workspace(&fresh, &projects());
 
     let pictures = dir.join("pictures");
     let _ = std::fs::remove_dir_all(&pictures);
     let compared = [
         ("roles_iced", roles_app(DesignSystem::Iced)),
         ("roles_moonveil", roles_app(DesignSystem::Moonveil)),
+        ("fields_iced", order_pages(DesignSystem::Iced, false)),
+        ("fields_moonveil", order_pages(DesignSystem::Moonveil, false)),
         ("templates_iced", templates_app(DesignSystem::Iced)),
         ("templates_moonveil", templates_app(DesignSystem::Moonveil)),
     ];
     let mut test = vec!["test", "--quiet", "--no-fail-fast"];
     for (name, app) in compared {
-        add_picture_test(&app, &dir.join(name), &pictures.join(name));
+        add_picture_test(&app, &fresh.join(name), &pictures.join(name));
         draw_preview(app, &pictures.join(name));
         test.extend(["-p", name]);
     }
+    replace_changed(&fresh, &dir);
 
     let cargo = |args: &[&str]| {
         Command::new(env!("CARGO"))

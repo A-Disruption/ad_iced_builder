@@ -130,7 +130,7 @@ pub fn view<'a>(
         space::horizontal(),
         text("Views").size(18),
         space::horizontal(),
-        template_picker::view(templates, adding).map(Message::Template),
+        template_picker::view(templates, type_system, adding).map(Message::Template),
     ]
     .align_y(Alignment::Center)
     .padding(padding::right(10));
@@ -142,8 +142,17 @@ pub fn view<'a>(
         .map(|view| {
             collapsible(
                 &view.1.name,
-                crate::widget_tree::view(&view.1.hierarchy, picker, hovered)
-                    .map(|msg| Message::TreeMessage(msg)),
+                iced::widget::Column::new()
+                    .extend(schema.missing_from(*view.0).map(|missing| {
+                        schema_page::missing_note(missing, false)
+                            .map(Message::Schema)
+                            .boxed()
+                    }))
+                    .push(
+                        crate::widget_tree::view(&view.1.hierarchy, picker, hovered)
+                            .map(Message::TreeMessage)
+                            .boxed(),
+                    ),
             )
             .expand_icon(icon::chevron_right())
             .on_toggle(|_| Message::ViewSelected(view.1.id))

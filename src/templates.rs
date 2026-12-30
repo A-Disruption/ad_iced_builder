@@ -9,6 +9,7 @@
 //! that knows better, like a struct's fields, can replace.
 
 pub mod builtin;
+pub mod from_struct;
 
 use iced::{Length, Point};
 use std::collections::{BTreeMap, HashSet};
@@ -46,8 +47,12 @@ pub struct Node {
     fill_width: bool,
     fill_height: bool,
     overrides: BTreeMap<Prop, Value>,
-    /// Anything about a widget that only its kind has.
-    set: Option<fn(&mut Widget)>,
+    /// Makes a widget keep to its content, where its kind would fill.
+    fit_height: bool,
+    /// What a pick list offers.
+    options: Vec<String>,
+    /// The struct a data table shows, and its columns.
+    rows_of: Option<(Uuid, Vec<String>)>,
     children: Vec<Node>,
 }
 
@@ -63,7 +68,9 @@ impl Node {
             fill_width: false,
             fill_height: false,
             overrides: BTreeMap::new(),
-            set: None,
+            fit_height: false,
+            options: Vec::new(),
+            rows_of: None,
             children: Vec::new(),
         }
     }
@@ -105,8 +112,18 @@ impl Node {
         self
     }
 
-    pub fn set(mut self, set: fn(&mut Widget)) -> Self {
-        self.set = Some(set);
+    pub fn fit_height(mut self) -> Self {
+        self.fit_height = true;
+        self
+    }
+
+    pub fn options(mut self, options: Vec<String>) -> Self {
+        self.options = options;
+        self
+    }
+
+    pub fn rows_of(mut self, struct_id: Uuid, columns: Vec<String>) -> Self {
+        self.rows_of = Some((struct_id, columns));
         self
     }
 
@@ -127,6 +144,18 @@ impl Node {
                 .collect();
         }
         self
+    }
+
+    /// Which child to take at each level to get to a slot.
+    pub fn path_to(&self, slot: Slot) -> Option<Vec<usize>> {
+        if self.slot == Some(slot) {
+            return Some(Vec::new());
+        }
+        self.children.iter().enumerate().find_map(|(index, child)| {
+            let mut path = child.path_to(slot)?;
+            path.insert(0, index);
+            Some(path)
+        })
     }
 
     /// Changes the title, which every page and most sections have one of.
@@ -164,13 +193,20 @@ impl Node {
         if self.fill_height {
             props.height = Length::Fill;
         }
+        if self.fit_height {
+            props.height = Length::Fit;
+        }
+        if self.kind == WidgetType::PickList && !self.options.is_empty() {
+            props.picklist_options = self.options.clone();
+        }
+        if let Some((struct_id, columns)) = &self.rows_of {
+            props.data_table_referenced_struct = Some(*struct_id);
+            props.sync_data_table_columns(columns);
+        }
 
         widget.design.role = self.role.map(|id| RoleId(id.to_string()));
         widget.design.lead = self.lead;
         widget.design.overrides = self.overrides.clone();
-        if let Some(set) = self.set {
-            set(&mut widget);
-        }
         widget.children = self.children.iter().map(Node::widget).collect();
         widget
     }

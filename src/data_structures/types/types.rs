@@ -117,6 +117,9 @@ pub struct AppView {
     /// Override the generated state field name prefix for auto-state widgets.
     /// Maps widget_id.0 (usize cast to u64) → custom snake_case name.
     pub widget_state_names: HashMap<u64, String>,
+    /// The struct this page was made from, if it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_from: Option<crate::templates::from_struct::MadeFrom>,
 }
 
 impl AppView {
@@ -133,6 +136,7 @@ impl AppView {
             custom_state_values: HashMap::new(),
             flows: Vec::new(),
             widget_state_names: HashMap::new(),
+            made_from: None,
         }
     }
 
@@ -149,6 +153,7 @@ impl AppView {
             custom_state_values: HashMap::new(),
             flows: Vec::new(),
             widget_state_names: HashMap::new(),
+            made_from: None,
         }
     }
 }

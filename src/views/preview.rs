@@ -4610,7 +4610,7 @@ fn view_name_to_selection_variant(view_name: &str) -> String {
 }
 
 /// Generate a sample value string for a given FieldType, for table preview
-fn sample_value_for_type(
+pub(crate) fn sample_value_for_type(
     field_type: &crate::enum_builder::FieldType,
     type_system: &TypeSystem,
     row_idx: usize,

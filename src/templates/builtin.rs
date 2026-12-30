@@ -92,7 +92,7 @@ pub fn list() -> Node {
                 line("Third item", "Last week"),
             ],
         )])
-        .fill_width()
+        .fill()
         .slot(Slot::Rows),
     ])
 }

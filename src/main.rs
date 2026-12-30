@@ -568,6 +568,26 @@ impl AdUiBuilder {
                         }
                         return Task::none();
                     }
+                    ViewMessage::SchemaPage(views::schema_page::Message::MakePage(id, shape)) => {
+                        self.make_page(id, shape);
+                        return Task::none();
+                    }
+                    ViewMessage::SchemaPage(views::schema_page::Message::SettleMissing(
+                        view,
+                        add,
+                    )) => {
+                        self.push_undo();
+                        let types = &self.type_system;
+                        let settled = self.views.get_mut(&view).is_some_and(|view| {
+                            templates::from_struct::settle(view, types, add)
+                        });
+                        if settled {
+                            self.regenerate_code();
+                        } else {
+                            self.undo_stack.pop();
+                        }
+                        return Task::none();
+                    }
                     ViewMessage::SchemaPage(msg) => {
                         if let Some(edit) = self.schema_page.edit_in(&msg) {
                             self.edit_schema(edit);
@@ -1584,6 +1604,26 @@ impl AdUiBuilder {
         Task::none()
     }
 
+    /// Makes a page from a struct and shows it.
+    fn make_page(&mut self, struct_id: Uuid, shape: templates::from_struct::Shape) {
+        self.push_undo();
+        let made = templates::from_struct::insert(
+            &mut self.views,
+            &mut self.selected_view_id,
+            &self.type_system,
+            struct_id,
+            shape,
+        );
+        if !made {
+            self.undo_stack.pop();
+            return;
+        }
+
+        self.focused_row = None;
+        self.selected_view = navigation_bar::ViewSelection::Main;
+        self.regenerate_code();
+    }
+
     /// Adds a view, blank or from a template, as one step to undo.
     fn add_view_from(&mut self, message: views::template_picker::Message) -> Task<Message> {
         use templates::Place;
@@ -1600,6 +1640,11 @@ impl AdUiBuilder {
                 return self.update(Message::ViewMessages(ViewMessage::AddViews(
                     add_views::Message::AddView,
                 )));
+            }
+            Picker::FromStruct(struct_id, shape) => {
+                self.adding_view = false;
+                self.make_page(struct_id, shape);
+                return Task::none();
             }
             Picker::Picked(id) => id,
         };
@@ -2504,6 +2549,14 @@ mod tests {
             "schema_page" => vec![],
             "schema_search" => vec![Page::Search("status".to_string()), Page::Go],
             "schema_edit" => vec![Page::Selected(vec![struct_id(&app, "Order")])],
+            "schema_missing" => vec![
+                Page::MakePage(
+                    struct_id(&app, "Order").type_id().unwrap().uuid(),
+                    templates::from_struct::Shape::Form,
+                ),
+                Page::Edit(schema::Edit::AddRow(struct_id(&app, "Order"))),
+                Page::Selected(vec![struct_id(&app, "Order")]),
+            ],
             "schema_enum" => vec![Page::Selected(vec![schema::TableId::Enum(
                 app.type_system.get_enum_by_name("Status").unwrap().id,
             )])],
@@ -2563,6 +2616,48 @@ mod tests {
         assert_eq!(app.generated_files["main.rs"], main);
         let _ = app.update(Message::Undo);
         assert_eq!((app.views.len(), app.flows.len()), (1, 1));
+    }
+
+    #[test]
+    fn a_page_is_made_from_a_table_and_keeps_up_with_it() {
+        use schema::Edit;
+        use templates::from_struct::Shape;
+        use views::schema_page::Message as Page;
+
+        fn send(app: &mut AdUiBuilder, page: Page) {
+            let _ = app.update(Message::ViewMessages(ViewMessage::SchemaPage(page)));
+        }
+
+        let mut app = orders_app();
+        let order = struct_id(&app, "Order");
+        let id = order.type_id().unwrap().uuid();
+        app.selected_view = navigation_bar::ViewSelection::Schema;
+        send(&mut app, Page::MakePage(id, Shape::Form));
+        assert_eq!(app.selected_view, navigation_bar::ViewSelection::Main);
+        let page = app.selected_view_id;
+        assert_eq!(app.views[&page].name, "Order form");
+        assert!(app.schema_page.missing_from(page).is_none());
+
+        send(&mut app, Page::Edit(Edit::AddRow(order)));
+        assert_eq!(app.schema_page.missing_from(page).unwrap().fields.len(), 1);
+        let widgets = |app: &AdUiBuilder| {
+            let mut count = 0;
+            schema::each_widget(app.views[&page].hierarchy.root(), &mut |_| count += 1);
+            count
+        };
+        let before = widgets(&app);
+        send(&mut app, Page::SettleMissing(page, true));
+        assert_eq!(widgets(&app), before + 3);
+        assert!(app.schema_page.missing_from(page).is_none());
+
+        let _ = app.update(Message::Undo);
+        assert_eq!(widgets(&app), before);
+        assert!(app.schema_page.missing_from(page).is_some());
+
+        // It is still so after saving and loading.
+        let json = serde_json::to_string(&app.views[&page]).unwrap();
+        let loaded: AppView = serde_json::from_str(&json).unwrap();
+        assert!(loaded.made_from == app.views[&page].made_from);
     }
 
     #[test]
@@ -2765,6 +2860,30 @@ mod tests {
         let (mut shell, _) = AdUiBuilder::new();
         add_template(&mut shell, "App shell");
         shoot("template_shell", [1400.0, 900.0], shell.main_panes(), &shell);
+
+        for shape in templates::from_struct::Shape::ALL {
+            let mut orders = orders_app();
+            let id = struct_id(&orders, "Order");
+            orders.make_page(id.type_id().unwrap().uuid(), shape);
+            let page = orders.selected_view_id;
+            orders.adding_view = shape == templates::from_struct::Shape::List;
+            if orders.adding_view {
+                shoot("page_from_struct", [1400.0, 900.0], orders.main_panes(), &orders);
+            }
+            let view = preview::view(
+                &orders.views[&page].hierarchy,
+                &orders.theme,
+                &orders.custom_styles,
+                false,
+                &orders.views,
+                Some(page),
+                &orders.type_system,
+            )
+            .map(|msg| Message::ViewMessages(ViewMessage::Preview(msg)))
+            .boxed();
+            let name = format!("order_{}", shape.label().to_lowercase());
+            shoot(&name, [900.0, 900.0], view, &orders);
+        }
 
         let view = &app.views[&app.selected_view_id];
         shoot(

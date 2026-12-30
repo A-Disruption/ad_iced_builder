@@ -16,6 +16,7 @@ use crate::data_structures::types::types::{AppView, WidgetId};
 use crate::enum_builder::{FieldType, TypeChoice, TypeSystem};
 use crate::icon;
 use crate::schema::{self, Edit, Layout, Place, Row, RowId, Table, TableId, WidgetState};
+use crate::templates::from_struct::{self, Missing, Shape};
 
 const WIDTH: f32 = 300.0;
 const HEADER: f32 = 34.0;
@@ -54,6 +55,8 @@ pub struct State {
     /// Where each of `tables` is.
     at: Vec<Point>,
     selected: Vec<TableId>,
+    /// Pages whose struct has gained fields since they were made.
+    missing: Vec<Missing>,
     search: String,
     /// What is typed somewhere but refused, so the project still says
     /// something else.
@@ -78,6 +81,11 @@ pub enum Message {
     Disconnect(PinRef<SchemaIds>, PinRef<SchemaIds>),
     Cut(Vec<(TableId, RowId)>),
     Delete(Vec<TableId>),
+    /// Handled by the app: makes a page from a struct.
+    MakePage(Uuid, Shape),
+    /// Handled by the app: gives a page the fields its struct has gained, or
+    /// with `false` stops mentioning them.
+    SettleMissing(Uuid, bool),
     /// Handled by the app: shows the widget a piece of state comes from.
     OpenWidget(Uuid, WidgetId),
 }
@@ -92,6 +100,7 @@ impl State {
         layout: &mut Layout,
     ) {
         self.tables = schema::tables(types, views, widget_state);
+        self.missing = from_struct::missing(views, types);
         self.selected
             .retain(|id| self.tables.iter().any(|table| table.id == *id));
         self.place(layout);
@@ -111,6 +120,11 @@ impl State {
 
     pub fn tables(&self) -> &[Table] {
         &self.tables
+    }
+
+    /// What a page lacks that its struct has.
+    pub fn missing_from(&self, view: Uuid) -> Option<&Missing> {
+        self.missing.iter().find(|missing| missing.view == view)
     }
 
     /// The change a message asks for, if it is one.
@@ -267,6 +281,8 @@ pub fn update(state: &mut State, layout: &mut Layout, message: Message) -> bool 
         | Message::Disconnect(..)
         | Message::Cut(_)
         | Message::Delete(_)
+        | Message::MakePage(..)
+        | Message::SettleMissing(..)
         | Message::OpenWidget(..) => false,
     }
 }
@@ -788,6 +804,27 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
     if let Some(problem) = state.problem(place) {
         content = content.push(text(problem).size(12).style(text::danger).boxed());
     }
+    if let TableId::Struct(struct_id) = id {
+        let shapes = Shape::ALL.map(|shape| {
+            button(text(shape.label()).size(12))
+                .padding([4, 10])
+                .style(button::secondary)
+                .on_press(Message::MakePage(struct_id, shape))
+                .boxed()
+        });
+        content = content.push(
+            row![text("Make a page").size(12).width(Fill), row(shapes).spacing(4)]
+                .align_y(Alignment::Center)
+                .boxed(),
+        );
+        content = content.extend(
+            state
+                .missing
+                .iter()
+                .filter(|missing| missing.struct_id == struct_id)
+                .map(|missing| missing_note(missing, true)),
+        );
+    }
     content = content
         .push(rule::horizontal(1).boxed())
         .push(crate::controls::scroll_y(table_editor(state, types, id)).boxed());
@@ -798,6 +835,32 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
             .width(360)
             .style(container::bordered_box),
     )
+    .boxed()
+}
+
+/// Says which fields a page lacks and offers to add them.
+pub fn missing_note<'a>(missing: &'a Missing, name_page: bool) -> Element<'a, Message> {
+    let choice = |label, add| {
+        button(text(label).size(12))
+            .padding([3, 8])
+            .style(if add { button::primary } else { button::text })
+            .on_press(Message::SettleMissing(missing.view, add))
+    };
+    let about = match name_page {
+        true => format!("{} lacks: {}", missing.view_name, missing.fields.join(", ")),
+        false => format!("{} gained: {}", missing.struct_name, missing.fields.join(", ")),
+    };
+
+    container(
+        column![
+            text(about).size(12),
+            row![choice("Add", true), choice("Ignore", false)].spacing(4),
+        ]
+        .spacing(6),
+    )
+    .padding(8)
+    .width(Fill)
+    .style(container::bordered_box)
     .boxed()
 }
 
