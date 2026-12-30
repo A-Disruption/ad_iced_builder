@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use crate::data_structures::properties::messages::*;
 use crate::data_structures::properties::properties::CommonProperties;
 use crate::data_structures::types::types::*;
+use crate::design_system::{self, Value};
 use crate::enum_builder::TypeSystem;
 
 /// Central widget hierarchy manager - Simplified to use only IDs
@@ -53,6 +54,10 @@ impl WidgetHierarchy {
 
     pub fn root(&self) -> &Widget {
         &self.root
+    }
+
+    pub fn root_mut(&mut self) -> &mut Widget {
+        &mut self.root
     }
 
     pub fn selected_ids(&self) -> &HashSet<WidgetId> {
@@ -379,7 +384,32 @@ impl WidgetHierarchy {
         find_parent(&self.root, child_id)
     }
 
+    /// Applies an edit, and records any property it moved that a role could
+    /// decide as one this widget decides for itself.
     pub fn apply_property_change(
+        &mut self,
+        id: WidgetId,
+        change: PropertyChange,
+        type_system: &TypeSystem,
+    ) {
+        let Some(before) = self.get_widget_by_id(id).map(design_system::own_values) else {
+            return;
+        };
+
+        self.apply_change(id, change, type_system);
+
+        let Some(widget) = self.get_widget_by_id_mut(id) else {
+            return;
+        };
+
+        for (prop, value) in design_system::own_values(widget) {
+            if before.get(&prop) != Some(&value) {
+                widget.design.overrides.insert(prop, Value::Own);
+            }
+        }
+    }
+
+    fn apply_change(
         &mut self,
         id: WidgetId,
         change: PropertyChange,

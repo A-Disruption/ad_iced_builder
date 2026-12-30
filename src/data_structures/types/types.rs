@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
 
+use crate::design_system::WidgetDesign;
+
 #[derive(Serialize, Deserialize)]
 pub struct Widget {
     pub id: WidgetId,
@@ -16,6 +18,10 @@ pub struct Widget {
     pub name: String,
     pub properties: Box<Properties>,
     pub children: Vec<Widget>,
+    /// The role this section plays, and what this widget decides for itself
+    /// rather than leaving to one.
+    #[serde(default, skip_serializing_if = "WidgetDesign::is_empty")]
+    pub design: WidgetDesign,
 }
 
 impl Widget {
@@ -26,6 +32,7 @@ impl Widget {
             name: format!("{:?}", widget_type),
             properties: Box::new(Properties::for_widget_type(widget_type)),
             children: Vec::new(),
+            design: WidgetDesign::default(),
         }
     }
 }

@@ -9,6 +9,7 @@ mod action_system;
 mod code_gen_version_two;
 mod controls;
 mod data_structures;
+mod design_system;
 mod enum_builder;
 mod icon;
 mod icon_lucide;
@@ -16,6 +17,8 @@ mod persistence;
 mod preview_runtime;
 mod styles;
 mod views;
+
+use design_system::Design;
 
 use iced_native_frame::{FrameAction, NativeFrame, NativeFrameConfig};
 
@@ -42,6 +45,17 @@ fn main() {
 /// Each entry is one view's serialized hierarchy, so the cost is a few
 /// kilobytes per step rather than a whole project.
 const UNDO_DEPTH: usize = 100;
+
+/// The project as it stood before an edit.
+///
+/// One view's hierarchy, serialized, because that is what a tree edit changes
+/// and `WidgetHierarchy` is no more `Clone` than the widgets in it. The design
+/// goes along with it: a role is edited for the whole project.
+struct UndoStep {
+    view_id: Uuid,
+    hierarchy: String,
+    design: Design,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TypeEditorTab {
@@ -101,12 +115,12 @@ struct AdUiBuilder {
     /// pasting twice has to produce two independent trees.
     widget_clipboard: Option<String>,
 
-    /// Widget trees as they were before each edit, for Ctrl+Z.
-    ///
-    /// One view's hierarchy per entry, serialized, because that is what a tree
-    /// edit changes and `WidgetHierarchy` is no more `Clone` than the widgets
-    /// in it. Oldest entries are dropped past [`UNDO_DEPTH`].
-    undo_stack: Vec<(Uuid, String)>,
+    /// The project as it was before each edit, for Ctrl+Z. Oldest entries are
+    /// dropped past [`UNDO_DEPTH`].
+    undo_stack: Vec<UndoStep>,
+
+    /// The project's design system, roles and named steps.
+    design: Design,
 
     /// The tree row the keyboard is on, reported by the tree.
     ///
@@ -242,6 +256,7 @@ impl AdUiBuilder {
             inspector_splits: views::inspector::Splits::default(),
             widget_clipboard: None,
             undo_stack: Vec::new(),
+            design: Design::default(),
             panes: views::editor_panes::new_state(),
             #[cfg(feature = "action_editor")]
             action_editor: views::action_editor::ActionEditorState::default(),
@@ -901,7 +916,12 @@ impl AdUiBuilder {
             }
 
             Message::Undo => {
-                let Some((view_id, json)) = self.undo_stack.pop() else {
+                let Some(UndoStep {
+                    view_id,
+                    hierarchy: json,
+                    design,
+                }) = self.undo_stack.pop()
+                else {
                     return Task::none();
                 };
 
@@ -919,6 +939,7 @@ impl AdUiBuilder {
                     return Task::none();
                 };
 
+                self.design = design;
                 view.hierarchy = hierarchy;
                 // The transient fields — next id, selection — are `serde(skip)`,
                 // so a restored tree needs the same repair a loaded one does.
@@ -977,14 +998,9 @@ impl AdUiBuilder {
                         }
                     };
 
-                // Taken before the tree changes, and only pushed once the
-                // paste actually lands — a refused paste leaves no step to
-                // undo.
-                let before = self
-                    .views
-                    .get(&self.selected_view_id)
-                    .and_then(|view| serde_json::to_string(&view.hierarchy).ok())
-                    .unwrap_or_default();
+                // Taken before the tree changes. A refused paste takes it off
+                // again, so it leaves no step to undo.
+                self.push_undo();
 
                 let view = self
                     .views
@@ -1016,20 +1032,14 @@ impl AdUiBuilder {
                 };
 
                 let Some((parent, index)) = target else {
+                    self.undo_stack.pop();
                     return Task::none();
                 };
 
                 match view.hierarchy.insert_subtree(parent, subtree, index) {
-                    Ok(_) => {
-                        self.undo_stack.push((self.selected_view_id, before));
-
-                        if self.undo_stack.len() > UNDO_DEPTH {
-                            self.undo_stack.remove(0);
-                        }
-
-                        self.regenerate_code();
-                    }
+                    Ok(_) => self.regenerate_code(),
                     Err(error) => {
+                        self.undo_stack.pop();
                         return Task::done(Message::PersistenceError(error));
                     }
                 }
@@ -1584,7 +1594,11 @@ impl AdUiBuilder {
             return;
         };
 
-        self.undo_stack.push((self.selected_view_id, json));
+        self.undo_stack.push(UndoStep {
+            view_id: self.selected_view_id,
+            hierarchy: json,
+            design: self.design.clone(),
+        });
 
         if self.undo_stack.len() > UNDO_DEPTH {
             self.undo_stack.remove(0);
@@ -1679,6 +1693,7 @@ impl AdUiBuilder {
             type_system: &self.type_system,
             theme_name: theme_key_str(&self.theme),
             window: self.generated_window_config(),
+            design: &self.design,
         };
         save_project_ref(&data, path)
     }
@@ -1722,6 +1737,13 @@ impl AdUiBuilder {
         for view in views.values_mut() {
             view.hierarchy.post_load();
         }
+
+        let design = data.design.unwrap_or_else(|| {
+            for view in views.values_mut() {
+                design_system::adopt(view.hierarchy.root_mut());
+            }
+            Design::default()
+        });
 
         // App-level flows: use top-level if present, else migrate from views (old saves).
         let mut flows = data.flows;
@@ -1790,6 +1812,7 @@ impl AdUiBuilder {
             inspector_splits: views::inspector::Splits::default(),
             widget_clipboard: None,
             undo_stack: Vec::new(),
+            design,
             panes: views::editor_panes::new_state(),
             #[cfg(feature = "action_editor")]
             action_editor: views::action_editor::ActionEditorState::default(),
@@ -1908,6 +1931,57 @@ mod tests {
     use super::*;
     use crate::data_structures::properties::messages::PropertyChange;
     use crate::data_structures::types::types::WidgetType;
+
+    #[test]
+    fn undo_covers_roles() {
+        let (mut app, _) = AdUiBuilder::new();
+        let before = app.design.clone();
+
+        app.push_undo();
+        app.design.iced.roles.clear();
+        app.design.iced.spacing.clear();
+
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.design, before);
+    }
+
+    /// Everything a user set by hand in a project from before roles has to
+    /// survive giving its section one.
+    #[test]
+    fn an_old_project_keeps_what_was_set_by_hand() {
+        let (mut app, _) = AdUiBuilder::new();
+        let view = app.views.get_mut(&app.selected_view_id).unwrap();
+        let root = view.hierarchy.root().id;
+        let column = view.hierarchy.add_child(root, WidgetType::Column).unwrap();
+        let button = view.hierarchy.add_child(column, WidgetType::Button).unwrap();
+        let text = view.hierarchy.add_child(column, WidgetType::Text).unwrap();
+        view.hierarchy
+            .get_widget_by_id_mut(button)
+            .unwrap()
+            .properties
+            .width = iced::Length::Fill;
+
+        let path = std::env::temp_dir().join(format!("{}.adui", Uuid::new_v4()));
+        app.save_to_path(&path).unwrap();
+        let json = persistence::load_project(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        // What the same project looks like when an older builder saved it.
+        let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+        old.as_object_mut().unwrap().remove("design").unwrap();
+
+        let app = AdUiBuilder::from_project_data(
+            persistence::deserialize_project(&old.to_string()).unwrap(),
+        );
+        let hierarchy = &app.views[&app.selected_view_id].hierarchy;
+        let overrides = |id| {
+            hierarchy.get_widget_by_id(id).unwrap().design.overrides.keys().copied().collect::<Vec<_>>()
+        };
+
+        assert_eq!(overrides(button), [design_system::Prop::Width]);
+        assert_eq!(overrides(text), []);
+        assert_eq!(app.design, Design::default());
+    }
 
     #[test]
     fn a_mass_edit_can_be_undone() {

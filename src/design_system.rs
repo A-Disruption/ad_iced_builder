@@ -1,0 +1,354 @@
+//! Design systems: what a project's sections look like, decided once.
+//!
+//! A [`Role`] says how a section is drawn — its surface, its padding, how its
+//! titles and buttons look. A container is given a role, and everything inside
+//! it follows until another container with a role takes over. A widget that
+//! should differ keeps an [override](WidgetDesign::overrides) for just the
+//! property that does.
+//!
+//! Nothing here writes a role's values into a widget's `Properties`. Those hold
+//! what the user set by hand, and [`resolve`] decides between the two.
+
+pub mod presets;
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt;
+
+use crate::data_structures::types::types::{Widget, WidgetType};
+
+/// Which library a project's looks come from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DesignSystem {
+    /// iced's own styles, and any made in the theme builder.
+    #[default]
+    Iced,
+    Moonveil,
+}
+
+impl DesignSystem {
+    pub const ALL: [Self; 2] = [Self::Iced, Self::Moonveil];
+}
+
+impl fmt::Display for DesignSystem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Iced => "Iced",
+            Self::Moonveil => "Moonveil",
+        })
+    }
+}
+
+macro_rules! steps {
+    ($(#[$doc:meta])* $name:ident { $($variant:ident => $label:literal),+ $(,)? }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+        pub enum $name { $($variant),+ }
+
+        impl $name {
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(match self { $(Self::$variant => $label),+ })
+            }
+        }
+    };
+}
+
+steps! {
+    /// A named distance. Changing what a step measures moves every use of it.
+    SpaceStep { Xxs => "XXS", Xs => "XS", Sm => "SM", Md => "MD", Lg => "LG", Xl => "XL", Xxl => "XXL" }
+}
+
+steps! {
+    /// A named text size.
+    TypeStep {
+        Label => "Label",
+        Body => "Body",
+        Title => "Title",
+        TitleLg => "Title LG",
+        Headline => "Headline",
+        Display => "Display",
+    }
+}
+
+steps! {
+    Weight { Light => "Light", Normal => "Normal", Medium => "Medium", Semibold => "Semibold", Bold => "Bold" }
+}
+
+steps! {
+    /// Where children sit across a row or column.
+    Across { Start => "Start", Center => "Center", End => "End" }
+}
+
+/// One governed value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Value {
+    /// Whatever the widget's own `Properties` say. Only an override is this.
+    Own,
+    Space(SpaceStep),
+    Type(TypeStep),
+    Px(f32),
+    Fit,
+    Fill,
+    Weight(Weight),
+    Across(Across),
+    /// A style by name. Which library it belongs to is decided by where the
+    /// value is kept: every role list belongs to one system, and an override
+    /// is filed under [`Prop::Style`] or [`Prop::MoonStyle`].
+    Style(String),
+}
+
+impl Value {
+    pub fn style(name: &str) -> Self {
+        Self::Style(name.to_string())
+    }
+}
+
+/// A property of a widget that a role can decide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Prop {
+    Style,
+    /// The style while the project is on Moonveil. Kept beside [`Self::Style`]
+    /// because "Primary" exists in both and means two things, and so that
+    /// switching systems and back loses neither.
+    MoonStyle,
+    PadY,
+    PadX,
+    Width,
+    MaxWidth,
+    Height,
+    Spacing,
+    Align,
+    TextSize,
+    Weight,
+}
+
+impl Prop {
+    /// Every property a role decides on this kind of widget, in the order the
+    /// inspector lists them. Anything else a widget has is its own business.
+    pub fn governed(kind: WidgetType, system: DesignSystem) -> Vec<Self> {
+        let style = Self::style_in(system);
+
+        match kind {
+            WidgetType::Container => vec![
+                style,
+                Self::PadY,
+                Self::PadX,
+                Self::Width,
+                Self::MaxWidth,
+                Self::Height,
+            ],
+            WidgetType::Row | WidgetType::Column => vec![Self::Spacing, Self::Align],
+            WidgetType::Text => vec![style, Self::TextSize, Self::Weight],
+            WidgetType::Button => vec![
+                style,
+                Self::PadY,
+                Self::PadX,
+                Self::TextSize,
+                Self::Width,
+            ],
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn style_in(system: DesignSystem) -> Self {
+        match system {
+            DesignSystem::Iced => Self::Style,
+            DesignSystem::Moonveil => Self::MoonStyle,
+        }
+    }
+}
+
+impl fmt::Display for Prop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Style | Self::MoonStyle => "Style",
+            Self::PadY => "Padding, vertical",
+            Self::PadX => "Padding, sides",
+            Self::Width => "Width",
+            Self::MaxWidth => "Max width",
+            Self::Height => "Height",
+            Self::Spacing => "Spacing",
+            Self::Align => "Align children",
+            Self::TextSize => "Text size",
+            Self::Weight => "Weight",
+        })
+    }
+}
+
+/// One line of a role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum RoleKey {
+    // The container itself.
+    Surface,
+    PadY,
+    PadX,
+    Width,
+    MaxWidth,
+    Height,
+    /// Applies to the row or column directly inside.
+    Align,
+    // Everything inside, until another role takes over.
+    Spacing,
+    TitleStyle,
+    TitleSize,
+    TitleWeight,
+    TextStyle,
+    TextSize,
+    TextWeight,
+    MainButton,
+    Button,
+    ButtonPadY,
+    ButtonPadX,
+    ButtonTextSize,
+    ButtonWidth,
+}
+
+/// A role, by an ID that survives renaming it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RoleId(pub String);
+
+/// How one kind of section looks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Role {
+    pub id: RoleId,
+    pub name: String,
+    /// A key that is missing is one this role has no opinion on.
+    #[serde(default)]
+    pub values: BTreeMap<RoleKey, Value>,
+}
+
+/// One design system's scales and roles, as this project has them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SystemDesign {
+    pub spacing: BTreeMap<SpaceStep, f32>,
+    pub text: BTreeMap<TypeStep, f32>,
+    pub roles: Vec<Role>,
+}
+
+impl SystemDesign {
+    pub fn role(&self, id: &RoleId) -> Option<&Role> {
+        self.roles.iter().find(|role| role.id == *id)
+    }
+
+    /// The pixels behind a distance or text size.
+    pub fn pixels(&self, value: &Value) -> Option<f32> {
+        match value {
+            Value::Space(step) => self.spacing.get(step).copied(),
+            Value::Type(step) => self.text.get(step).copied(),
+            Value::Px(pixels) => Some(*pixels),
+            _ => None,
+        }
+    }
+}
+
+/// A project's design: which system it is on, and both systems' settings.
+///
+/// Both are kept, so trying the other system and coming back loses nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Design {
+    #[serde(default)]
+    pub system: DesignSystem,
+    #[serde(default = "presets::iced")]
+    pub iced: SystemDesign,
+    #[serde(default = "presets::moonveil")]
+    pub moonveil: SystemDesign,
+}
+
+impl Default for Design {
+    fn default() -> Self {
+        Self {
+            system: DesignSystem::default(),
+            iced: presets::iced(),
+            moonveil: presets::moonveil(),
+        }
+    }
+}
+
+impl Design {
+    pub fn current(&self) -> &SystemDesign {
+        match self.system {
+            DesignSystem::Iced => &self.iced,
+            DesignSystem::Moonveil => &self.moonveil,
+        }
+    }
+
+    pub fn current_mut(&mut self) -> &mut SystemDesign {
+        match self.system {
+            DesignSystem::Iced => &mut self.iced,
+            DesignSystem::Moonveil => &mut self.moonveil,
+        }
+    }
+}
+
+/// What a widget itself says about its design.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WidgetDesign {
+    /// The section this container is. Containers only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<RoleId>,
+
+    /// Marks a text as its section's title, or a button as its main action.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
+
+    /// The properties this widget decides for itself. Anything not listed
+    /// follows the role.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub overrides: BTreeMap<Prop, Value>,
+}
+
+impl WidgetDesign {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// A governed property as the widget's own `Properties` hold it, in a form two
+/// widgets can be compared by. `None` for one `Properties` has no field for.
+fn own_value(widget: &Widget, prop: Prop) -> Option<String> {
+    let props = &widget.properties;
+
+    Some(match prop {
+        Prop::Style if widget.widget_type == WidgetType::Text => format!("{:?}", props.text_color),
+        Prop::Style => format!("{:?}", props.custom_style_name),
+        Prop::MoonStyle | Prop::Weight => return None,
+        Prop::PadY => format!("{} {}", props.padding.top, props.padding.bottom),
+        Prop::PadX => format!("{} {}", props.padding.left, props.padding.right),
+        Prop::Width => format!("{:?}", props.width),
+        Prop::MaxWidth => format!("{:?}", props.max_width),
+        Prop::Height => format!("{:?}", props.height),
+        Prop::Spacing => format!("{}", props.spacing),
+        Prop::Align => format!("{:?}", props.align_items),
+        Prop::TextSize => format!("{}", props.text_size),
+    })
+}
+
+/// Every governed property as this widget's own `Properties` hold it.
+pub fn own_values(widget: &Widget) -> BTreeMap<Prop, String> {
+    Prop::governed(widget.widget_type, DesignSystem::Iced)
+        .into_iter()
+        .filter_map(|prop| Some((prop, own_value(widget, prop)?)))
+        .collect()
+}
+
+/// Takes in a widget saved before roles existed.
+///
+/// Anything set to something other than the widget's default was set by the
+/// user, so it becomes an override: giving its section a role later must not
+/// throw it away.
+pub fn adopt(widget: &mut Widget) {
+    let untouched = own_values(&Widget::new(widget.widget_type, widget.id));
+
+    for (prop, value) in own_values(widget) {
+        if untouched.get(&prop) != Some(&value) {
+            widget.design.overrides.insert(prop, Value::Own);
+        }
+    }
+
+    widget.children.iter_mut().for_each(adopt);
+}

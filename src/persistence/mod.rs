@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::action_system::flow::AppFlow;
 use crate::data_structures::types::types::{AppView, WindowConfig};
+use crate::design_system::Design;
 use crate::enum_builder::TypeSystem;
 use crate::styles::style_enum::SavedStyleDefinition;
 use crate::views::theme_and_stylefn_builder::ThemePaneEnum;
@@ -62,6 +63,12 @@ pub struct ProjectData {
     /// serde carries are restored.
     #[serde(default)]
     pub window: Option<WindowConfig>,
+
+    /// Roles, steps and the design system in use. `None` in a project saved
+    /// before there were any, which is what tells loading to
+    /// [adopt](crate::design_system::adopt) its widgets.
+    #[serde(default)]
+    pub design: Option<Design>,
 }
 
 fn default_format_version() -> u32 {
@@ -84,6 +91,7 @@ impl ProjectData {
             type_system: TypeSystem::default(),
             theme_name: "Dark".to_string(),
             window: None,
+            design: None,
         }
     }
 }
@@ -109,6 +117,7 @@ pub struct ProjectDataRef<'a> {
     pub type_system: &'a TypeSystem,
     pub theme_name: &'a str,
     pub window: Option<&'a WindowConfig>,
+    pub design: &'a Design,
 }
 
 pub fn save_project(data: &ProjectData, path: &Path) -> Result<(), String> {
