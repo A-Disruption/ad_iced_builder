@@ -19,6 +19,7 @@ fn place(run: &Run, problem: &Problem) -> Option<String> {
             format!("Starting value of {field}, {}", name(view))
         }
         Origin::Shown { view, code } => format!("{code}, {}", name(view)),
+        Origin::Flow { flow, .. } => format!("Flow {}", run.flow_name(*flow)),
     })
 }
 

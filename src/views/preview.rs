@@ -8,13 +8,10 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Task, Theme, font};
 use iced_split::{horizontal_split, vertical_split};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
-use crate::action_system::node_kinds::ActionValue;
-use crate::action_system::state_ref::{
-    view_reference_selection_state_key, view_selection_state_key,
-};
+use crate::code_gen_version_two::events::ViewRefInfo;
 use crate::data_structures::types::type_implementations::*;
 use crate::data_structures::types::types::*;
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
@@ -22,7 +19,6 @@ use crate::design_system::moonveil;
 use crate::enum_builder::TypeSystem;
 use crate::logic::Run;
 use crate::logic::run::Arg;
-use crate::preview_runtime::interpreter;
 use crate::views::theme_and_stylefn_builder::{CustomThemes, ThemePaneEnum};
 use widgets::collapsible::{self as collapsible_widget, CollapsibleGroup};
 use widgets::date_picker as date_picker_widget;
@@ -40,7 +36,8 @@ pub enum Message {
     /// Shows or hides the state.
     PanelToggled,
     /// Emitted when a NavigateToView action node fires during preview.
-    NavigatedToView(Uuid),
+    /// A timer went off, or a shortcut was pressed.
+    Signal(Uuid),
     Noop,
 }
 
@@ -476,11 +473,7 @@ fn format_date_picker_button_label(
     }
 }
 
-pub fn update(
-    flows: &[crate::action_system::flow::AppFlow],
-    run: &mut Run,
-    message: Message,
-) -> Task<Message> {
+pub fn update(run: &mut Run, message: Message) -> Task<Message> {
     let event = match message {
         Message::Event(event) => event,
         Message::TextEditorAction(widget, action, view) => {
@@ -520,60 +513,15 @@ pub fn update(
             run.panel_open = !run.panel_open;
             return Task::none();
         }
-        Message::NavigatedToView(_) | Message::Noop => return Task::none(),
+        Message::Signal(flow) => {
+            run.signal(flow);
+            return Task::none();
+        }
+        Message::Noop => return Task::none(),
     };
 
-    run.event((event.view, event.widget, event.name), event.args.clone());
-
-    if has_action_graph(flows, event.view, event.widget, event.name) {
-        let ports = crate::action_system::events::trigger_ports_for_event(event.name);
-        let payload = ports
-            .into_iter()
-            .zip(event.args)
-            .filter_map(|(port, arg)| {
-                let value = match arg {
-                    Arg::Text(text) => ActionValue::String(text),
-                    Arg::Bool(yes) => ActionValue::Bool(yes),
-                    Arg::Whole(n) => ActionValue::Number(n as f64),
-                    Arg::Number(n) => ActionValue::Number(n),
-                    Arg::Wholes(_) => return None,
-                };
-                Some((port.name, value))
-            })
-            .collect();
-        if let Some(view) = interpreter::execute_event(
-            flows,
-            &mut run.views,
-            event.view,
-            event.widget,
-            event.name,
-            payload,
-        ) {
-            return Task::done(Message::NavigatedToView(view));
-        }
-    }
+    run.event((event.view, event.widget, event.name), event.args);
     Task::none()
-}
-
-/// Returns true if any app-level flow targets the widget+event in the given view.
-fn has_action_graph(
-    flows: &[crate::action_system::flow::AppFlow],
-    view_id: Uuid,
-    widget_id: WidgetId,
-    event_name: &str,
-) -> bool {
-    use crate::action_system::flow::FlowTrigger;
-    flows.iter().any(|f| {
-        if !f.enabled {
-            return false;
-        }
-        if let FlowTrigger::WidgetEvent { rows } = &f.trigger {
-            rows.iter()
-                .any(|r| r.event_type == event_name && r.target == Some((view_id, widget_id.0)))
-        } else {
-            false
-        }
-    })
 }
 
 pub fn view<'a>(
@@ -3934,7 +3882,7 @@ fn build_view_reference_preview<'a>(
     current_view_id: Option<Uuid>,
     type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
-    match resolve_view_reference_target_view_id(widget, current_view_id, all_views) {
+    match shown_page(widget, current_view_id, all_views) {
         Some(view_id) => {
             match all_views.get(&view_id) {
                 Some(referenced_view) => build_widget_preview(
@@ -3985,89 +3933,22 @@ fn build_view_reference_preview<'a>(
     }
 }
 
-fn resolve_view_reference_target_view_id(
+/// The page a page switcher is on.
+fn shown_page(
     widget: &Widget,
     current_view_id: Option<Uuid>,
     all_views: &BTreeMap<Uuid, AppView>,
 ) -> Option<Uuid> {
-    let primary_view_id = widget.properties.referenced_view_id?;
-    if widget.properties.extra_view_ids.is_empty() {
-        return Some(primary_view_id);
-    }
-
-    let Some(owner_view_id) = current_view_id else {
-        return Some(primary_view_id);
-    };
-    let Some(owner_view) = all_views.get(&owner_view_id) else {
-        return Some(primary_view_id);
-    };
-    let Some(primary_view) = all_views.get(&primary_view_id) else {
-        return Some(primary_view_id);
-    };
-
-    let candidates =
-        std::iter::once(primary_view_id).chain(widget.properties.extra_view_ids.iter().copied());
-    let candidate_set: std::collections::HashSet<Uuid> = candidates.clone().collect();
-
-    // Canonical path: owner + widget identity -> selected target view id.
-    let canonical_key = view_reference_selection_state_key(owner_view_id, widget.id);
-    if let Some(ActionValue::String(raw_id)) = owner_view.custom_state_values.get(&canonical_key) {
-        if let Ok(target_view_id) = Uuid::parse_str(raw_id) {
-            if candidate_set.contains(&target_view_id) {
-                return Some(target_view_id);
-            }
-        }
-    }
-
-    // Legacy fallback: name-derived selection enum variant.
-    let base_name = if !widget.properties.widget_name.trim().is_empty() {
-        widget
-            .properties
-            .widget_name
-            .trim()
-            .to_lowercase()
-            .replace(' ', "_")
-    } else {
-        primary_view.name.trim().to_lowercase().replace(' ', "_")
-    };
-    let field_name = format!("{}_selection", base_name);
-    let selection_key = view_selection_state_key(owner_view_id, &field_name);
-    let selected_variant = match owner_view.custom_state_values.get(&selection_key) {
-        Some(ActionValue::EnumVariant { variant, .. }) => Some(variant.as_str()),
-        Some(ActionValue::String(value)) => Some(value.as_str()),
-        _ => None,
-    };
-    let Some(selected_variant) = selected_variant else {
-        return Some(primary_view_id);
-    };
-
-    for candidate_id in candidates {
-        let Some(candidate_view) = all_views.get(&candidate_id) else {
-            continue;
-        };
-        if view_name_to_selection_variant(&candidate_view.name) == selected_variant {
-            return Some(candidate_id);
-        }
-    }
-
-    Some(primary_view_id)
-}
-
-fn view_name_to_selection_variant(view_name: &str) -> String {
-    view_name
-        .trim()
-        .to_lowercase()
-        .replace(' ', "_")
-        .split('_')
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            let mut chars = part.chars();
-            match chars.next() {
-                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect()
+    let first = widget.properties.referenced_view_id?;
+    let selected = ViewRefInfo::of(widget, all_views).and_then(|switcher| {
+        let state = &all_views.get(&current_view_id?)?.live;
+        let selected = state.get(&format!("{}_selection", switcher.field_name))?;
+        switcher
+            .held()
+            .map(|(id, _)| id)
+            .find(|id| switcher.selection(*id).as_ref() == Some(selected))
+    });
+    Some(selected.unwrap_or(first))
 }
 
 /// Generate a sample value string for a given FieldType, for table preview
@@ -4121,103 +4002,5 @@ pub(crate) fn sample_value_for_type(
             _ => sample_value_for_type(inner, type_system, row_idx),
         },
         FieldType::Missing(_) => "?".to_string(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn view_reference_widget(
-        widget_id: WidgetId,
-        widget_name: &str,
-        primary_view_id: Uuid,
-        extra_view_ids: Vec<Uuid>,
-    ) -> Widget {
-        let mut widget = Widget::new(WidgetType::ViewReference, widget_id);
-        widget.properties.widget_name = widget_name.to_string();
-        widget.properties.referenced_view_id = Some(primary_view_id);
-        widget.properties.extra_view_ids = extra_view_ids;
-        widget
-    }
-
-    #[test]
-    fn resolve_view_reference_target_uses_selection_state_when_present() {
-        let owner_id = Uuid::new_v4();
-        let primary_id = Uuid::new_v4();
-        let secondary_id = Uuid::new_v4();
-        let mut owner = AppView::with_id(owner_id, "Owner".to_string(), 0);
-        let primary = AppView::with_id(primary_id, "Primary".to_string(), 1);
-        let secondary = AppView::with_id(secondary_id, "Secondary".to_string(), 2);
-        let widget = view_reference_widget(WidgetId(9), "nav", primary_id, vec![secondary_id]);
-
-        let selection_key = view_selection_state_key(owner_id, "nav_selection");
-        owner.custom_state_values.insert(
-            selection_key,
-            ActionValue::EnumVariant {
-                type_name: "NavSelection".to_string(),
-                variant: "Secondary".to_string(),
-            },
-        );
-
-        let views = BTreeMap::from([
-            (owner_id, owner),
-            (primary_id, primary),
-            (secondary_id, secondary),
-        ]);
-        let resolved = resolve_view_reference_target_view_id(&widget, Some(owner_id), &views);
-        assert_eq!(resolved, Some(secondary_id));
-    }
-
-    #[test]
-    fn resolve_view_reference_target_defaults_to_primary_without_selection_state() {
-        let owner_id = Uuid::new_v4();
-        let primary_id = Uuid::new_v4();
-        let secondary_id = Uuid::new_v4();
-        let owner = AppView::with_id(owner_id, "Owner".to_string(), 0);
-        let primary = AppView::with_id(primary_id, "Primary".to_string(), 1);
-        let secondary = AppView::with_id(secondary_id, "Secondary".to_string(), 2);
-        let widget = view_reference_widget(WidgetId(11), "nav", primary_id, vec![secondary_id]);
-
-        let views = BTreeMap::from([
-            (owner_id, owner),
-            (primary_id, primary),
-            (secondary_id, secondary),
-        ]);
-        let resolved = resolve_view_reference_target_view_id(&widget, Some(owner_id), &views);
-        assert_eq!(resolved, Some(primary_id));
-    }
-
-    #[test]
-    fn resolve_view_reference_target_prefers_canonical_widget_identity_state() {
-        let owner_id = Uuid::new_v4();
-        let primary_id = Uuid::new_v4();
-        let secondary_id = Uuid::new_v4();
-        let mut owner = AppView::with_id(owner_id, "Owner".to_string(), 0);
-        let primary = AppView::with_id(primary_id, "Primary".to_string(), 1);
-        let secondary = AppView::with_id(secondary_id, "Renamed Secondary".to_string(), 2);
-        let widget = view_reference_widget(WidgetId(42), "nav", primary_id, vec![secondary_id]);
-
-        // Legacy selection points to primary, but canonical target should win.
-        let legacy_key = view_selection_state_key(owner_id, "nav_selection");
-        owner.custom_state_values.insert(
-            legacy_key,
-            ActionValue::EnumVariant {
-                type_name: "NavSelection".to_string(),
-                variant: "Primary".to_string(),
-            },
-        );
-        let canonical_key = view_reference_selection_state_key(owner_id, WidgetId(42));
-        owner
-            .custom_state_values
-            .insert(canonical_key, ActionValue::String(secondary_id.to_string()));
-
-        let views = BTreeMap::from([
-            (owner_id, owner),
-            (primary_id, primary),
-            (secondary_id, secondary),
-        ]);
-        let resolved = resolve_view_reference_target_view_id(&widget, Some(owner_id), &views);
-        assert_eq!(resolved, Some(secondary_id));
     }
 }

@@ -4,10 +4,13 @@
 //! stand-ins before it and a way in and out after it. What draws the
 //! interface is left out: the preview does that itself.
 
+use super::flows::{Logic, Method, Note};
 use super::parts::{self, Field, WidgetEvent};
+use super::project::Project;
 use super::stand_ins;
-use crate::code_gen_version_two::builder::CodeBuilder;
-use crate::code_gen_version_two::events::{self, TitleBarInfo, ViewRefInfo};
+use crate::action_system::flow::{FieldSource, Trigger};
+use crate::code_gen_version_two::builder::{CodeBuilder, to_snake_case};
+use crate::code_gen_version_two::events::{self, HeldView, ViewRefInfo};
 use crate::code_gen_version_two::{CodeGeneratorV2, generated_view_type_name, types};
 use crate::data_structures::types::types::{Widget, WidgetId};
 use crate::enum_builder::{EnumVariant, FieldDef, TypeSystem};
@@ -22,6 +25,8 @@ pub enum Origin {
     Field { view: Uuid, name: String },
     /// A piece of Rust a widget shows or decides by.
     Shown { view: Uuid, code: String },
+    /// A node of a flow, or what sets the flow off.
+    Flow { flow: Uuid, node: u64 },
 }
 
 /// A value read back after every event.
@@ -47,6 +52,12 @@ pub struct Program {
     /// The function that handles each event.
     pub events: HashMap<EventKey, String>,
     pub reads: Vec<Read>,
+    /// The functions that run the flows no widget sets off.
+    pub flows: HashMap<Uuid, String>,
+    /// The pages the window can show, by their variants of `View`.
+    pub pages: Vec<(Uuid, String)>,
+    /// What is not finished in the flows.
+    pub notes: Vec<Note>,
     /// The view the application starts on.
     pub main: Option<Uuid>,
     /// Where each line comes from, by its number.
@@ -137,7 +148,7 @@ fn way_in(ty: &str, name: &str, types: &TypeSystem) -> Option<(&'static str, Str
 }
 
 /// Rust that turns a field into the text the preview gets.
-fn way_out(field: &Field) -> String {
+pub(crate) fn way_out(field: &Field) -> String {
     let place = format!("self.{}", field.name);
     match field.ty.as_str() {
         "String" => format!("{place}.clone()"),
@@ -156,34 +167,29 @@ struct View {
     struct_name: String,
     fields: Vec<(Field, bool)>,
     refs: Vec<ViewRefInfo>,
-    title_bar: Option<TitleBarInfo>,
+    /// The views it holds without a page switcher.
+    held: Vec<HeldView>,
+    /// The page the window opens on, if it has several.
+    page: Option<String>,
 }
 
 impl CodeGeneratorV2<'_> {
     /// Writes the project for the preview to run, leaving out what turned out
     /// not to work.
     pub fn program(&mut self, without: &BTreeSet<Origin>) -> Program {
-        let Some(views) = self.views else {
+        let Some(project) = self.project() else {
             return Program::default();
         };
         let types = self.type_system;
-        let main = views.values().find(|view| view.is_main).map(|view| view.id);
+        let logic = Logic::new(&project, self.flows, without);
 
         let mut all = Vec::new();
         let mut reported: Vec<(EventKey, WidgetEvent)> = Vec::new();
         let mut shown: BTreeMap<Uuid, BTreeSet<String>> = BTreeMap::new();
-        for (index, view) in views.values().enumerate() {
-            self.name_widgets(view);
-            let refs = events::collect_view_refs(view.hierarchy.root(), views);
-            let mut fields = Vec::new();
+        for (index, view) in project.views.values().enumerate() {
             crate::schema::each_widget(view.hierarchy.root(), &mut |widget: &Widget| {
-                fields.extend(
-                    parts::fields(widget, &self.widget_names, types, &refs)
-                        .into_iter()
-                        .map(|field| (field, false)),
-                );
                 reported.extend(
-                    parts::events(widget, &self.widget_names, types)
+                    parts::events(widget, &project.names[&view.id], types)
                         .into_iter()
                         .map(|event| ((view.id, widget.id, event.name), event)),
                 );
@@ -191,12 +197,6 @@ impl CodeGeneratorV2<'_> {
                     shown.entry(view.id).or_default().insert(condition);
                 }
             });
-            fields.extend(view.custom_state.iter().map(|field| {
-                let initial = field.initial(types);
-                let ty = field.field_type.rust_type(types);
-                (Field { name: field.name.clone(), ty, initial, public: true }, true)
-            }));
-            fields.retain(|(field, _)| field.is_plain());
 
             all.push(View {
                 id: view.id,
@@ -205,13 +205,24 @@ impl CodeGeneratorV2<'_> {
                     true => "App".to_string(),
                     false => generated_view_type_name(&view.name),
                 },
-                fields,
-                refs,
-                title_bar: self.title_bar_of(view),
+                fields: project
+                    .state(view.id)
+                    .iter()
+                    .filter(|state| state.field.is_plain())
+                    .map(|state| {
+                        (state.field.clone(), matches!(state.source, FieldSource::Own(_)))
+                    })
+                    .collect(),
+                refs: project.refs[&view.id].clone(),
+                held: match view.is_main {
+                    true => project.title_bar.iter().chain(&project.pages).cloned().collect(),
+                    false => Vec::new(),
+                },
+                page: project.route(view.id).filter(|_| view.is_main),
             });
         }
 
-        let places = places(&all, main);
+        let places = places(&project);
         let modules: HashMap<&str, &str> = all
             .iter()
             .map(|view| (view.struct_name.as_str(), view.module.as_str()))
@@ -222,11 +233,21 @@ impl CodeGeneratorV2<'_> {
         let mut b = CodeBuilder::new();
         types::generate_enum_definitions(&mut b, types);
         types::generate_struct_definitions(&mut b, types);
+        let pages: Vec<_> = project
+            .routes
+            .iter()
+            .map(|id| (*id, project.views[id].name.clone()))
+            .collect();
         let mut bodies = Writer::default();
         bodies.push("mod types {");
         // rawr's own `Debug` does not ask a field how it wants to be written.
         bodies.push(&b.build().replace("#[derive(Debug, ", "#[derive("));
         bodies.push(&debug_impls(types));
+        if !pages.is_empty() {
+            let mut b = CodeBuilder::new();
+            types::generate_view_enum(&mut b, &pages);
+            bodies.push(&b.build());
+        }
         bodies.push("}");
         for view in &all {
             write_state(&mut bodies, view, &modules, without, types);
@@ -236,13 +257,51 @@ impl CodeGeneratorV2<'_> {
             let view = all.iter().find(|view| view.id == *id).expect("it was placed");
             bodies.push(&format!("pub {place}: {}::{},", view.module, view.struct_name));
         }
-        bodies.push("}\nfn start() -> Run { Run {");
+        bodies.push("}\nfn start() -> Run { let mut run = Run {");
         for (id, place) in &places.roots {
             let view = all.iter().find(|view| view.id == *id).expect("it was placed");
             bodies.push(&format!("{place}: {}::{}::new().0,", view.module, view.struct_name));
         }
-        bodies.push("} }");
+        bodies.push("}; begin(&mut run); run }");
         let shape = bodies.text.clone();
+
+        // What the flows do.
+        let modules: Vec<(String, String)> = project
+            .views
+            .values()
+            .zip(&all)
+            .filter(|(view, _)| !view.is_main)
+            .map(|(view, held)| (to_snake_case(&view.name), held.module.clone()))
+            .collect();
+        for view in &all {
+            write_methods(&mut bodies, view, &logic, &modules);
+        }
+        let app = project.main.and_then(|main| places.paths.get(&main));
+        let app = app.map(String::as_str).unwrap_or("run");
+        bodies.push("fn begin(run: &mut Run) {");
+        for method in logic.starts(self.flows) {
+            bodies.push(&format!("{app}.{}", method.call()));
+        }
+        bodies.push("}");
+        let mut flows = HashMap::new();
+        for (index, flow) in self.flows.iter().enumerate() {
+            let signal = matches!(flow.trigger, Trigger::Timer { .. } | Trigger::Keys(_));
+            if let Some(method) = logic.of_flow(flow.id).filter(|m| signal && !m.is_empty()) {
+                let name = format!("flow_{index}");
+                bodies.push(&format!("fn {name}(run: &mut Run) {{ {app}.{} }}", method.call()));
+                flows.insert(flow.id, name);
+            }
+        }
+        let pages: Vec<(Uuid, String)> = project
+            .routes
+            .iter()
+            .filter_map(|id| Some((*id, project.route(*id)?)))
+            .collect();
+        bodies.push("fn look(run: &mut Run, page: String) {\nuse crate::types::*;");
+        for (_, page) in &pages {
+            bodies.push(&format!("if page == \"{page}\" {{ {app}.current_view = View::{page}; }}"));
+        }
+        bodies.push("}");
 
         // What is shown, and read back.
         let mut reads = Vec::new();
@@ -265,7 +324,15 @@ impl CodeGeneratorV2<'_> {
                 continue;
             };
             let name = format!("event_{index}");
-            if write_event(&mut bodies, &name, &event, path, types) {
+            // A view does what its own flows say before the application does.
+            let mut methods: Vec<&Method> = logic.on_event(key.0, key.1, key.2).collect();
+            methods.sort_by_key(|method| method.owner != key.0);
+            let calls: Vec<_> = methods
+                .into_iter()
+                .filter(|method| method.owner == key.0 || project.is_shown(key.0))
+                .map(|method| format!("{}.{}", places.paths[&method.owner], method.call()))
+                .collect();
+            if write_event(&mut bodies, &name, &event, path, &calls.join("\n"), types) {
                 handlers.insert(key, name);
             }
         }
@@ -294,7 +361,10 @@ impl CodeGeneratorV2<'_> {
             shape,
             events: handlers,
             reads,
-            main,
+            flows,
+            pages,
+            notes: logic.notes,
+            main: project.main,
             origins: out.origins,
         }
     }
@@ -308,41 +378,43 @@ struct Places {
     paths: BTreeMap<Uuid, String>,
 }
 
-fn places(views: &[View], main: Option<Uuid>) -> Places {
-    fn place(views: &[View], id: Uuid, path: String, paths: &mut BTreeMap<Uuid, String>) {
-        // A view that is shown twice is two things in the application, and
-        // one in the preview.
-        if paths.contains_key(&id) {
-            return;
-        }
-        paths.insert(id, path.clone());
-        let Some(view) = views.iter().find(|view| view.id == id) else {
-            return;
-        };
-        let held = view.refs.iter().flat_map(|vr| {
-            let ids = std::iter::once(vr.referenced_view_id).chain(vr.extra_view_ids.clone());
-            ids.zip(vr.views().map(|(field, ..)| field))
-        });
-        let title_bar = view.title_bar.iter().map(|bar| (bar.view_id, bar.field_name.clone()));
-        for (held, field) in held.chain(title_bar) {
-            place(views, held, format!("{path}.{field}"), paths);
+fn places(project: &Project<'_>) -> Places {
+    let mut places = Places { roots: Vec::new(), paths: BTreeMap::new() };
+    let others = project.views.keys().filter(|id| Some(**id) != project.main);
+    for id in project.main.iter().chain(others) {
+        if project.places[id].root == *id {
+            let field = match Some(*id) == project.main {
+                true => "app".to_string(),
+                false => format!("loose_{}", places.roots.len()),
+            };
+            places.roots.push((*id, field));
         }
     }
-
-    let mut places = Places { roots: Vec::new(), paths: BTreeMap::new() };
-    let others = views.iter().filter(|view| Some(view.id) != main).map(|view| view.id);
-    for id in main.into_iter().chain(others) {
-        if places.paths.contains_key(&id) {
-            continue;
-        }
-        let field = match Some(id) == main {
-            true => "app".to_string(),
-            false => format!("loose_{}", places.roots.len()),
-        };
-        place(views, id, format!("run.{field}"), &mut places.paths);
-        places.roots.push((id, field));
+    for (id, place) in &project.places {
+        let (_, root) =
+            places.roots.iter().find(|(id, _)| *id == place.root).expect("every root is listed");
+        places.paths.insert(*id, format!("run.{root}{}", place.path));
     }
     places
+}
+
+/// Writes the flows that are methods of a view, beside its state.
+fn write_methods(out: &mut Writer, view: &View, logic: &Logic, modules: &[(String, String)]) {
+    out.push(&format!("mod flows_{} {{", view.module));
+    out.push(&format!("use crate::types::*;\nuse crate::{}::*;", view.module));
+    out.push(&format!("impl {} {{", view.struct_name));
+    for method in logic.owned_by(view.id) {
+        out.push(&method.signature());
+        for line in method.lines.iter().filter(|line| !line.export_only) {
+            // The modules go by other names here.
+            let text = modules.iter().fold(line.text.clone(), |text, (name, module)| {
+                text.replace(&format!("crate::{name}::"), &format!("crate::{module}::"))
+            });
+            out.push_from(Some(Origin::Flow { flow: method.flow, node: line.node }), &text);
+        }
+        out.push("}");
+    }
+    out.push("}\n}");
 }
 
 fn write_state(
@@ -354,12 +426,12 @@ fn write_state(
 ) {
     out.push(&format!("mod {} {{", view.module));
     out.push("use crate::types::*;");
-    let bar = view.title_bar.iter().map(|bar| bar.struct_name.clone());
+    let others = view.held.iter().map(|held| held.struct_name.clone());
     let held: BTreeSet<String> = view
         .refs
         .iter()
         .flat_map(|vr| vr.views().map(|(_, name, _)| name))
-        .chain(bar)
+        .chain(others)
         .collect();
     for name in held {
         if let Some(module) = modules.get(name.as_str()) {
@@ -374,8 +446,11 @@ fn write_state(
     for (field, _) in &view.fields {
         out.push(&format!("pub {}: {},", field.name, field.ty));
     }
-    if let Some(bar) = &view.title_bar {
-        out.push(&format!("pub {}: {},", bar.field_name, bar.struct_name));
+    for held in &view.held {
+        out.push(&format!("pub {}: {},", held.field_name, held.struct_name));
+    }
+    if view.page.is_some() {
+        out.push("pub current_view: View,");
     }
     out.push("}");
 
@@ -388,8 +463,11 @@ fn write_state(
             false => out.push_from(Some(origin), &field.initializer()),
         }
     }
-    if let Some(bar) = &view.title_bar {
-        out.push(&format!("{}: {}::new().0,", bar.field_name, bar.struct_name));
+    for held in &view.held {
+        out.push(&format!("{}: {}::new().0,", held.field_name, held.struct_name));
+    }
+    if let Some(page) = &view.page {
+        out.push(&format!("current_view: View::{page},"));
     }
     out.push("}, 0) }\n}\n}");
 }
@@ -424,6 +502,11 @@ fn write_reads(
         body.push(&format!("{},", way_out(field)));
         reads.push(Read { view: view.id, key: field.name.clone(), ty: Some(field.ty.clone()) });
     }
+    if view.page.is_some() {
+        body.push("format!(\"{:?}\", self.current_view),");
+        let (key, ty) = ("current_view".to_string(), Some("View".to_string()));
+        reads.push(Read { view: view.id, key, ty });
+    }
     for code in shown {
         let origin = Origin::Shown { view: view.id, code: code.clone() };
         if !without.contains(&origin) {
@@ -450,6 +533,7 @@ fn write_event(
     name: &str,
     event: &WidgetEvent,
     path: &str,
+    calls: &str,
     types: &TypeSystem,
 ) -> bool {
     let mut params = Vec::new();
@@ -465,9 +549,10 @@ fn write_event(
     // The types are named the way the project names them.
     out.push("use crate::types::*;");
     out.push(&values.join("\n"));
-    for statement in &event.store_plain {
+    for statement in events::stored(&event.store_plain, event, calls) {
         out.push(&statement.replace("self.", &format!("{path}.")));
     }
+    out.push(calls);
     out.push("}");
     true
 }

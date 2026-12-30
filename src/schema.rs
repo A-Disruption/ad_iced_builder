@@ -4,12 +4,12 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value as Json;
 use uuid::Uuid;
 
 use crate::action_system::CustomStateField;
-use crate::action_system::flow::{self, AppFlow};
-use crate::action_system::node_kinds::ActionValue;
+use crate::action_system::flow::AppFlow;
+use crate::logic::flows::{formulas_mut, home, renamed_field, with_names};
+use crate::logic::parts::mentions;
 use crate::data_structures::types::types::{AppView, Widget, WidgetId};
 use crate::enum_builder::{self, FieldDef, FieldOwner, FieldType, TypeId, TypeSystem};
 
@@ -56,15 +56,24 @@ pub fn uses(
         });
     }
 
-    if let TypeId::Enum(_) = target
-        && let Some(name) = types.name(target)
-    {
-        for flow in flows {
-            if let Ok(json) = serde_json::to_value(&flow.graph)
-                && mentions(&json, name)
-            {
-                found.push(format!("Flow: {}", flow.name));
-            }
+    // A flow has the IDs of what is inside the type, or its name in a formula.
+    let inside: Vec<String> = match target {
+        TypeId::Enum(id) => types
+            .get_enum(id)
+            .map(|def| def.variants.iter().map(|variant| variant.id.to_string()).collect()),
+        TypeId::Struct(id) => types
+            .get_struct(id)
+            .map(|def| def.fields.iter().map(|field| field.id.to_string()).collect()),
+    }
+    .unwrap_or_default();
+    for flow in flows {
+        let json = serde_json::to_string(flow).unwrap_or_default();
+        let named = types.name(target).is_some_and(|name| {
+            let mut nodes = flow.nodes.clone();
+            nodes.iter_mut().flat_map(formulas_mut).any(|code| mentions(code, name))
+        });
+        if named || inside.iter().any(|id| json.contains(id)) {
+            found.push(format!("Flow: {}", flow.name));
         }
     }
 
@@ -97,24 +106,10 @@ fn each_widget_mut(widget: &mut Widget, visit: &mut impl FnMut(&mut Widget)) {
     }
 }
 
-/// Keys a flow keeps an enum's name under.
-const ENUM_KEYS: [&str; 3] = ["type_name", "enum_name", "enum_type"];
-
-fn mentions(json: &Json, enum_name: &str) -> bool {
-    match json {
-        Json::Object(map) => map.iter().any(|(key, value)| {
-            (ENUM_KEYS.contains(&key.as_str()) && value.as_str() == Some(enum_name))
-                || mentions(value, enum_name)
-        }),
-        Json::Array(items) => items.iter().any(|item| mentions(item, enum_name)),
-        _ => false,
-    }
-}
-
 /// What everything was called before an edit.
 ///
 /// Types refer to each other by ID, but data table columns, style conditions
-/// and flows keep the names of fields, variants and state. This is how they
+/// and formulas keep the names of fields, variants and state. This is how they
 /// find out about a new one.
 pub struct Names {
     types: TypeSystem,
@@ -124,6 +119,7 @@ pub struct Names {
 /// One thing that is called something else now.
 struct Renamed {
     enums: Vec<(String, String)>,
+    structs: Vec<(String, String)>,
     /// The enum by the name it has now, then the variant's old and new one.
     variants: Vec<(String, String, String)>,
     /// By struct.
@@ -151,6 +147,7 @@ impl Names {
         let changed = |old: &str, new: &str| (old != new).then(|| (old.to_string(), new.to_string()));
         let mut renamed = Renamed {
             enums: Vec::new(),
+            structs: Vec::new(),
             variants: Vec::new(),
             fields: Vec::new(),
             state: Vec::new(),
@@ -170,6 +167,7 @@ impl Names {
         }
         for (id, old) in &self.types.structs {
             let Some(new) = types.structs.get(id) else { continue };
+            renamed.structs.extend(changed(&old.name, &new.name));
             let find = |id: Uuid| new.fields.iter().find(|field: &&FieldDef| field.id == id);
 
             for old in &old.fields {
@@ -195,17 +193,15 @@ impl Names {
         self,
         types: &TypeSystem,
         views: &mut BTreeMap<Uuid, AppView>,
-        flows: &mut Vec<AppFlow>,
+        flows: &mut [AppFlow],
     ) {
         let renamed = self.renamed(types, views);
 
         for view in views.values_mut() {
             let view_id = view.id;
 
-            for value in view.custom_state_values.values_mut() {
-                if let ActionValue::EnumVariant { type_name, variant } = value {
-                    renamed.enum_value(type_name, variant);
-                }
+            for field in &mut view.custom_state {
+                field.default_expr = renamed.in_code(&field.default_expr, view_id);
             }
 
             each_widget_mut(view.hierarchy.root_mut(), &mut |widget| {
@@ -238,16 +234,11 @@ impl Names {
             });
         }
 
-        if renamed.enums.is_empty() && renamed.variants.is_empty() && renamed.state.is_empty() {
-            return;
-        }
-        // Names sit in a dozen kinds of node. Their saved form has them all
-        // under the same few keys.
-        if let Ok(mut json) = serde_json::to_value(&*flows) {
-            renamed.in_flow(&mut json);
-            if let Ok(next) = serde_json::from_value(json) {
-                *flows = next;
-                flow::rebuild_cached_graph_ports(flows);
+        let main = views.values().find(|view| view.is_main).map(|view| view.id);
+        for flow in flows {
+            let home = home(flow, main);
+            for code in flow.nodes.iter_mut().flat_map(formulas_mut) {
+                *code = renamed.in_code(code, home);
             }
         }
     }
@@ -267,56 +258,21 @@ impl Renamed {
         }
     }
 
-    fn in_flow(&self, json: &mut Json) {
-        match json {
-            Json::Object(map) => {
-                if let Some(key) = ENUM_KEYS.iter().find(|key| map.get(**key).is_some_and(Json::is_string))
-                {
-                    let mut type_name = map[*key].as_str().unwrap_or_default().to_string();
-                    let mut unused = String::new();
-                    self.enum_value(&mut type_name, &mut unused);
-
-                    for key in ["variant", "variants", "arms"] {
-                        if let Some(value) = map.get_mut(key) {
-                            self.in_variants(&type_name, value);
-                        }
-                    }
-                    map.insert(key.to_string(), Json::String(type_name));
-                }
-
-                let state = map
-                    .get("field_id")
-                    .and_then(Json::as_str)
-                    .and_then(|id| self.state.iter().find(|(_, field, ..)| field.to_string() == id));
-                if let Some((.., to)) = state
-                    && map.contains_key("field_name")
-                {
-                    map.insert("field_name".to_string(), Json::String(to.clone()));
-                }
-
-                map.values_mut().for_each(|value| self.in_flow(value));
-            }
-            Json::Array(items) => items.iter_mut().for_each(|item| self.in_flow(item)),
-            _ => {}
+    /// A piece of Rust in a view, with the new names.
+    fn in_code(&self, code: &str, view: Uuid) -> String {
+        let mut code = with_names(code, |before, name| {
+            // By now the enum may have its new name in front of the variant.
+            let variant = self.variants.iter().find(|(owner, from, _)| {
+                let old = self.enums.iter().find(|(_, to)| to == owner).map(|(from, _)| from);
+                name == from && (before == owner || Some(before) == old.map(String::as_str))
+            });
+            let types = || self.enums.iter().chain(&self.structs).find(|(from, _)| from == name);
+            variant.map(|(.., to)| to.clone()).or_else(|| types().map(|(_, to)| to.clone()))
+        });
+        for (_, _, from, to) in self.state.iter().filter(|(owner, ..)| *owner == view) {
+            code = renamed_field(&code, from, to);
         }
-    }
-
-    fn in_variants(&self, type_name: &str, json: &mut Json) {
-        match json {
-            Json::String(variant) => {
-                if let Some((.., to)) = self
-                    .variants
-                    .iter()
-                    .find(|(name, from, _)| name == type_name && from == variant)
-                {
-                    *variant = to.clone();
-                }
-            }
-            Json::Array(items) => items
-                .iter_mut()
-                .for_each(|item| self.in_variants(type_name, item)),
-            _ => {}
-        }
+        code
     }
 }
 
@@ -928,7 +884,7 @@ fn edit_state(
         Edit::RemoveRow(..) => {
             let id = field?.id.to_string();
             let used = flows.iter().find(|flow| {
-                serde_json::to_string(&flow.graph).is_ok_and(|json| json.contains(&id))
+                serde_json::to_string(flow).is_ok_and(|json| json.contains(&id))
             });
             if let Some(flow) = used {
                 return Err(format!("Still used by Flow: {}", flow.name));

@@ -1,28 +1,12 @@
-use super::builder::{CodeBuilder, to_pascal_case, to_snake_case};
-use super::events::{CrossViewIntercept, ViewRefInfo};
+use super::builder::CodeBuilder;
+use super::events::ViewCode;
 use super::window_settings::{generate_window_settings, window_settings_are_default};
 use super::{events, view};
-use crate::action_system::custom_state::CustomStateField;
-use crate::action_system::flow::{AppFlow, FlowTrigger};
-use crate::action_system::semantic::{
-    SemanticValidationContext, ViewReferenceIndex, callable_flow_ids, format_diagnostic,
-    validate_and_lower_flow_graph_with_view_refs,
-};
+use crate::action_system::flow::{AppFlow, Trigger};
 use crate::data_structures::types::type_implementations::DatePickerSelectionMode;
-use crate::data_structures::types::types::{Widget, WidgetId, WidgetType, WindowConfig};
-use crate::enum_builder::TypeSystem;
+use crate::data_structures::types::types::{Widget, WidgetType, WindowConfig};
 use crate::views::theme_and_stylefn_builder::CustomThemes;
 use iced::Theme;
-use std::collections::{HashMap, HashSet};
-use uuid::Uuid;
-
-fn callable_method_name(flow_id: Uuid) -> String {
-    format!("callable_flow_{}", flow_id.as_simple())
-}
-
-fn startup_method_name(flow_id: Uuid) -> String {
-    format!("startup_flow_{}", flow_id.as_simple())
-}
 
 pub(crate) fn escape_rust_string_literal(value: &str) -> String {
     value
@@ -139,116 +123,48 @@ fn generate_date_picker_button_label_method(b: &mut CodeBuilder) {
     b.line("}");
 }
 
-pub fn generate_app_struct(
-    b: &mut CodeBuilder,
-    root: &Widget,
-    names: &HashMap<WidgetId, String>,
-    struct_name: &str,
-    type_system: &TypeSystem,
-    view_refs: &[ViewRefInfo],
-    is_main: bool,
-    custom_state: &[CustomStateField],
-    initial_view_variant: Option<&str>,
-    uses_native_frame: bool,
-    title_bar: Option<&events::TitleBarInfo>,
-) {
+pub fn generate_app_struct(b: &mut CodeBuilder, code: &ViewCode<'_>, struct_name: &str) {
     b.newline();
-    if is_main {
-        b.line(&format!("struct {} {{", struct_name));
-    } else {
-        b.line(&format!("pub struct {} {{", struct_name));
-    }
+    let visible = if code.view.is_main { "" } else { "pub " };
+    b.line(&format!("{visible}struct {struct_name} {{"));
     b.increase_indent();
 
-    if uses_native_frame {
+    if code.uses_native_frame {
         b.line("/// The window's own title bar, drawn rather than asked of the platform.");
         b.line("frame: NativeFrame,");
     }
-
-    if let Some(title_bar) = title_bar {
-        b.line("/// The view drawn into the title bar's own row.");
-        b.line(&format!("{}: {},", title_bar.field_name, title_bar.struct_name));
+    for held in code.held() {
+        b.line(&format!("{}: {},", held.field_name, held.struct_name));
     }
-
-    // current_view field comes first when view routing is active
-    if initial_view_variant.is_some() {
+    if starts_on(code).is_some() {
+        b.line("/// The page in the window.");
         b.line("current_view: View,");
     }
-    generate_state_fields(b, root, names, type_system, view_refs);
-    for field in custom_state {
-        b.line(&format!(
-            "pub {}: {},",
-            field.name,
-            field.field_type.rust_type(type_system)
-        ));
+    for state in code.project.state(code.view.id) {
+        b.line(&state.field.declaration());
     }
     b.decrease_indent();
     b.line("}");
 }
 
+/// The page the application opens on, if it has several.
+fn starts_on(code: &ViewCode<'_>) -> Option<String> {
+    code.view.is_main.then(|| code.project.route(code.view.id)).flatten()
+}
+
 pub fn generate_impl(
     b: &mut CodeBuilder,
-    root: &Widget,
-    names: &HashMap<WidgetId, String>,
+    code: &ViewCode<'_>,
     struct_name: &str,
-    current_view_id: Uuid,
     main_config: Option<(&WindowConfig, &Theme)>,
-    type_system: &TypeSystem,
     custom_styles: &CustomThemes,
-    view_refs: &[ViewRefInfo],
-    view_names: &HashMap<Uuid, String>,
-    all_view_widget_names: &HashMap<Uuid, HashMap<WidgetId, String>>,
-    custom_state: &[CustomStateField],
-    flows: &[AppFlow],
-    all_flows: &[&AppFlow],
-    view_reference_index: Option<&ViewReferenceIndex>,
-    initial_view_variant: Option<&str>,
-    emits_bubbled_navigation_message: bool,
-    bubbled_navigation_subviews: &HashSet<Uuid>,
-    sub_view_intercepts: &HashMap<Uuid, Vec<CrossViewIntercept>>,
-    title_bar: Option<&events::TitleBarInfo>,
 ) {
-    let is_main = main_config.is_some();
-
-    // Only the main view is an application; a sub-view is a component inside
-    // one, and has no window of its own to decorate.
-    let native_frame_title = main_config
-        .filter(|(config, _)| config.use_native_frame)
-        .map(|(config, _)| config.title.as_str());
-    let uses_native_frame = native_frame_title.is_some();
-
-    let view_reference_selection_index =
-        events::build_view_reference_selection_index(current_view_id, view_refs);
-    let callable_method_names: HashMap<Uuid, String> = flows
-        .iter()
-        .filter(|f| f.enabled && matches!(f.trigger, FlowTrigger::Callable))
-        .map(|f| (f.id, callable_method_name(f.id)))
-        .collect();
+    let root = code.root();
 
     b.line(&format!("impl {} {{", struct_name));
     b.increase_indent();
 
-    let startup_flow_names: Vec<String> = if is_main {
-        flows
-            .iter()
-            .filter(|f| f.enabled && matches!(f.trigger, FlowTrigger::AppStartup))
-            .map(|f| startup_method_name(f.id))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    generate_new_method(
-        b,
-        root,
-        names,
-        type_system,
-        view_refs,
-        custom_state,
-        &startup_flow_names,
-        initial_view_variant,
-        uses_native_frame,
-        title_bar,
-    );
+    generate_new_method(b, code);
     b.newline();
 
     if widget_tree_contains_type(root, WidgetType::DatePicker) {
@@ -260,7 +176,7 @@ pub fn generate_impl(
     // holding rather than written out in `view`, so it needs methods of its
     // own.
     for table in super::widgets::reorderable_data_tables(root) {
-        super::widgets::generate_data_table_order_methods(b, table, names, type_system);
+        super::widgets::generate_data_table_order_methods(b, table, code.names(), code.types());
         b.newline();
     }
 
@@ -271,177 +187,39 @@ pub fn generate_impl(
         generate_theme_method(b, theme);
         b.newline();
 
-        if uses_native_frame {
+        if code.uses_native_frame {
             super::window_settings::generate_frame_config(b, window_config);
         }
 
         generate_window_settings(b, window_config);
     }
 
-    events::generate_update(
-        b,
-        root,
-        names,
-        type_system,
-        current_view_id,
-        view_refs,
-        view_names,
-        flows,
-        all_flows,
-        view_reference_index,
-        is_main,
-        emits_bubbled_navigation_message,
-        bubbled_navigation_subviews,
-        sub_view_intercepts,
-        &callable_method_names,
-        uses_native_frame,
-        title_bar,
-    );
+    events::generate_update(b, code);
     b.newline();
-    view::generate_view_method(
-        b,
-        root,
-        names,
-        custom_styles,
-        type_system,
-        view_refs,
-        native_frame_title,
-        title_bar,
-    );
+    let title = main_config.map(|(config, _)| config.title.as_str());
+    view::generate_view_method(b, code, custom_styles, title.filter(|_| code.uses_native_frame));
 
-    let all_names: HashMap<(Uuid, WidgetId), String> = all_view_widget_names
-        .iter()
-        .flat_map(|(view_id, widget_names)| {
-            widget_names
-                .iter()
-                .map(move |(widget_id, name)| ((*view_id, *widget_id), name.clone()))
-        })
-        .collect();
-
-    let mut view_field_names: HashMap<Uuid, String> = HashMap::new();
-    for vr in view_refs {
-        view_field_names.insert(vr.referenced_view_id, vr.field_name.clone());
-        for (i, &eid) in vr.extra_view_ids.iter().enumerate() {
-            if let Some((ef, _, _)) = vr.extra_views.get(i) {
-                view_field_names.insert(eid, ef.clone());
-            }
-        }
-    }
-
-    let known_view_ids: HashSet<Uuid> = view_names
-        .keys()
-        .copied()
-        .chain(std::iter::once(current_view_id))
-        .collect();
-    let callable_ids = callable_flow_ids(all_flows);
-    let validation_context = SemanticValidationContext {
-        callable_flow_ids: &callable_ids,
-        known_view_ids: Some(&known_view_ids),
-    };
-
-    // Callable flows → private methods
-    let callable_flows: Vec<&AppFlow> = flows
-        .iter()
-        .filter(|f| f.enabled && matches!(f.trigger, FlowTrigger::Callable))
-        .collect();
-    if !callable_flows.is_empty() {
-        for flow in &callable_flows {
-            let method_name = callable_method_names
-                .get(&flow.id)
-                .cloned()
-                .unwrap_or_else(|| callable_method_name(flow.id));
-            b.newline();
-            b.line(&format!("fn {}(&mut self) {{", method_name));
-            b.increase_indent();
-            match validate_and_lower_flow_graph_with_view_refs(
-                flow,
-                &validation_context,
-                view_reference_index,
-            ) {
-                Ok(lowered) => super::action_codegen::generate_action_graph_body(
-                    b,
-                    &lowered,
-                    current_view_id,
-                    view_names,
-                    &all_names,
-                    &view_field_names,
-                    &view_reference_selection_index,
-                    is_main,
-                    0,
-                    &callable_method_names,
-                ),
-                Err(diags) => {
-                    for diag in diags {
-                        b.line(&format!(
-                            "// Skipped invalid action flow during codegen: {}",
-                            format_diagnostic(&diag)
-                        ));
-                    }
-                }
-            }
-            b.decrease_indent();
-            b.line("}");
-        }
-    }
-
-    // AppStartup flows → private methods (called from new())
-    if is_main {
-        let startup_flows: Vec<&AppFlow> = flows
+    for method in code.logic.owned_by(code.view.id) {
+        let called = code
+            .flows
             .iter()
-            .filter(|f| f.enabled && matches!(f.trigger, FlowTrigger::AppStartup))
-            .collect();
-        for flow in &startup_flows {
-            b.newline();
-            b.line(&format!(
-                "fn {}(&mut self) {{",
-                startup_method_name(flow.id)
-            ));
-            b.increase_indent();
-            match validate_and_lower_flow_graph_with_view_refs(
-                flow,
-                &validation_context,
-                view_reference_index,
-            ) {
-                Ok(lowered) => super::action_codegen::generate_action_graph_body(
-                    b,
-                    &lowered,
-                    current_view_id,
-                    view_names,
-                    &all_names,
-                    &view_field_names,
-                    &view_reference_selection_index,
-                    is_main,
-                    0,
-                    &callable_method_names,
-                ),
-                Err(diags) => {
-                    for diag in diags {
-                        b.line(&format!(
-                            "// Skipped invalid action flow during codegen: {}",
-                            format_diagnostic(&diag)
-                        ));
-                    }
-                }
-            }
-            b.decrease_indent();
-            b.line("}");
+            .any(|flow| flow.id == method.flow && flow.trigger == Trigger::Called);
+        if method.is_empty() && !called {
+            continue;
         }
+        b.newline();
+        b.line(&method.signature());
+        b.increase_indent();
+        for line in &method.lines {
+            b.line(&line.text);
+        }
+        b.decrease_indent();
+        b.line("}");
     }
 
-    // Timer/KeyCombo flows → subscription() method
-    let timer_key_flows: Vec<&AppFlow> = flows
-        .iter()
-        .filter(|f| {
-            f.enabled
-                && matches!(
-                    f.trigger,
-                    FlowTrigger::Timer { .. } | FlowTrigger::KeyCombo { .. }
-                )
-        })
-        .collect();
-    if !timer_key_flows.is_empty() || uses_native_frame {
+    if listens(code) {
         b.newline();
-        generate_subscription_method(b, &timer_key_flows, struct_name, uses_native_frame);
+        generate_subscription_method(b, code);
     }
 
     b.newline();
@@ -449,141 +227,95 @@ pub fn generate_impl(
     b.line("}");
 }
 
-fn generate_subscription_method(
-    b: &mut CodeBuilder,
-    flows: &[&AppFlow],
-    struct_name: &str,
-    uses_native_frame: bool,
-) {
-    // The frame needs its subscription forwarded, or it keeps per-window state
-    // for windows that have closed.
-    let frame = "self.frame.subscription().map(Message::Frame)";
+/// Whether anything outside the interface reaches the application.
+fn listens(code: &ViewCode<'_>) -> bool {
+    code.uses_native_frame || code.signals().iter().any(|(flow, _)| listens_to(flow).is_some())
+}
+
+fn generate_subscription_method(b: &mut CodeBuilder, code: &ViewCode<'_>) {
+    let mut sources = Vec::new();
+    if code.uses_native_frame {
+        // The frame needs its subscription forwarded, or it keeps per-window
+        // state for windows that have closed.
+        sources.push("self.frame.subscription().map(Message::Frame)".to_string());
+    }
+    for (flow, message) in code.signals() {
+        sources.extend(listens_to(flow).map(|source| source.replace("{message}", &message)));
+    }
 
     b.line("fn subscription(&self) -> iced::Subscription<Message> {");
     b.increase_indent();
-
-    if flows.is_empty() && uses_native_frame {
-        b.line(frame);
-    } else if flows.len() == 1 && !uses_native_frame {
-        emit_subscription_source(b, flows[0]);
-    } else {
-        b.line("iced::Subscription::batch([");
-        b.increase_indent();
-        if uses_native_frame {
-            b.line(&format!("{frame},"));
+    match &sources[..] {
+        [source] => source.lines().for_each(|line| b.line(line)),
+        sources => {
+            b.line("iced::Subscription::batch([");
+            b.increase_indent();
+            for source in sources {
+                format!("{source},").lines().for_each(|line| b.line(line));
+            }
+            b.decrease_indent();
+            b.line("])");
         }
-        for flow in flows {
-            b.indent();
-            emit_subscription_source(b, flow);
-            b.push(",");
-            b.newline();
-        }
-        b.decrease_indent();
-        b.line("])");
     }
-
     b.decrease_indent();
     b.line("}");
-    let _ = struct_name;
 }
 
-fn emit_subscription_source(b: &mut CodeBuilder, flow: &AppFlow) {
-    let msg_variant = to_pascal_case(&flow.name.replace(' ', "_"));
+/// The subscription behind a flow, sending `Message::{message}`.
+fn listens_to(flow: &AppFlow) -> Option<String> {
     match &flow.trigger {
-        FlowTrigger::Timer { interval_ms } => {
-            b.line(&format!(
-                "iced::time::every(std::time::Duration::from_millis({})).map(|_| Message::{})",
-                interval_ms, msg_variant
-            ));
-        }
-        FlowTrigger::KeyCombo {
-            ctrl,
-            shift,
-            alt,
-            key,
-        } => {
-            let mods_check = {
-                let mut checks = Vec::new();
-                if *ctrl {
-                    checks.push("modifiers.control()");
-                }
-                if *shift {
-                    checks.push("modifiers.shift()");
-                }
-                if *alt {
-                    checks.push("modifiers.alt()");
-                }
-                if checks.is_empty() {
-                    "true".to_string()
-                } else {
-                    checks.join(" && ")
-                }
+        Trigger::Timer { interval_ms } => Some(format!(
+            "iced::time::every(std::time::Duration::from_millis({})).map(|_| Message::{{message}})",
+            interval_ms.max(&10)
+        )),
+        Trigger::Keys(keys) => {
+            // Shift reports the capital letter, so case is not part of the
+            // match.
+            let (key, is_it) = match keys.named() {
+                Some(name) => (
+                    format!("Named(iced::keyboard::key::Named::{name})"),
+                    String::new(),
+                ),
+                None if keys.key.trim().is_empty() => return None,
+                None => (
+                    "Character(key)".to_string(),
+                    format!(
+                        "key.eq_ignore_ascii_case(\"{}\") && ",
+                        escape_rust_string_literal(keys.key.trim())
+                    ),
+                ),
             };
-            b.line("iced::keyboard::listen().filter_map(|event| match event {");
-            b.increase_indent();
-            b.line("iced::keyboard::Event::KeyPressed { key: iced::keyboard::Key::Character(key), modifiers, .. }");
-            b.increase_indent();
-            // Shift reports the capital letter, so case is not part of the match.
-            b.line(&format!(
-                "if key.eq_ignore_ascii_case(\"{}\") && {} => Some(Message::{}),",
-                escape_rust_string_literal(key),
-                mods_check,
-                msg_variant
-            ));
-            b.decrease_indent();
-            b.line("_ => None,");
-            b.decrease_indent();
-            b.line("})");
+            let held: Vec<_> =
+                [("control", keys.ctrl), ("shift", keys.shift), ("alt", keys.alt)]
+                    .into_iter()
+                    .map(|(name, held)| match held {
+                        true => format!("modifiers.{name}()"),
+                        false => format!("!modifiers.{name}()"),
+                    })
+                    .collect();
+            Some(format!(
+                "iced::keyboard::listen().filter_map(|event| match event {{\n    \
+                 iced::keyboard::Event::KeyPressed {{ key: iced::keyboard::Key::{key}, modifiers, .. }}\n        \
+                 if {is_it}{} => Some(Message::{{message}}),\n    \
+                 _ => None,\n}})",
+                held.join(" && ")
+            ))
         }
-        _ => {} // AppStartup / WidgetEvent / Callable handled elsewhere
+        Trigger::Events(_) | Trigger::Start | Trigger::Called => None,
     }
 }
 
-fn generate_state_fields(
-    b: &mut CodeBuilder,
-    widget: &Widget,
-    names: &HashMap<WidgetId, String>,
-    type_system: &TypeSystem,
-    view_refs: &[ViewRefInfo],
-) {
-    crate::schema::each_widget(widget, &mut |widget| {
-        for field in crate::logic::parts::fields(widget, names, type_system, view_refs) {
-            b.line(&field.declaration());
-        }
-    });
-}
-
-fn generate_new_method(
-    b: &mut CodeBuilder,
-    root: &Widget,
-    names: &HashMap<WidgetId, String>,
-    type_system: &TypeSystem,
-    view_refs: &[ViewRefInfo],
-    custom_state: &[CustomStateField],
-    startup_sub_names: &[String],
-    initial_view_variant: Option<&str>,
-    uses_native_frame: bool,
-    title_bar: Option<&events::TitleBarInfo>,
-) {
+fn generate_new_method(b: &mut CodeBuilder, code: &ViewCode<'_>) {
+    let starts = code.starts();
     b.line("pub fn new() -> (Self, Task<Message>) {");
     b.increase_indent();
 
-    if startup_sub_names.is_empty() && !uses_native_frame {
+    if starts.is_empty() && !code.uses_native_frame {
         b.line("(");
         b.increase_indent();
         b.line("Self {");
         b.increase_indent();
-        emit_new_fields(
-            b,
-            root,
-            names,
-            type_system,
-            view_refs,
-            custom_state,
-            initial_view_variant,
-            uses_native_frame,
-            title_bar,
-        );
+        emit_new_fields(b, code);
         b.decrease_indent();
         b.line("},");
         b.line("Task::none()");
@@ -592,30 +324,16 @@ fn generate_new_method(
     } else {
         // Need a local variable to call startup methods on, or to reach the
         // frame with. Only the startup methods need it mutable.
-        b.line(if startup_sub_names.is_empty() {
-            "let app = Self {"
-        } else {
-            "let mut app = Self {"
-        });
+        b.line(if starts.is_empty() { "let app = Self {" } else { "let mut app = Self {" });
         b.increase_indent();
-        emit_new_fields(
-            b,
-            root,
-            names,
-            type_system,
-            view_refs,
-            custom_state,
-            initial_view_variant,
-            uses_native_frame,
-            title_bar,
-        );
+        emit_new_fields(b, code);
         b.decrease_indent();
         b.line("};");
-        for name in startup_sub_names {
-            b.line(&format!("app.{}();", name));
+        for method in starts {
+            b.line(&format!("app.{}", method.call()));
         }
 
-        if uses_native_frame {
+        if code.uses_native_frame {
             // Bound before the tuple, because a tuple evaluates left to right
             // and `app` moves into its first element.
             //
@@ -634,49 +352,19 @@ fn generate_new_method(
     b.line("}");
 }
 
-fn emit_new_fields(
-    b: &mut CodeBuilder,
-    root: &Widget,
-    names: &HashMap<WidgetId, String>,
-    type_system: &TypeSystem,
-    view_refs: &[ViewRefInfo],
-    custom_state: &[CustomStateField],
-    initial_view_variant: Option<&str>,
-    uses_native_frame: bool,
-    title_bar: Option<&events::TitleBarInfo>,
-) {
-    if uses_native_frame {
+fn emit_new_fields(b: &mut CodeBuilder, code: &ViewCode<'_>) {
+    if code.uses_native_frame {
         b.line("frame: NativeFrame::new(Self::frame_config()),");
     }
-
-    if let Some(title_bar) = title_bar {
-        b.line(&format!(
-            "{}: {}::new().0,",
-            title_bar.field_name, title_bar.struct_name
-        ));
+    for held in code.held() {
+        b.line(&format!("{}: {}::new().0,", held.field_name, held.struct_name));
     }
-
-    if let Some(variant) = initial_view_variant {
-        b.line(&format!("current_view: View::{},", variant));
+    if let Some(page) = starts_on(code) {
+        b.line(&format!("current_view: View::{page},"));
     }
-    generate_state_initializers(b, root, names, type_system, view_refs);
-    for field in custom_state {
-        b.line(&format!("{}: {},", field.name, field.initial(type_system)));
+    for state in code.project.state(code.view.id) {
+        b.line(&state.field.initializer());
     }
-}
-
-fn generate_state_initializers(
-    b: &mut CodeBuilder,
-    widget: &Widget,
-    names: &HashMap<WidgetId, String>,
-    type_system: &TypeSystem,
-    view_refs: &[ViewRefInfo],
-) {
-    crate::schema::each_widget(widget, &mut |widget| {
-        for field in crate::logic::parts::fields(widget, names, type_system, view_refs) {
-            b.line(&field.initializer());
-        }
-    });
 }
 
 fn generate_title_method(b: &mut CodeBuilder, window_title: &str) {
@@ -740,16 +428,8 @@ pub fn generate_main_function(
     struct_name: &str,
     window_config: Option<&WindowConfig>,
     uses_icon: bool,
-    flows: &[AppFlow],
+    code: &ViewCode<'_>,
 ) {
-    let has_timer_key_subs = flows.iter().any(|f| {
-        f.enabled
-            && matches!(
-                f.trigger,
-                FlowTrigger::Timer { .. } | FlowTrigger::KeyCombo { .. }
-            )
-    });
-
     let uses_native_frame = window_config.is_some_and(|config| config.use_native_frame);
 
     b.line("pub fn main() -> iced::Result {");
@@ -781,7 +461,7 @@ pub fn generate_main_function(
         }
     }
 
-    if has_timer_key_subs || uses_native_frame {
+    if listens(code) {
         b.indent();
         b.push(&format!(".subscription({}::subscription)", struct_name));
         b.newline();
@@ -823,10 +503,18 @@ pub fn generate_main_function(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
 
     use crate::data_structures::types::types::{Widget, WidgetId, WidgetType};
+    use crate::enum_builder::TypeSystem;
+
+    /// What the fields a widget brings along start as.
+    fn initializers(widget: &Widget, names: &HashMap<WidgetId, String>) -> String {
+        crate::logic::parts::fields(widget, names, &TypeSystem::new(), &[])
+            .iter()
+            .map(|field| field.initializer())
+            .collect()
+    }
 
     #[test]
     fn generate_state_initializers_respects_overlay_initial_open() {
@@ -834,16 +522,9 @@ mod tests {
         let mut overlay = Widget::new(WidgetType::Popover, overlay_id);
         overlay.properties.overlay_initially_open = true;
 
-        let mut b = CodeBuilder::new();
-        generate_state_initializers(
-            &mut b,
-            &overlay,
-            &HashMap::from([(overlay_id, "login_overlay".to_string())]),
-            &TypeSystem::new(),
-            &[],
-        );
+        let generated = initializers(&overlay, &HashMap::from([(overlay_id, "login_overlay".to_string())]));
 
-        assert!(b.build().contains("login_overlay_open: true,"));
+        assert!(generated.contains("login_overlay_open: true,"));
     }
 
     #[test]
@@ -853,16 +534,8 @@ mod tests {
         editor.properties.text_editor_content =
             iced::widget::text_editor::Content::with_text("hello\nworld");
 
-        let mut b = CodeBuilder::new();
-        generate_state_initializers(
-            &mut b,
-            &editor,
-            &HashMap::from([(editor_id, "notes".to_string())]),
-            &TypeSystem::new(),
-            &[],
-        );
+        let generated = initializers(&editor, &HashMap::from([(editor_id, "notes".to_string())]));
 
-        let generated = b.build();
         assert!(generated.contains("notes_text: String::from(\"hello\\nworld\"),"));
         assert!(
             generated
@@ -876,16 +549,8 @@ mod tests {
         let mut date_picker = Widget::new(WidgetType::DatePicker, date_picker_id);
         date_picker.properties.date_picker_initially_open = true;
 
-        let mut b = CodeBuilder::new();
-        generate_state_initializers(
-            &mut b,
-            &date_picker,
-            &HashMap::from([(date_picker_id, "date_picker".to_string())]),
-            &TypeSystem::new(),
-            &[],
-        );
+        let generated = initializers(&date_picker, &HashMap::from([(date_picker_id, "date_picker".to_string())]));
 
-        let generated = b.build();
         assert!(generated.contains("date_picker_open: true,"));
         assert!(generated.contains("date_picker_selection:"));
         assert!(
@@ -899,55 +564,8 @@ mod tests {
         let mut split = Widget::new(WidgetType::Split, split_id);
         split.properties.split_at = 0.375;
 
-        let mut b = CodeBuilder::new();
-        generate_state_initializers(
-            &mut b,
-            &split,
-            &HashMap::from([(split_id, "main_split".to_string())]),
-            &TypeSystem::new(),
-            &[],
-        );
+        let generated = initializers(&split, &HashMap::from([(split_id, "main_split".to_string())]));
 
-        assert!(b.build().contains("main_split_split_at: 0.375,"));
-    }
-
-    #[test]
-    fn generate_impl_skips_startup_methods_for_subviews() {
-        let theme = Theme::Dark;
-        let custom_styles = CustomThemes::new(&theme);
-        let root = Widget::new(WidgetType::Container, WidgetId(0));
-        let current_view_id = Uuid::new_v4();
-        let view_names = HashMap::from([(current_view_id, "Subview".to_string())]);
-        let all_view_widget_names = HashMap::from([(current_view_id, HashMap::new())]);
-        let flows = vec![AppFlow::new("startup".to_string(), FlowTrigger::AppStartup)];
-        let all_flows: Vec<&AppFlow> = flows.iter().collect();
-        let mut b = CodeBuilder::new();
-
-        generate_impl(
-            &mut b,
-            &root,
-            &HashMap::new(),
-            "Subview",
-            current_view_id,
-            None,
-            &TypeSystem::new(),
-            &custom_styles,
-            &[],
-            &view_names,
-            &all_view_widget_names,
-            &[],
-            &flows,
-            &all_flows,
-            None,
-            None,
-            false,
-            &HashSet::new(),
-            &HashMap::new(),
-            None,
-        );
-
-        let code = b.build();
-        assert!(!code.contains("startup_flow_"));
-        assert!(!code.contains("app.startup_flow_"));
+        assert!(generated.contains("main_split_split_at: 0.375,"));
     }
 }

@@ -3,7 +3,6 @@ use iced::{Alignment, Color, Length, Padding, Theme};
 use uuid::Uuid;
 
 use super::properties::*;
-use crate::action_system::StateFieldRef;
 use crate::data_structures::types::type_implementations::*;
 use crate::enum_builder::TypeSystem;
 
@@ -404,9 +403,6 @@ pub enum PropertyChange {
     GridFixedWidth(Option<f32>),
     GridUseFluid(bool),
     GridFluidMaxWidth(f32),
-
-    // Action system
-    StateFieldOverride(Option<StateFieldRef>),
 
     //Do Nothing
     Noop,
@@ -1382,7 +1378,6 @@ pub fn apply_property_change(
         PropertyChange::GridFluidMaxWidth(v) => properties.grid_fluid_max_width = v,
 
         // Action system
-        PropertyChange::StateFieldOverride(sfr) => properties.state_field_override = sfr,
     }
 }
 

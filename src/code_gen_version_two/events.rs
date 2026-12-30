@@ -1,191 +1,71 @@
-use super::action_codegen::{ViewReferenceSelectionCodegen, ViewReferenceSelectionIndex};
 use super::builder::{CodeBuilder, handle_whitespace, to_pascal_case, to_snake_case};
-use crate::logic::parts;
-use crate::action_system::flow::{AppFlow, FlowTrigger};
-use crate::action_system::graph::ActionNodeId;
-use crate::action_system::node_kinds::{ActionNodeKind, NavigateTarget};
-use crate::action_system::semantic::{
-    LoweredActionGraph, LoweredExpression, LoweredWidgetEventResult, SemanticDiagnostic,
-    SemanticValidationContext, ViewReferenceIndex, callable_flow_ids, format_diagnostic,
-    lower_widget_event_flows_with_view_refs, validate_and_lower_flow_graph_with_view_refs,
-};
-use crate::action_system::state_ref::StateRefSource;
+use crate::action_system::flow::AppFlow;
 use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
 use crate::enum_builder::TypeSystem;
+use crate::logic::flows::{Logic, Method};
+use crate::logic::parts::{self, WidgetEvent};
+use crate::logic::project::Project;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
-fn sub_variant_name(name: &str) -> String {
-    to_pascal_case(&name.replace(|c: char| !c.is_alphanumeric(), "_"))
+/// One view of the project, for whoever writes a part of its file.
+pub struct ViewCode<'c> {
+    pub project: &'c Project<'c>,
+    pub logic: &'c Logic,
+    pub flows: &'c [AppFlow],
+    pub view: &'c AppView,
+    pub uses_native_frame: bool,
 }
 
-/// Returns matching `(graph, trigger_output_slot)` pairs for all flows triggered by this widget event.
-/// The slot is the flow output port index on the Trigger node for the matched row.
-fn find_flow_graphs<'a>(
-    all_flows: &[&'a AppFlow],
-    view_id: Uuid,
-    widget_id: WidgetId,
-    event_type: &str,
-    known_view_ids: Option<&HashSet<Uuid>>,
-    view_reference_index: Option<&ViewReferenceIndex>,
-) -> LoweredWidgetEventResult {
-    lower_widget_event_flows_with_view_refs(
-        all_flows,
-        view_id,
-        widget_id,
-        event_type,
-        known_view_ids,
-        view_reference_index,
-    )
-}
-
-fn flow_reaches_app_view_navigation(
-    graph: &LoweredActionGraph,
-    from_node: ActionNodeId,
-    output_slot: usize,
-    depth: usize,
-) -> bool {
-    if depth > 100 {
-        return false;
+impl<'c> ViewCode<'c> {
+    pub fn root(&self) -> &'c Widget {
+        self.view.hierarchy.root()
     }
 
-    for (next_id, input_slot) in graph.flow_successors_with_input_slots(from_node, output_slot) {
-        let Some(node) = graph.node(next_id) else {
-            continue;
-        };
+    pub fn names(&self) -> &'c HashMap<WidgetId, String> {
+        &self.project.names[&self.view.id]
+    }
 
-        if matches!(
-            graph.navigation_target_for_input_slot(node.id, input_slot),
-            Some(NavigateTarget::AppView { .. })
-        ) {
-            return true;
+    pub fn types(&self) -> &'c TypeSystem {
+        self.project.types
+    }
+
+    pub fn refs(&self) -> &'c [ViewRefInfo] {
+        &self.project.refs[&self.view.id]
+    }
+
+    /// The views it holds without a page switcher.
+    pub fn held(&self) -> impl Iterator<Item = &'c HeldView> {
+        let project = self.project;
+        let held = self.view.is_main.then(|| project.title_bar.iter().chain(&project.pages));
+        held.into_iter().flatten()
+    }
+
+    /// The timers and shortcuts it listens to, with their messages.
+    pub fn signals(&self) -> Vec<(&'c AppFlow, String)> {
+        if !self.view.is_main {
+            return Vec::new();
         }
+        let mut taken: Vec<String> = ["Frame", "ViewMessages", "Noop"].map(String::from).to_vec();
+        taken.extend(self.held().map(|held| held.variant.clone()));
+        crate::schema::each_widget(self.root(), &mut |widget| {
+            let events = parts::events(widget, self.names(), self.types());
+            taken.extend(events.into_iter().map(|event| event.variant));
+        });
+        self.logic
+            .messages(self.flows, &taken)
+            .into_iter()
+            .filter_map(|(id, name)| Some((self.flows.iter().find(|flow| flow.id == id)?, name)))
+            .collect()
+    }
 
-        let continuation_slots: Vec<usize> = match &node.kind {
-            ActionNodeKind::Conditional => vec![0, 1],
-            ActionNodeKind::Match { arms, .. } => (0..=arms.len()).collect(),
-            ActionNodeKind::NavigateToView { .. } => vec![input_slot],
-            _ => vec![0],
-        };
-        for continuation_slot in continuation_slots {
-            if flow_reaches_app_view_navigation(graph, next_id, continuation_slot, depth + 1) {
-                return true;
-            }
+    /// The flows that run when the application starts.
+    pub fn starts(&self) -> Vec<&'c Method> {
+        if !self.view.is_main {
+            return Vec::new();
         }
+        self.logic.starts(self.flows).collect()
     }
-
-    false
-}
-
-pub fn view_requires_bubbled_navigation_message(
-    view_id: Uuid,
-    all_flows: &[&AppFlow],
-    known_view_ids: &HashSet<Uuid>,
-    view_reference_index: Option<&ViewReferenceIndex>,
-) -> bool {
-    let callable_ids = callable_flow_ids(all_flows);
-    let validation_context = SemanticValidationContext {
-        callable_flow_ids: &callable_ids,
-        known_view_ids: Some(known_view_ids),
-    };
-
-    for flow in all_flows {
-        if !flow.enabled {
-            continue;
-        }
-
-        match &flow.trigger {
-            FlowTrigger::WidgetEvent { rows } => {
-                if !rows.iter().any(
-                    |row| matches!(row.target, Some((target_view_id, _)) if target_view_id == view_id),
-                ) {
-                    continue;
-                }
-
-                let Ok(lowered) = validate_and_lower_flow_graph_with_view_refs(
-                    flow,
-                    &validation_context,
-                    view_reference_index,
-                ) else {
-                    continue;
-                };
-                let trigger_id = lowered.trigger_node_id();
-
-                for (row_idx, row) in rows.iter().enumerate() {
-                    let Some((target_view_id, _)) = row.target else {
-                        continue;
-                    };
-                    if target_view_id != view_id {
-                        continue;
-                    }
-
-                    let trigger_slot =
-                        crate::action_system::graph::ActionNodeData::widget_event_row_slot(
-                            rows, row_idx,
-                        );
-                    if flow_reaches_app_view_navigation(&lowered, trigger_id, trigger_slot, 0) {
-                        return true;
-                    }
-                }
-            }
-            FlowTrigger::Timer { .. } | FlowTrigger::KeyCombo { .. } => {
-                let Ok(lowered) = validate_and_lower_flow_graph_with_view_refs(
-                    flow,
-                    &validation_context,
-                    view_reference_index,
-                ) else {
-                    continue;
-                };
-                if flow_reaches_app_view_navigation(&lowered, lowered.trigger_node_id(), 0, 0) {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    false
-}
-
-fn emit_semantic_diagnostics_as_comments(b: &mut CodeBuilder, diagnostics: &[SemanticDiagnostic]) {
-    for diag in diagnostics {
-        b.line(&format!(
-            "// Skipped invalid action flow during codegen: {}",
-            format_diagnostic(diag)
-        ));
-    }
-}
-
-fn emit_lowered_action_graphs(
-    b: &mut CodeBuilder,
-    lowered: &LoweredWidgetEventResult,
-    current_view_id: Uuid,
-    view_names: &HashMap<Uuid, String>,
-    all_names: &HashMap<(Uuid, WidgetId), String>,
-    view_field_names: &HashMap<Uuid, String>,
-    view_reference_selection_index: &ViewReferenceSelectionIndex,
-    is_main: bool,
-    callable_method_names: &HashMap<Uuid, String>,
-) -> bool {
-    emit_semantic_diagnostics_as_comments(b, &lowered.diagnostics);
-    if lowered.flows.is_empty() {
-        return false;
-    }
-    for lowered_flow in &lowered.flows {
-        super::action_codegen::generate_action_graph_body(
-            b,
-            &lowered_flow.graph,
-            current_view_id,
-            view_names,
-            all_names,
-            view_field_names,
-            view_reference_selection_index,
-            is_main,
-            lowered_flow.trigger_slot,
-            callable_method_names,
-        );
-    }
-    true
 }
 
 /// Metadata about a ViewReference widget resolved against the views map.
@@ -209,7 +89,8 @@ pub struct ViewRefInfo {
     pub extra_view_ids: Vec<Uuid>,
 }
 
-/// The view drawn into the custom title bar's application-owned row.
+/// A view the main one holds without a page switcher: a page flows go to, or
+/// the one drawn into the custom title bar's application-owned row.
 ///
 /// The frame lays a title bar out as
 /// `[icon][title][this row][caption controls]`, with this row taking all the
@@ -217,7 +98,7 @@ pub struct ViewRefInfo {
 /// It is an ordinary generated sub-view, held and routed like one a
 /// `ViewReference` would embed.
 #[derive(Debug, Clone)]
-pub struct TitleBarInfo {
+pub struct HeldView {
     pub view_id: Uuid,
     /// Field name in the main app struct.
     pub field_name: String,
@@ -225,9 +106,11 @@ pub struct TitleBarInfo {
     pub module_name: String,
     /// PascalCase struct name.
     pub struct_name: String,
+    /// The `Message` variant its messages arrive in.
+    pub variant: String,
 }
 
-impl TitleBarInfo {
+impl HeldView {
     /// Derives the names for the view a project put in its title bar.
     pub fn for_view(view: &AppView) -> Self {
         Self {
@@ -235,16 +118,40 @@ impl TitleBarInfo {
             field_name: "title_bar".to_string(),
             module_name: to_snake_case(&view.name),
             struct_name: to_pascal_case(&handle_whitespace(&view.name)),
+            variant: "TitleBar".to_string(),
         }
-    }
-
-    /// The `Message` variant its messages arrive in.
-    pub fn message_variant(&self) -> &'static str {
-        "TitleBar"
     }
 }
 
 impl ViewRefInfo {
+    /// What a page switcher holds, if it holds anything.
+    pub fn of(widget: &Widget, views: &BTreeMap<Uuid, AppView>) -> Option<Self> {
+        let props = &widget.properties;
+        let view_id =
+            props.referenced_view_id.filter(|_| widget.widget_type == WidgetType::ViewReference)?;
+        let view = views.get(&view_id)?;
+        let field_name = match props.widget_name.trim() {
+            "" => to_snake_case(&view.name),
+            _ => to_snake_case(&props.widget_name),
+        };
+        let others = || props.extra_view_ids.iter().filter_map(|id| views.get(id));
+        Some(Self {
+            widget_id: widget.id,
+            referenced_view_id: view_id,
+            field_name,
+            primary_view_name: view.name.clone(),
+            module_name: to_snake_case(&view.name),
+            struct_name: to_pascal_case(&handle_whitespace(&view.name)),
+            extra_views: others()
+                .map(|view| {
+                    let module = to_snake_case(&view.name);
+                    (module.clone(), module, to_pascal_case(&handle_whitespace(&view.name)))
+                })
+                .collect(),
+            extra_view_ids: others().map(|view| view.id).collect(),
+        })
+    }
+
     /// The views it holds, each as a field, a struct and a module.
     pub fn views(&self) -> impl Iterator<Item = (String, String, String)> {
         let main = (self.field_name.clone(), self.struct_name.clone(), self.module_name.clone());
@@ -252,6 +159,27 @@ impl ViewRefInfo {
         std::iter::once(main).chain(
             extra.map(|(field, module, name)| (field.clone(), name.clone(), module.clone())),
         )
+    }
+
+    /// The same with their IDs and the `ViewMessages` variants they use.
+    pub fn held(&self) -> impl Iterator<Item = (Uuid, HeldView)> {
+        let ids = std::iter::once(self.referenced_view_id).chain(self.extra_view_ids.clone());
+        let variants = std::iter::once(self.msg_variant())
+            .chain(self.extra_views.iter().map(|(field, ..)| to_pascal_case(field)));
+        ids.zip(self.views()).zip(variants).map(
+            |((view_id, (field_name, struct_name, module_name)), variant)| {
+                (view_id, HeldView { view_id, field_name, module_name, struct_name, variant })
+            },
+        )
+    }
+
+    /// The variant of the selection that shows a page.
+    pub fn selection(&self, page: Uuid) -> Option<String> {
+        if page == self.referenced_view_id {
+            return Some(self.primary_variant());
+        }
+        let at = self.extra_view_ids.iter().position(|id| *id == page)?;
+        self.extra_views.get(at).map(|(field, ..)| to_pascal_case(field))
     }
 
     pub fn is_multi(&self) -> bool {
@@ -271,340 +199,10 @@ impl ViewRefInfo {
     }
 }
 
-pub fn build_view_reference_selection_index(
-    owner_view_id: Uuid,
-    view_refs: &[ViewRefInfo],
-) -> ViewReferenceSelectionIndex {
-    let mut index = ViewReferenceSelectionIndex::new();
-    for vr in view_refs.iter().filter(|vr| vr.is_multi()) {
-        let mut variants_by_view: HashMap<Uuid, String> = HashMap::new();
-        variants_by_view.insert(vr.referenced_view_id, vr.primary_variant());
-        for (i, extra_view_id) in vr.extra_view_ids.iter().enumerate() {
-            if let Some((field_name, _, _)) = vr.extra_views.get(i) {
-                variants_by_view.insert(
-                    *extra_view_id,
-                    to_pascal_case(&handle_whitespace(field_name)),
-                );
-            }
-        }
-        index.insert(
-            (owner_view_id, vr.widget_id),
-            ViewReferenceSelectionCodegen {
-                field_name: vr.field_name.clone(),
-                selection_type: vr.selection_type(),
-                variants_by_view,
-            },
-        );
-    }
-    index
-}
-
-/// A parent-side intercept: when main sees `module::Message::variant_pattern` from a sub-view,
-/// emit the assignments directly before forwarding to the sub-view's update().
-#[derive(Debug, Clone)]
-pub struct CrossViewIntercept {
-    /// Pattern after `Message::`, with `(_)` for ignored payloads. E.g. "ButtonPressed" or "CheckboxToggled(_)".
-    pub variant_pattern: String,
-    /// Assignment lines to emit in main. E.g. ["self.view_2_selection = View2Selection::View3;"].
-    pub assignments: Vec<String>,
-}
-
-/// For a given sub-view, collect all parent-side intercepts needed: flows (across ALL views) that
-/// contain StateMutation nodes targeting `parent_view_id` and are triggered by widgets in `sub_view_id`.
-/// Uses per-row execution path walking (not a full node scan) so each trigger row only collects
-/// StateMutation nodes reachable from its specific output port on the Trigger node.
-/// Deduplicates by variant_pattern so multiple flows sharing the same trigger merge assignments.
-pub fn collect_cross_view_intercepts(
-    all_flows: &[&AppFlow],
-    sub_view_id: Uuid,
-    sub_view_root: &Widget,
-    sub_view_names: &HashMap<WidgetId, String>,
-    type_system: &TypeSystem,
-    parent_view_names: &HashMap<WidgetId, String>,
-    parent_view_id: Uuid,
-    view_reference_index: Option<&ViewReferenceIndex>,
-    parent_view_reference_selection_index: &ViewReferenceSelectionIndex,
-) -> Vec<CrossViewIntercept> {
-    // Group assignments by variant_pattern so flows sharing a trigger merge their assignments
-    let mut by_pattern: HashMap<String, Vec<String>> = HashMap::new();
-    let callable_ids = callable_flow_ids(all_flows);
-    let validation_context = SemanticValidationContext {
-        callable_flow_ids: &callable_ids,
-        known_view_ids: None,
-    };
-
-    for flow in all_flows {
-        if !flow.enabled {
-            continue;
-        }
-        let FlowTrigger::WidgetEvent { rows } = &flow.trigger else {
-            continue;
-        };
-        let lowered_graph = match validate_and_lower_flow_graph_with_view_refs(
-            flow,
-            &validation_context,
-            view_reference_index,
-        ) {
-            Ok(lowered) => lowered,
-            Err(diags) => {
-                for diag in diags {
-                    eprintln!(
-                        "Action flow skipped in codegen intercepts: {}",
-                        format_diagnostic(&diag)
-                    );
-                }
-                continue;
-            }
-        };
-        let trigger_id = lowered_graph.trigger_node_id();
-
-        // For each trigger row that targets a widget in sub_view_id
-        for (row_idx, row) in rows.iter().enumerate() {
-            let Some((target_view_id, widget_id_raw)) = row.target else {
-                continue;
-            };
-            if target_view_id != sub_view_id {
-                continue;
-            }
-
-            let widget_id = WidgetId(widget_id_raw);
-            let Some(widget) = find_widget_by_id(sub_view_root, widget_id) else {
-                continue;
-            };
-            let Some(pattern) = parts::events(widget, sub_view_names, type_system)
-                .into_iter()
-                .find(|event| event.name == row.event_type)
-                .map(|event| event.pattern(""))
-            else {
-                continue;
-            };
-
-            // Walk only the execution path from this row's trigger output slot
-            let trigger_slot =
-                crate::action_system::graph::ActionNodeData::widget_event_row_slot(rows, row_idx);
-            let assignments = collect_reachable_state_mutations(
-                &lowered_graph,
-                trigger_id,
-                trigger_slot,
-                parent_view_id,
-                parent_view_names,
-                parent_view_reference_selection_index,
-                0,
-            );
-            if assignments.is_empty() {
-                continue;
-            }
-
-            by_pattern.entry(pattern).or_default().extend(assignments);
-        }
-    }
-
-    by_pattern
-        .into_iter()
-        .map(|(variant_pattern, assignments)| CrossViewIntercept {
-            variant_pattern,
-            assignments,
-        })
-        .collect()
-}
-
-/// Recursively walks the flow graph from `from_node` output slot `output_slot`,
-/// collecting StateMutation assignment strings for nodes that target `parent_view_id`.
-fn collect_reachable_state_mutations(
-    graph: &LoweredActionGraph,
-    from_node: ActionNodeId,
-    output_slot: usize,
-    parent_view_id: Uuid,
-    parent_view_names: &HashMap<WidgetId, String>,
-    parent_view_reference_selection_index: &ViewReferenceSelectionIndex,
-    depth: usize,
-) -> Vec<String> {
-    if depth > 100 {
-        return vec![];
-    }
-    let successors = graph.flow_successors_with_input_slots(from_node, output_slot);
-    if successors.is_empty() {
-        return vec![];
-    }
-    let mut result = vec![];
-    for (next_id, input_slot) in successors {
-        let Some(node) = graph.node(next_id) else {
-            continue;
-        };
-        if let ActionNodeKind::StateMutation { assignments } = &node.kind {
-            for (idx, a) in assignments.iter().enumerate() {
-                if let Some(target) = &a.target {
-                    if target.view_id == parent_view_id {
-                        let field_name = match &target.source {
-                            StateRefSource::ViewSelection { field_name, .. } => field_name.clone(),
-                            StateRefSource::Custom { field_name, .. } => field_name.clone(),
-                            StateRefSource::Widget {
-                                widget_id,
-                                field_suffix,
-                            } => {
-                                let widget_name = parent_view_names
-                                    .get(widget_id)
-                                    .cloned()
-                                    .unwrap_or_else(|| format!("widget_{}", widget_id.0));
-                                format!("{}{}", widget_name, field_suffix)
-                            }
-                        };
-                        let input_label = format!("value_{idx}");
-                        if let Some(expr) = graph.expression_for_input_label(node.id, &input_label)
-                        {
-                            if let Some(rhs) = emit_assignment_expression(expr) {
-                                result.push(format!("self.{} = {};", field_name, rhs));
-                                if let StateRefSource::Widget { field_suffix, .. } = &target.source
-                                {
-                                    if field_suffix == "_text" {
-                                        let content_field =
-                                            field_name.trim_end_matches("_text").to_string()
-                                                + "_content";
-                                        result.push(format!(
-                                            "self.{} = text_editor::Content::with_text(&self.{});",
-                                            content_field, field_name
-                                        ));
-                                    }
-                                }
-                            } else {
-                                result.push(format!(
-                                    "// StateMutation({}): expression not emit-safe for cross-view intercept",
-                                    field_name
-                                ));
-                            }
-                        } else {
-                            result.push(format!(
-                                "// StateMutation({}): missing lowered expression ({})",
-                                field_name, input_label
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(NavigateTarget::ViewReference {
-            owner_view_id,
-            widget_id,
-            target_view_id,
-        }) = graph.navigation_target_for_input_slot(node.id, input_slot)
-        {
-            if *owner_view_id == parent_view_id {
-                match parent_view_reference_selection_index.get(&(*owner_view_id, *widget_id)) {
-                    Some(selection) => {
-                        if let Some(variant) = selection.variants_by_view.get(target_view_id) {
-                            result.push(format!(
-                                "self.{}_selection = {}::{};",
-                                selection.field_name, selection.selection_type, variant
-                            ));
-                        } else {
-                            result.push(format!(
-                                "// NavigateToView: target view {} missing in ViewReference ({}, {})",
-                                target_view_id, owner_view_id, widget_id.0
-                            ));
-                        }
-                    }
-                    None => result.push(format!(
-                        "// NavigateToView: unresolved ViewReference ({}, {})",
-                        owner_view_id, widget_id.0
-                    )),
-                }
-            }
-        }
-
-        let continuation_slots: Vec<usize> = match &node.kind {
-            ActionNodeKind::Conditional => vec![0, 1],
-            ActionNodeKind::Match { arms, .. } => (0..=arms.len()).collect(),
-            ActionNodeKind::NavigateToView { .. } => vec![input_slot],
-            _ => vec![0],
-        };
-        for continuation_slot in continuation_slots {
-            result.extend(collect_reachable_state_mutations(
-                graph,
-                next_id,
-                continuation_slot,
-                parent_view_id,
-                parent_view_names,
-                parent_view_reference_selection_index,
-                depth + 1,
-            ));
-        }
-    }
-    result
-}
-
-fn emit_assignment_expression(expr: &LoweredExpression) -> Option<String> {
-    match expr {
-        LoweredExpression::Literal(v) => Some(v.rust_literal()),
-        LoweredExpression::StateField(_) => None,
-        LoweredExpression::TriggerInput { .. } => None,
-        LoweredExpression::Formula(_) => None,
-        LoweredExpression::Compare { .. }
-        | LoweredExpression::LogicAnd { .. }
-        | LoweredExpression::LogicOr { .. }
-        | LoweredExpression::LogicNot { .. } => None,
-    }
-}
-
-fn find_widget_by_id(root: &Widget, id: WidgetId) -> Option<&Widget> {
-    if root.id == id {
-        return Some(root);
-    }
-    for child in &root.children {
-        if let Some(w) = find_widget_by_id(child, id) {
-            return Some(w);
-        }
-    }
-    None
-}
-
 pub fn collect_view_refs(root: &Widget, views: &BTreeMap<Uuid, AppView>) -> Vec<ViewRefInfo> {
     let mut refs = Vec::new();
-    collect_view_refs_recursive(root, views, &mut refs);
+    crate::schema::each_widget(root, &mut |widget| refs.extend(ViewRefInfo::of(widget, views)));
     refs
-}
-
-fn collect_view_refs_recursive(
-    widget: &Widget,
-    views: &BTreeMap<Uuid, AppView>,
-    refs: &mut Vec<ViewRefInfo>,
-) {
-    if widget.widget_type == WidgetType::ViewReference {
-        if let Some(view_id) = widget.properties.referenced_view_id {
-            if let Some(view) = views.get(&view_id) {
-                let field_name = if !widget.properties.widget_name.trim().is_empty() {
-                    to_snake_case(&widget.properties.widget_name)
-                } else {
-                    to_snake_case(&view.name)
-                };
-                let extra_view_ids: Vec<Uuid> = widget.properties.extra_view_ids.clone();
-                let extra_views: Vec<(String, String, String)> = extra_view_ids
-                    .iter()
-                    .filter_map(|eid| {
-                        views.get(eid).map(|ev| {
-                            (
-                                to_snake_case(&ev.name),
-                                to_snake_case(&ev.name),
-                                to_pascal_case(&handle_whitespace(&ev.name)),
-                            )
-                        })
-                    })
-                    .collect();
-                refs.push(ViewRefInfo {
-                    widget_id: widget.id,
-                    referenced_view_id: view_id,
-                    field_name,
-                    primary_view_name: view.name.clone(),
-                    module_name: to_snake_case(&view.name),
-                    struct_name: to_pascal_case(&handle_whitespace(&view.name)),
-                    extra_views,
-                    extra_view_ids,
-                });
-            }
-        }
-    }
-    for child in &widget.children {
-        collect_view_refs_recursive(child, views, refs);
-    }
 }
 
 pub struct ImportTracker {
@@ -1028,88 +626,44 @@ fn collect_icons_recursive(widget: &Widget, icons: &mut BTreeSet<(String, String
     }
 }
 
-pub fn generate_message_enum(
-    b: &mut CodeBuilder,
-    root: &Widget,
-    names: &HashMap<WidgetId, String>,
-    type_system: &TypeSystem,
-    view_refs: &[ViewRefInfo],
-    flows: &[AppFlow],
-    is_main: bool,
-    emits_bubbled_navigation_message: bool,
-    uses_native_frame: bool,
-    title_bar: Option<&TitleBarInfo>,
-) {
+pub fn generate_message_enum(b: &mut CodeBuilder, code: &ViewCode<'_>) {
+    let mut variants = Vec::new();
+    if code.uses_native_frame {
+        variants.push("/// A drag, a caption button, or a focus change in the title bar.".to_string());
+        variants.push("Frame(FrameAction),".to_string());
+    }
+    for held in code.held() {
+        variants.push(format!("{}({}::Message),", held.variant, held.module_name));
+    }
+    crate::schema::each_widget(code.root(), &mut |widget| {
+        let events = parts::events(widget, code.names(), code.types());
+        variants.extend(events.iter().map(WidgetEvent::declaration));
+    });
+    variants.extend(code.signals().into_iter().map(|(_, name)| format!("{name},")));
+    if !code.refs().is_empty() {
+        variants.push("ViewMessages(ViewMessages),".to_string());
+    }
+    if variants.is_empty() {
+        variants.push("Noop,".to_string());
+    }
+
     b.newline();
     b.line("#[derive(Debug, Clone)]");
     b.line("pub enum Message {");
     b.increase_indent();
-
-    if uses_native_frame {
-        b.line("/// A drag, a caption button, or a focus change in the title bar.");
-        b.line("Frame(FrameAction),");
+    for variant in variants {
+        b.line(&variant);
     }
-
-    if let Some(title_bar) = title_bar {
-        b.line("/// Something the view inside the title bar did.");
-        b.line(&format!(
-            "{}({}::Message),",
-            title_bar.message_variant(),
-            title_bar.module_name
-        ));
-    }
-
-    let has_variants = generate_message_variants(b, root, names, type_system);
-
-    // Timer / KeyCombo flows emit a message variant each (AppStartup and Callable do not)
-    let mut has_sub_variants = false;
-    for flow in flows {
-        if !flow.enabled {
-            continue;
-        }
-        match &flow.trigger {
-            FlowTrigger::Timer { .. } | FlowTrigger::KeyCombo { .. } => {
-                b.line(&format!("{},", sub_variant_name(&flow.name)));
-                has_sub_variants = true;
-            }
-            _ => {}
-        }
-    }
-
-    // Non-main views only need NavigateTo when they can bubble an app-view switch to main.
-    if !is_main && emits_bubbled_navigation_message {
-        b.line("NavigateTo(View),");
-    }
-
-    if !view_refs.is_empty() {
-        b.line("ViewMessages(ViewMessages),");
-    }
-    if !has_variants
-        && !has_sub_variants
-        && view_refs.is_empty()
-        && !emits_bubbled_navigation_message
-    {
-        b.line("Noop,");
-    }
-
     b.decrease_indent();
     b.line("}");
 
-    // Generate the ViewMessages sub-enum if there are view references
-    if !view_refs.is_empty() {
+    if !code.refs().is_empty() {
         b.newline();
         b.line("#[derive(Debug, Clone)]");
         b.line("pub enum ViewMessages {");
         b.increase_indent();
-        for vr in view_refs {
-            b.line(&format!(
-                "{}({}::Message),",
-                vr.msg_variant(),
-                vr.module_name
-            ));
-            for (ef, em, _) in &vr.extra_views {
-                b.line(&format!("{}({}::Message),", to_pascal_case(ef), em));
-            }
+        for (_, held) in code.refs().iter().flat_map(ViewRefInfo::held) {
+            b.line(&format!("{}({}::Message),", held.variant, held.module_name));
         }
         b.decrease_indent();
         b.line("}");
@@ -1135,250 +689,59 @@ pub fn generate_view_selection_enums(b: &mut CodeBuilder, view_refs: &[ViewRefIn
     }
 }
 
-/// Whether any widget reports something.
-fn generate_message_variants(
-    b: &mut CodeBuilder,
-    root: &Widget,
-    names: &HashMap<WidgetId, String>,
-    type_system: &TypeSystem,
-) -> bool {
-    let mut emitted = false;
-    crate::schema::each_widget(root, &mut |widget| {
-        for event in parts::events(widget, names, type_system) {
-            b.line(&event.declaration());
-            emitted = true;
-        }
-    });
-    emitted
-}
-
-pub fn generate_update(
-    b: &mut CodeBuilder,
-    root: &Widget,
-    names: &HashMap<WidgetId, String>,
-    type_system: &TypeSystem,
-    current_view_id: Uuid,
-    view_refs: &[ViewRefInfo],
-    view_names: &HashMap<Uuid, String>,
-    flows: &[AppFlow],
-    all_flows: &[&AppFlow],
-    view_reference_index: Option<&ViewReferenceIndex>,
-    is_main: bool,
-    emits_bubbled_navigation_message: bool,
-    bubbled_navigation_subviews: &HashSet<Uuid>,
-    sub_view_intercepts: &HashMap<Uuid, Vec<CrossViewIntercept>>,
-    callable_method_names: &HashMap<Uuid, String>,
-    uses_native_frame: bool,
-    title_bar: Option<&TitleBarInfo>,
-) {
-    let all_names: HashMap<(Uuid, WidgetId), String> = names
-        .iter()
-        .map(|(id, name)| ((current_view_id, *id), name.clone()))
-        .collect();
-
-    // Map from sub-view UUID -> field name in this view's struct (for cross-view state writes).
-    let mut view_field_names: HashMap<Uuid, String> = HashMap::new();
-    for vr in view_refs {
-        view_field_names.insert(vr.referenced_view_id, vr.field_name.clone());
-        for (i, &eid) in vr.extra_view_ids.iter().enumerate() {
-            if let Some((ef, _, _)) = vr.extra_views.get(i) {
-                view_field_names.insert(eid, ef.clone());
-            }
-        }
-    }
-    let known_view_ids: HashSet<Uuid> = view_names
-        .keys()
-        .copied()
-        .chain(std::iter::once(current_view_id))
-        .collect();
-    let callable_ids = callable_flow_ids(all_flows);
-    let validation_context = SemanticValidationContext {
-        callable_flow_ids: &callable_ids,
-        known_view_ids: Some(&known_view_ids),
-    };
-    let view_reference_selection_index =
-        build_view_reference_selection_index(current_view_id, view_refs);
-
+pub fn generate_update(b: &mut CodeBuilder, code: &ViewCode<'_>) {
     b.line("pub fn update(&mut self, message: Message) -> Task<Message> {");
     b.increase_indent();
     b.line("match message {");
     b.increase_indent();
 
-    if uses_native_frame {
+    let mut any = code.uses_native_frame;
+    if code.uses_native_frame {
         b.line("Message::Frame(action) => {");
         b.increase_indent();
         b.line("return self.frame.update(action, Message::Frame);");
         b.decrease_indent();
         b.line("}");
     }
-
-    if let Some(title_bar) = title_bar {
-        b.line(&format!(
-            "Message::{}(message) => {{",
-            title_bar.message_variant()
-        ));
-        b.increase_indent();
-        b.line(&format!(
-            "return self.{}.update(message).map(Message::{});",
-            title_bar.field_name,
-            title_bar.message_variant()
-        ));
-        b.decrease_indent();
-        b.line("}");
+    for held in code.held() {
+        any = true;
+        let arrives = format!("Message::{}", held.variant);
+        generate_held_arm(b, code, held, &arrives, &arrives);
     }
 
-    let has_variants = generate_match_arms(
-        b,
-        root,
-        names,
-        type_system,
-        current_view_id,
-        view_names,
-        &all_names,
-        &view_field_names,
-        all_flows,
-        view_reference_index,
-        &view_reference_selection_index,
-        is_main,
-        callable_method_names,
-    );
-
-    // Timer / KeyCombo flow match arms
-    let mut has_sub_variants = false;
-    for flow in flows {
-        if !flow.enabled {
-            continue;
+    crate::schema::each_widget(code.root(), &mut |widget| {
+        for event in parts::events(widget, code.names(), code.types()) {
+            any = true;
+            let calls: Vec<_> = code
+                .logic
+                .on_event(code.view.id, widget.id, event.name)
+                .filter(|method| method.owner == code.view.id)
+                .map(Method::call)
+                .collect();
+            write_arm(b, &event, &calls.join("\n"));
         }
-        match &flow.trigger {
-            FlowTrigger::Timer { .. } | FlowTrigger::KeyCombo { .. } => {
-                has_sub_variants = true;
-                b.line(&format!("Message::{} => {{", sub_variant_name(&flow.name)));
-                b.increase_indent();
-                match validate_and_lower_flow_graph_with_view_refs(
-                    flow,
-                    &validation_context,
-                    view_reference_index,
-                ) {
-                    Ok(lowered) => super::action_codegen::generate_action_graph_body(
-                        b,
-                        &lowered,
-                        current_view_id,
-                        view_names,
-                        &all_names,
-                        &view_field_names,
-                        &view_reference_selection_index,
-                        is_main,
-                        0,
-                        callable_method_names,
-                    ),
-                    Err(diags) => emit_semantic_diagnostics_as_comments(b, &diags),
-                }
-                b.decrease_indent();
-                b.line("}");
-            }
-            _ => {}
+    });
+
+    for (flow, name) in code.signals() {
+        any = true;
+        match code.logic.of_flow(flow.id).filter(|method| !method.is_empty()) {
+            Some(method) => b.line(&format!("Message::{name} => self.{}", method.call().replace(';', ","))),
+            None => b.line(&format!("Message::{name} => {{}}")),
         }
     }
 
-    if !view_refs.is_empty() {
-        b.line("Message::ViewMessages(view_msg) => match view_msg {");
+    if !code.refs().is_empty() {
+        any = true;
+        b.line("Message::ViewMessages(message) => match message {");
         b.increase_indent();
-        for vr in view_refs {
-            let pascal = vr.msg_variant();
-            b.line(&format!("ViewMessages::{}(msg) => {{", pascal));
-            b.increase_indent();
-            // Intercept bubbled app-view navigation from sub-views (main only).
-            if is_main && bubbled_navigation_subviews.contains(&vr.referenced_view_id) {
-                b.line(&format!(
-                    "if let {}::Message::NavigateTo(v) = &msg {{",
-                    vr.module_name
-                ));
-                b.increase_indent();
-                b.line("self.current_view = *v;");
-                b.line("return Task::none();");
-                b.decrease_indent();
-                b.line("}");
-            }
-            // Intercept original trigger messages from sub-view to apply cross-parent state changes.
-            if is_main {
-                if let Some(intercepts) = sub_view_intercepts.get(&vr.referenced_view_id) {
-                    for ci in intercepts {
-                        b.line(&format!(
-                            "if let {}::Message::{} = &msg {{",
-                            vr.module_name, ci.variant_pattern
-                        ));
-                        b.increase_indent();
-                        for assignment in &ci.assignments {
-                            b.line(assignment);
-                        }
-                        b.decrease_indent();
-                        b.line("}");
-                    }
-                }
-            }
-            b.line(&format!(
-                "return self.{}.update(msg).map(|m| Message::ViewMessages(ViewMessages::{}(m)));",
-                vr.field_name, pascal
-            ));
-            b.decrease_indent();
-            b.line("},");
-            // Arms for extra views in multi-view groups
-            for (i, (ef, em, _)) in vr.extra_views.iter().enumerate() {
-                let ep = to_pascal_case(ef);
-                let extra_view_id = vr.extra_view_ids.get(i).copied();
-                b.line(&format!("ViewMessages::{}(msg) => {{", ep));
-                b.increase_indent();
-                if extra_view_id.is_some_and(|view_id| {
-                    is_main && bubbled_navigation_subviews.contains(&view_id)
-                }) {
-                    b.line(&format!("if let {}::Message::NavigateTo(v) = &msg {{", em));
-                    b.increase_indent();
-                    b.line("self.current_view = *v;");
-                    b.line("return Task::none();");
-                    b.decrease_indent();
-                    b.line("}");
-                }
-                // Intercept original trigger messages from extra views.
-                if is_main {
-                    if let Some(eid) = extra_view_id {
-                        if let Some(intercepts) = sub_view_intercepts.get(&eid) {
-                            for ci in intercepts {
-                                b.line(&format!(
-                                    "if let {}::Message::{} = &msg {{",
-                                    em, ci.variant_pattern
-                                ));
-                                b.increase_indent();
-                                for assignment in &ci.assignments {
-                                    b.line(assignment);
-                                }
-                                b.decrease_indent();
-                                b.line("}");
-                            }
-                        }
-                    }
-                }
-                b.line(&format!(
-                    "return self.{}.update(msg).map(|m| Message::ViewMessages(ViewMessages::{}(m)));",
-                    ef, ep
-                ));
-                b.decrease_indent();
-                b.line("},");
-            }
+        for (_, held) in code.refs().iter().flat_map(ViewRefInfo::held) {
+            let sends = format!("|message| Message::ViewMessages(ViewMessages::{}(message))", held.variant);
+            generate_held_arm(b, code, &held, &format!("ViewMessages::{}", held.variant), &sends);
         }
         b.decrease_indent();
         b.line("},");
     }
-
-    // Non-main views: handle NavigateTo only when app-view navigation bubbles to main.
-    if !is_main && emits_bubbled_navigation_message {
-        b.line("Message::NavigateTo(_) => {}");
-    }
-
-    if !has_variants
-        && !has_sub_variants
-        && view_refs.is_empty()
-        && !emits_bubbled_navigation_message
-    {
+    if !any {
         b.line("Message::Noop => {}");
     }
 
@@ -1389,100 +752,135 @@ pub fn generate_update(
     b.line("}");
 }
 
-/// Writes an arm for everything the widgets report. Returns whether there was
-/// anything.
-fn generate_match_arms(
+/// Hands a message to the view it is for, and then does what the flows here
+/// have to say about it.
+fn generate_held_arm(
     b: &mut CodeBuilder,
-    root: &Widget,
-    names: &HashMap<WidgetId, String>,
-    type_system: &TypeSystem,
-    current_view_id: Uuid,
-    view_names: &HashMap<Uuid, String>,
-    all_names: &HashMap<(Uuid, WidgetId), String>,
-    view_field_names: &HashMap<Uuid, String>,
-    all_flows: &[&AppFlow],
-    view_reference_index: Option<&ViewReferenceIndex>,
-    view_reference_selection_index: &ViewReferenceSelectionIndex,
-    is_main: bool,
-    callable_method_names: &HashMap<Uuid, String>,
-) -> bool {
-    let known_view_ids: HashSet<Uuid> =
-        view_names.keys().copied().chain(std::iter::once(current_view_id)).collect();
-    let mut emitted = false;
+    code: &ViewCode<'_>,
+    held: &HeldView,
+    arrives: &str,
+    sends: &str,
+) {
+    let arms = match code.view.is_main {
+        true => reported_arms(code, &held.field_name),
+        false => Vec::new(),
+    };
+    let update = format!("self.{}.update(message).map({sends})", held.field_name);
 
-    crate::schema::each_widget(root, &mut |widget| {
-        for event in parts::events(widget, names, type_system) {
-            emitted = true;
-            let lowered = find_flow_graphs(
-                all_flows,
-                current_view_id,
-                widget.id,
-                event.name,
-                Some(&known_view_ids),
-                view_reference_index,
-            );
-            let mut body = CodeBuilder::new();
-            emit_lowered_action_graphs(
-                &mut body,
-                &lowered,
-                current_view_id,
-                view_names,
-                all_names,
-                view_field_names,
-                view_reference_selection_index,
-                is_main,
-                callable_method_names,
-            );
-            write_arm(b, &event, &body.build());
+    b.line(&format!("{arrives}(message) => {{"));
+    b.increase_indent();
+    if arms.is_empty() {
+        b.line(&format!("return {update};"));
+    } else {
+        b.line("let reported = message.clone();");
+        b.line(&format!("let task = {update};"));
+        b.line("match reported {");
+        b.increase_indent();
+        for line in arms.iter().flat_map(|arm| arm.lines()) {
+            b.line(line);
         }
-    });
-    emitted
+        // A view may report nothing else.
+        b.line("#[allow(unreachable_patterns)]");
+        b.line("_ => {}");
+        b.decrease_indent();
+        b.line("}");
+        b.line("return task;");
+    }
+    b.decrease_indent();
+    b.line("}");
+}
+
+/// What the application's own flows do about what is reported by the views in
+/// one of its fields.
+fn reported_arms(code: &ViewCode<'_>, field: &str) -> Vec<String> {
+    let project = code.project;
+    let mut arms = Vec::new();
+    for view in project.views.values() {
+        let inside = project.is_shown(view.id) && project.branch(view.id) == Some(field);
+        if !inside {
+            continue;
+        }
+        crate::schema::each_widget(view.hierarchy.root(), &mut |widget| {
+            for event in parts::events(widget, &project.names[&view.id], project.types) {
+                let calls: Vec<_> = code
+                    .logic
+                    .on_event(view.id, widget.id, event.name)
+                    .filter(|method| method.owner == code.view.id)
+                    .map(Method::call)
+                    .collect();
+                if calls.is_empty() {
+                    continue;
+                }
+                let mut lines = Vec::new();
+                let calls = calls.iter().map(|call| format!("self.{call}")).collect::<Vec<_>>();
+                // What the flows ask about was found out by the view, for
+                // itself.
+                lines.extend(event.guard.iter().flat_map(|guard| {
+                    let found = format!("let {guard} ");
+                    event.store.iter().filter(move |line| line.starts_with(&found)).cloned()
+                }));
+                lines.extend(flow_lines(&event, &calls.join("\n"), &project.places[&view.id].path));
+                let body = lines.join("\n    ");
+                let pattern = project.reported(view.id, &event.pattern(&body));
+                arms.push(format!("{pattern} => {{\n    {body}\n}}"));
+            }
+        });
+    }
+    arms
+}
+
+/// The calls to flows, once what they are given is at hand. `path` is where
+/// the widget's view is.
+fn flow_lines(event: &WidgetEvent, calls: &str, path: &str) -> Vec<String> {
+    let taken = event
+        .carries
+        .iter()
+        .filter(|carried| carried.from != carried.name && parts::mentions(calls, carried.name))
+        .map(|carried| {
+            let from = crate::logic::flows::in_view(&carried.from, path);
+            format!("let {} = {from};", carried.name)
+        });
+    let lines = taken.chain(calls.lines().map(str::to_string));
+    match &event.guard {
+        Some(guard) => std::iter::once(format!("if {guard} {{"))
+            .chain(lines.map(|line| format!("    {line}")))
+            .chain(std::iter::once("}".to_string()))
+            .collect(),
+        None => lines.collect(),
+    }
+}
+
+/// What an event stores. What a flow uses afterwards cannot be moved into the
+/// state.
+pub fn stored(store: &[String], event: &WidgetEvent, calls: &str) -> Vec<String> {
+    let kept = |statement: &String| {
+        event
+            .carries
+            .iter()
+            .filter(|carried| !["bool", "f32", "usize"].contains(&carried.ty.as_str()))
+            .filter(|carried| parts::mentions(calls, carried.name))
+            .fold(statement.clone(), |statement, carried| {
+                let (name, end) = (carried.name, format!("= {};", carried.name));
+                let wrapped = format!("Some({name})");
+                statement
+                    .replace(&end, &format!("= {name}.clone();"))
+                    .replace(&wrapped, &format!("Some({name}.clone())"))
+            })
+    };
+    store.iter().map(kept).collect()
 }
 
 /// Writes the arm of one event: what it stores, then what the flows do.
-fn write_arm(b: &mut CodeBuilder, event: &parts::WidgetEvent, flows: &str) {
-    let mut lines: Vec<String> = event
-        .store
-        .iter()
-        .map(|statement| {
-            // What a flow uses afterwards cannot be moved into the state.
-            event
-                .carries
-                .iter()
-                .filter(|carried| !["bool", "f32", "usize"].contains(&carried.ty.as_str()))
-                .filter(|carried| parts::mentions(flows, carried.name))
-                .fold(statement.clone(), |statement, carried| {
-                    let (name, end) = (carried.name, format!("= {};", carried.name));
-                    let wrapped = format!("Some({name})");
-                    statement
-                        .replace(&end, &format!("= {name}.clone();"))
-                        .replace(&wrapped, &format!("Some({name}.clone())"))
-                })
-        })
-        .collect();
-
-    if !flows.trim().is_empty() {
-        let taken = event.carries.iter().filter(|carried| {
-            carried.from != carried.name && parts::mentions(flows, carried.name)
-        });
-        let taken = taken.map(|carried| format!("let {} = {};", carried.name, carried.from));
-        match &event.guard {
-            Some(guard) => {
-                lines.push(format!("if {guard} {{"));
-                lines.extend(taken.map(|line| format!("    {line}")));
-                lines.extend(flows.lines().map(|line| format!("    {line}")));
-                lines.push("}".to_string());
-            }
-            None => {
-                lines.extend(taken);
-                lines.extend(flows.lines().map(str::to_string));
-            }
-        }
-    } else {
+fn write_arm(b: &mut CodeBuilder, event: &WidgetEvent, calls: &str) {
+    let mut lines = stored(&event.store, event, calls);
+    if calls.is_empty() {
         // Nothing asks whether the text changed.
         lines.retain(|line| {
             event.guard.as_ref().is_none_or(|guard| !line.starts_with(&format!("let {guard} ")))
         });
+    } else {
+        let calls: Vec<_> = calls.lines().map(|call| format!("self.{call}")).collect();
+        lines.extend(flow_lines(event, &calls.join("\n"), ""));
     }
 
     let pattern = event.pattern(&lines.join("\n"));
@@ -1497,459 +895,4 @@ fn write_arm(b: &mut CodeBuilder, event: &parts::WidgetEvent, flows: &str) {
     }
     b.decrease_indent();
     b.line("}");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use iced::Point;
-
-    use crate::action_system::flow::WidgetEventRow;
-    use crate::action_system::graph::{ActionEdge, ActionGraph, ActionNodeData};
-    use crate::action_system::node_kinds::{ActionValue, NavigateTarget, ValueSource};
-    use crate::action_system::semantic::{
-        SemanticValidationContext, validate_and_lower_flow_graph,
-    };
-    use crate::action_system::state_ref::{ActionValueType, StateFieldRef, StateRefSource};
-
-    fn custom_target(view_id: Uuid, field_id: Uuid, field_name: &str) -> StateFieldRef {
-        StateFieldRef {
-            view_id,
-            source: StateRefSource::Custom {
-                field_id,
-                field_name: field_name.to_string(),
-            },
-            field_type: ActionValueType::String,
-            display_name: field_name.to_string(),
-        }
-    }
-
-    fn widget_target(
-        view_id: Uuid,
-        widget_id: WidgetId,
-        field_suffix: &str,
-        field_type: ActionValueType,
-    ) -> StateFieldRef {
-        StateFieldRef {
-            view_id,
-            source: StateRefSource::Widget {
-                widget_id,
-                field_suffix: field_suffix.to_string(),
-            },
-            field_type,
-            display_name: field_suffix.to_string(),
-        }
-    }
-
-    fn flow_in(node: &ActionNodeData) -> u64 {
-        node.cached_ports_in
-            .iter()
-            .find(|p| p.label == "flow_in")
-            .expect("flow_in")
-            .id
-            .0
-    }
-
-    fn trigger_flow_out(flow: &AppFlow) -> u64 {
-        flow.graph
-            .nodes
-            .iter()
-            .find(|n| n.is_trigger())
-            .and_then(|n| n.cached_ports_out.iter().find(|p| p.label == "flow_out"))
-            .expect("trigger flow_out")
-            .id
-            .0
-    }
-
-    fn button_widget(button_id: WidgetId) -> Widget {
-        let mut button = Widget::new(WidgetType::Button, button_id);
-        button.properties.button_on_press_enabled = true;
-        button
-    }
-
-    #[test]
-    fn find_flow_graphs_skips_disabled_flows() {
-        let view_id = Uuid::new_v4();
-        let widget_id = WidgetId(12);
-        let enabled_row = WidgetEventRow {
-            id: Uuid::new_v4(),
-            event_type: "on_press".to_string(),
-            target: Some((view_id, widget_id.0)),
-        };
-        let disabled_row = WidgetEventRow {
-            id: Uuid::new_v4(),
-            event_type: "on_press".to_string(),
-            target: Some((view_id, widget_id.0)),
-        };
-
-        let mut enabled = AppFlow::new(
-            "enabled".to_string(),
-            FlowTrigger::WidgetEvent {
-                rows: vec![enabled_row.clone()],
-            },
-        );
-        enabled.enabled = true;
-        enabled.sync_trigger_topology();
-
-        let mut disabled = AppFlow::new(
-            "disabled".to_string(),
-            FlowTrigger::WidgetEvent {
-                rows: vec![disabled_row],
-            },
-        );
-        disabled.enabled = false;
-        disabled.sync_trigger_topology();
-
-        let all_flows: Vec<&AppFlow> = vec![&enabled, &disabled];
-        let matches = find_flow_graphs(&all_flows, view_id, widget_id, "on_press", None, None);
-        let expected_slot =
-            crate::action_system::graph::ActionNodeData::widget_event_row_slot(&[enabled_row], 0);
-        assert_eq!(matches.flows.len(), 1);
-        assert_eq!(matches.flows[0].trigger_slot, expected_slot);
-    }
-
-    #[test]
-    fn find_flow_graphs_reports_invalid_flows_in_diagnostics() {
-        let view_id = Uuid::new_v4();
-        let widget_id = WidgetId(7);
-        let row = WidgetEventRow {
-            id: Uuid::new_v4(),
-            event_type: "on_press".to_string(),
-            target: Some((view_id, widget_id.0)),
-        };
-        let mut flow = AppFlow::new(
-            "broken".to_string(),
-            FlowTrigger::WidgetEvent { rows: vec![row] },
-        );
-        flow.sync_trigger_topology();
-        let set_state = ActionNodeData::new(
-            2,
-            ActionNodeKind::StateMutation {
-                assignments: vec![crate::action_system::node_kinds::StateAssignment {
-                    target: None,
-                    value_source: ValueSource::Literal(ActionValue::String(String::new())),
-                }],
-            },
-            Point::new(280.0, 120.0),
-        );
-        let to_port = set_state
-            .cached_ports_in
-            .iter()
-            .find(|p| p.label == "flow_in")
-            .expect("flow_in")
-            .id
-            .0;
-        flow.graph.nodes.push(set_state);
-        flow.graph.z_order.push(2);
-        flow.graph.next_id = 3;
-        flow.graph.edges.push(ActionEdge {
-            from_node: 1,
-            from_port: 1001,
-            to_node: 2,
-            to_port,
-        });
-
-        let all_flows: Vec<&AppFlow> = vec![&flow];
-        let lowered = find_flow_graphs(&all_flows, view_id, widget_id, "on_press", None, None);
-        assert!(lowered.flows.is_empty());
-        assert!(!lowered.diagnostics.is_empty());
-    }
-
-    #[test]
-    fn view_requires_bubbled_navigation_message_detects_app_view_navigation() {
-        let source_view_id = Uuid::new_v4();
-        let destination_view_id = Uuid::new_v4();
-        let button_id = WidgetId(12);
-        let row = WidgetEventRow {
-            id: Uuid::new_v4(),
-            event_type: "on_press".to_string(),
-            target: Some((source_view_id, button_id.0)),
-        };
-
-        let mut flow = AppFlow::new(
-            "app_nav".to_string(),
-            FlowTrigger::WidgetEvent {
-                rows: vec![row.clone()],
-            },
-        );
-        let navigate = ActionNodeData::new(
-            2,
-            ActionNodeKind::NavigateToView {
-                targets: vec![Some(NavigateTarget::AppView {
-                    view_id: destination_view_id,
-                })],
-            },
-            Point::new(260.0, 120.0),
-        );
-        flow.graph.nodes.push(navigate.clone());
-        flow.graph.z_order.push(2);
-        flow.graph.next_id = 3;
-        assert!(
-            flow.graph
-                .connect_ports(1, trigger_flow_out(&flow), 2, flow_in(&navigate),)
-        );
-
-        let all_flows: Vec<&AppFlow> = vec![&flow];
-        let known_view_ids = HashSet::from([source_view_id, destination_view_id]);
-        assert!(view_requires_bubbled_navigation_message(
-            source_view_id,
-            &all_flows,
-            &known_view_ids,
-            None,
-        ));
-    }
-
-    #[test]
-    fn view_requires_bubbled_navigation_message_ignores_parent_view_reference_navigation() {
-        let parent_view_id = Uuid::new_v4();
-        let source_view_id = Uuid::new_v4();
-        let destination_view_id = Uuid::new_v4();
-        let button_id = WidgetId(12);
-        let row = WidgetEventRow {
-            id: Uuid::new_v4(),
-            event_type: "on_press".to_string(),
-            target: Some((source_view_id, button_id.0)),
-        };
-
-        let mut flow = AppFlow::new(
-            "view_ref_nav".to_string(),
-            FlowTrigger::WidgetEvent {
-                rows: vec![row.clone()],
-            },
-        );
-        let navigate = ActionNodeData::new(
-            2,
-            ActionNodeKind::NavigateToView {
-                targets: vec![Some(NavigateTarget::ViewReference {
-                    owner_view_id: parent_view_id,
-                    widget_id: WidgetId(77),
-                    target_view_id: destination_view_id,
-                })],
-            },
-            Point::new(260.0, 120.0),
-        );
-        flow.graph.nodes.push(navigate.clone());
-        flow.graph.z_order.push(2);
-        flow.graph.next_id = 3;
-        assert!(
-            flow.graph
-                .connect_ports(1, trigger_flow_out(&flow), 2, flow_in(&navigate),)
-        );
-
-        let all_flows: Vec<&AppFlow> = vec![&flow];
-        let known_view_ids = HashSet::from([parent_view_id, source_view_id, destination_view_id]);
-        assert!(!view_requires_bubbled_navigation_message(
-            source_view_id,
-            &all_flows,
-            &known_view_ids,
-            None,
-        ));
-    }
-
-    #[test]
-    fn generate_message_enum_omits_navigate_to_when_view_only_changes_parent_view_reference() {
-        let button_id = WidgetId(12);
-        let root = button_widget(button_id);
-        let names = HashMap::from([(button_id, "button".to_string())]);
-        let mut b = CodeBuilder::new();
-
-        generate_message_enum(
-            &mut b,
-            &root,
-            &names,
-            &TypeSystem::default(),
-            &[],
-            &[],
-            false,
-            false,
-            false,
-            None,
-        );
-
-        let code = b.build();
-        assert!(code.contains("ButtonPressed,"));
-        assert!(!code.contains("NavigateTo(View),"));
-    }
-
-    #[test]
-    fn collect_reachable_state_mutations_includes_all_fanout_successors_in_order() {
-        let view_id = Uuid::new_v4();
-        let field_id = Uuid::new_v4();
-        let target = custom_target(view_id, field_id, "result");
-
-        let mut graph = ActionGraph::new_with_trigger("on_press");
-        let first = ActionNodeData::new(
-            2,
-            ActionNodeKind::StateMutation {
-                assignments: vec![crate::action_system::node_kinds::StateAssignment {
-                    target: Some(target.clone()),
-                    value_source: ValueSource::Literal(ActionValue::String("first".to_string())),
-                }],
-            },
-            Point::new(260.0, 120.0),
-        );
-        let second = ActionNodeData::new(
-            3,
-            ActionNodeKind::StateMutation {
-                assignments: vec![crate::action_system::node_kinds::StateAssignment {
-                    target: Some(target),
-                    value_source: ValueSource::Literal(ActionValue::String("second".to_string())),
-                }],
-            },
-            Point::new(380.0, 120.0),
-        );
-        let first_in = flow_in(&first);
-        let second_in = flow_in(&second);
-
-        graph.nodes.extend([first, second]);
-        graph.z_order.extend([2, 3]);
-        graph.next_id = 4;
-
-        let trigger_flow_out = graph
-            .nodes
-            .iter()
-            .find(|n| n.is_trigger())
-            .and_then(|n| n.cached_ports_out.iter().find(|p| p.label == "flow_out"))
-            .expect("trigger flow_out")
-            .id
-            .0;
-        assert!(graph.connect_ports(1, trigger_flow_out, 2, first_in));
-        assert!(graph.connect_ports(1, trigger_flow_out, 3, second_in));
-
-        let callable = HashSet::new();
-        let known_views = HashSet::from([view_id]);
-        let mut flow = AppFlow::new("flow".to_string(), FlowTrigger::Callable);
-        flow.graph = graph;
-        let context = SemanticValidationContext {
-            callable_flow_ids: &callable,
-            known_view_ids: Some(&known_views),
-        };
-        let lowered = validate_and_lower_flow_graph(&flow, &context).expect("lowered graph");
-
-        let assignments = collect_reachable_state_mutations(
-            &lowered,
-            lowered.trigger_node_id(),
-            0,
-            view_id,
-            &HashMap::new(),
-            &ViewReferenceSelectionIndex::new(),
-            0,
-        );
-        assert_eq!(
-            assignments,
-            vec![
-                "self.result = String::from(\"first\");".to_string(),
-                "self.result = String::from(\"second\");".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn collect_reachable_state_mutations_includes_parent_view_reference_navigation() {
-        let parent_view_id = Uuid::new_v4();
-        let primary_view_id = Uuid::new_v4();
-        let secondary_view_id = Uuid::new_v4();
-        let view_ref_widget_id = WidgetId(77);
-        let mut flow = AppFlow::new("flow".to_string(), FlowTrigger::Callable);
-        let navigate = ActionNodeData::new(
-            2,
-            ActionNodeKind::NavigateToView {
-                targets: vec![Some(NavigateTarget::ViewReference {
-                    owner_view_id: parent_view_id,
-                    widget_id: view_ref_widget_id,
-                    target_view_id: secondary_view_id,
-                })],
-            },
-            Point::new(260.0, 120.0),
-        );
-        flow.graph.nodes.push(navigate.clone());
-        flow.graph.z_order.push(2);
-        flow.graph.next_id = 3;
-        assert!(
-            flow.graph
-                .connect_ports(1, trigger_flow_out(&flow), 2, flow_in(&navigate),)
-        );
-
-        let callable = HashSet::new();
-        let known_views = HashSet::from([parent_view_id, primary_view_id, secondary_view_id]);
-        let context = SemanticValidationContext {
-            callable_flow_ids: &callable,
-            known_view_ids: Some(&known_views),
-        };
-        let lowered = validate_and_lower_flow_graph(&flow, &context).expect("lowered graph");
-
-        let mut selection_index = ViewReferenceSelectionIndex::new();
-        selection_index.insert(
-            (parent_view_id, view_ref_widget_id),
-            ViewReferenceSelectionCodegen {
-                field_name: "main_pane".to_string(),
-                selection_type: "MainPaneSelection".to_string(),
-                variants_by_view: HashMap::from([
-                    (primary_view_id, "Primary".to_string()),
-                    (secondary_view_id, "Secondary".to_string()),
-                ]),
-            },
-        );
-        let assignments = collect_reachable_state_mutations(
-            &lowered,
-            lowered.trigger_node_id(),
-            0,
-            parent_view_id,
-            &HashMap::new(),
-            &selection_index,
-            0,
-        );
-        assert_eq!(
-            assignments,
-            vec!["self.main_pane_selection = MainPaneSelection::Secondary;".to_string()]
-        );
-    }
-
-    #[test]
-    fn collect_reachable_state_mutations_uses_parent_widget_names_for_widget_targets() {
-        let parent_view_id = Uuid::new_v4();
-        let overlay_id = WidgetId(4);
-        let target = widget_target(parent_view_id, overlay_id, "_open", ActionValueType::Bool);
-        let mut flow = AppFlow::new("flow".to_string(), FlowTrigger::Callable);
-        let state_mutation = ActionNodeData::new(
-            2,
-            ActionNodeKind::StateMutation {
-                assignments: vec![crate::action_system::node_kinds::StateAssignment {
-                    target: Some(target),
-                    value_source: ValueSource::Literal(ActionValue::Bool(false)),
-                }],
-            },
-            Point::new(260.0, 120.0),
-        );
-        flow.graph.nodes.push(state_mutation.clone());
-        flow.graph.z_order.push(2);
-        flow.graph.next_id = 3;
-        assert!(
-            flow.graph
-                .connect_ports(1, trigger_flow_out(&flow), 2, flow_in(&state_mutation),)
-        );
-
-        let callable = HashSet::new();
-        let known_views = HashSet::from([parent_view_id]);
-        let context = SemanticValidationContext {
-            callable_flow_ids: &callable,
-            known_view_ids: Some(&known_views),
-        };
-        let lowered = validate_and_lower_flow_graph(&flow, &context).expect("lowered graph");
-
-        let assignments = collect_reachable_state_mutations(
-            &lowered,
-            lowered.trigger_node_id(),
-            0,
-            parent_view_id,
-            &HashMap::from([(overlay_id, "genericoverlay".to_string())]),
-            &ViewReferenceSelectionIndex::new(),
-            0,
-        );
-
-        assert_eq!(
-            assignments,
-            vec!["self.genericoverlay_open = false;".to_string()]
-        );
-    }
 }

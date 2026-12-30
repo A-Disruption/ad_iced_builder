@@ -12,14 +12,11 @@ pub mod builtin;
 pub mod from_struct;
 pub mod own;
 
-use iced::{Length, Point};
+use iced::Length;
 use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
-use crate::action_system::flow::{AppFlow, FlowTrigger, WidgetEventRow};
-use crate::action_system::flow_model::PortDef;
-use crate::action_system::graph::ActionNodeData;
-use crate::action_system::node_kinds::{ActionNodeKind, NavigateTarget};
+use crate::action_system::flow::{AppFlow, Destination, EventRow, NodeKind, TRIGGER, Trigger};
 use crate::code_gen_version_two::builder::to_snake_case;
 use crate::data_structures::types::type_implementations::ContainerSizingMode;
 use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
@@ -453,56 +450,15 @@ fn switch_pages(
     buttons: &[WidgetId],
     pages: &[Uuid],
 ) -> AppFlow {
-    let rows = loop {
-        let rows: Vec<_> = buttons
-            .iter()
-            .map(|button| WidgetEventRow {
-                target: Some((frame, button.0)),
-                ..WidgetEventRow::new()
-            })
-            .collect();
-        // A row's port is numbered from the end of its ID, and two that came
-        // out the same would both show one page.
-        let ports: HashSet<_> = rows.iter().map(|row| row.id.as_u128() & 0xFFF).collect();
-        if ports.len() == rows.len() {
-            break rows;
-        }
-    };
-
-    let mut flow = AppFlow::new("Switch pages".to_string(), FlowTrigger::WidgetEvent { rows });
-    flow.sync_trigger_topology();
-
-    let show = ActionNodeData::new(
-        2,
-        ActionNodeKind::NavigateToView {
-            targets: pages
-                .iter()
-                .map(|page| {
-                    Some(NavigateTarget::ViewReference {
-                        owner_view_id: frame,
-                        widget_id: switcher,
-                        target_view_id: *page,
-                    })
-                })
-                .collect(),
-        },
-        Point::new(520.0, 80.0),
-    );
-
-    let ports = |ports: &[PortDef]| -> Vec<u64> {
-        ports.iter().map(|port| port.id.0).collect()
-    };
-    let from = ports(&flow.graph.nodes[0].cached_ports_out);
-    let to = ports(&show.cached_ports_in);
-
-    flow.graph.nodes.push(show);
-    flow.graph.z_order.push(2);
-    flow.graph.next_id = 3;
-    for (from, to) in from.into_iter().zip(to) {
-        let connected = flow.graph.connect_ports(1, from, 2, to);
-        debug_assert!(connected);
+    let rows = buttons
+        .iter()
+        .map(|button| EventRow { widget: Some((frame, *button)), ..EventRow::default() })
+        .collect();
+    let mut flow = AppFlow::new("Switch pages", Trigger::Events(rows));
+    for (way, page) in pages.iter().enumerate() {
+        let shows = Destination::Switcher { view: frame, widget: switcher, page: *page };
+        flow.then(TRIGGER, way, NodeKind::GoTo(Some(shows)));
     }
-
     flow
 }
 
@@ -582,7 +538,7 @@ mod tests {
         let flow = insert_shell(&mut views, &mut selected, &builtin::shell(), None);
         assert_eq!(views.len(), 3);
         assert!(views[&selected].is_main && !views[&first].is_main);
-        assert_eq!(flow.expect("two pages to switch").graph.edges.len(), 2);
+        assert_eq!(flow.expect("two pages to switch").wires.len(), 2);
 
         // Shown already, so a second frame leaves them alone.
         let again = insert_shell(&mut views, &mut selected, &builtin::shell(), None);

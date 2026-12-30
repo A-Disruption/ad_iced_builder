@@ -51,7 +51,7 @@ fn enum_variant_pattern(enum_name: &str, variant: &EnumVariant) -> String {
     }
 }
 
-fn enum_variant_constructor(
+pub(crate) fn enum_variant_constructor(
     variant: &EnumVariant,
     prefix: &str,
     type_system: &TypeSystem,

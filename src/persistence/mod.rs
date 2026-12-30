@@ -34,7 +34,7 @@ pub struct ProjectData {
     pub app_name: String,
 
     /// App-level flows (not per-view).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::action_system::flow::saved")]
     pub flows: Vec<AppFlow>,
 
     /// All views, keyed by their UUID.
@@ -309,37 +309,18 @@ mod tests {
     }
 
     #[test]
-    fn test_roundtrip_action_graph() {
-        use crate::action_system::graph::{ActionEdge, ActionGraph, ActionNodeData};
-        use crate::action_system::node_kinds::{ActionNodeKind, ActionValue, ValueSource};
-        use iced::Point;
+    fn flows_are_saved_and_old_ones_left_out() {
+        use crate::action_system::flow::{Change, NodeKind, TRIGGER, Trigger};
 
-        let mut graph = ActionGraph::new_with_trigger("on_press");
-        let node = ActionNodeData::new(
-            2,
-            ActionNodeKind::SetState {
-                target: None,
-                value_source: ValueSource::Literal(ActionValue::Bool(true)),
-            },
-            Point::new(300.0, 100.0),
-        );
-        graph.nodes.push(node);
-        graph.edges.push(ActionEdge {
-            from_node: 1,
-            from_port: 1000 + 1,
-            to_node: 2,
-            to_port: 2000,
-        });
-        graph.next_id = 3;
+        let mut flow = AppFlow::new("Save", Trigger::Start);
+        flow.then(TRIGGER, 0, NodeKind::Set(vec![Change::default()]));
+        let mut data = ProjectData::new("Test");
+        data.flows = vec![flow.clone()];
+        let mut json = serde_json::to_value(&data).unwrap();
+        let old = json!({ "id": Uuid::new_v4(), "name": "old", "trigger": "Callable", "graph": {} });
+        json["flows"].as_array_mut().unwrap().insert(0, old);
 
-        let json = serde_json::to_string(&graph).unwrap();
-        let mut loaded: ActionGraph = serde_json::from_str(&json).unwrap();
-        for n in &mut loaded.nodes {
-            n.rebuild_ports();
-        }
-        assert_eq!(graph.nodes.len(), loaded.nodes.len());
-        assert_eq!(graph.edges.len(), loaded.edges.len());
-        assert_eq!(loaded.nodes[0].kind, graph.nodes[0].kind);
+        assert_eq!(deserialize_project(&json.to_string()).unwrap().flows, [flow]);
     }
 
     #[test]

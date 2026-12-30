@@ -16,7 +16,6 @@ mod icon;
 mod icon_lucide;
 mod logic;
 mod persistence;
-mod preview_runtime;
 mod schema;
 mod styles;
 mod templates;
@@ -149,23 +148,19 @@ struct AdUiBuilder {
     /// the Visualizer window.
     panes: iced::widget::pane_grid::State<views::editor_panes::PaneKind>,
 
-    #[cfg(feature = "action_editor")]
-    action_editor: views::action_editor::ActionEditorState,
 
     /// App-level flows (moved out of AppView — flows are not view-specific).
     flows: Vec<AppFlow>,
 
     /// Which flow the action editor shows, and its right-click palette.
-    #[cfg(not(feature = "action_editor"))]
-    action_editor: action_system::node_graph::EditorState,
+    flow_editor: action_system::editor::Editor,
 
     /// The choices the node bodies offer -- state fields, views, flows.
     ///
     /// Held rather than built in `view` because the editor borrows it, and a
     /// local would not outlive the frame. Refreshed by `regenerate_code`,
     /// which already runs on every change that can move these.
-    #[cfg(not(feature = "action_editor"))]
-    node_context: action_system::node_body::NodeContext,
+    flow_choices: action_system::node_body::Choices,
 
     /// The project while it is being used in the preview.
     run: logic::Run,
@@ -239,10 +234,7 @@ enum ViewMessage {
     Preview(preview::Message),
     WindowSettings(settings_views::window_settings::Message),
     /// The action editor reported an edit.
-    #[cfg(not(feature = "action_editor"))]
-    ActionGraph(action_system::node_graph::Message),
-    #[cfg(feature = "action_editor")]
-    ActionEditor(action_editor::Message),
+    Flows(action_system::editor::Message),
 }
 
 impl AdUiBuilder {
@@ -289,13 +281,9 @@ impl AdUiBuilder {
             schema_layout: Default::default(),
             moon_host: None,
             panes: views::editor_panes::new_state(),
-            #[cfg(feature = "action_editor")]
-            action_editor: views::action_editor::ActionEditorState::default(),
             flows: Vec::new(),
-            #[cfg(not(feature = "action_editor"))]
-            action_editor: Default::default(),
-            #[cfg(not(feature = "action_editor"))]
-            node_context: Default::default(),
+            flow_editor: Default::default(),
+            flow_choices: Default::default(),
 
             run: Default::default(),
             save_path: None,
@@ -346,7 +334,11 @@ impl AdUiBuilder {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let selected = self.selected_view_id;
         let task = self.handle(message);
+        if self.run.page.is_none() || self.selected_view_id != selected {
+            self.run.page = Some(self.selected_view_id);
+        }
         // A page can come or go without its code being written again.
         match self.run.views.keys().eq(self.views.keys()) {
             true => self.run.follow_selection(&self.views),
@@ -630,84 +622,17 @@ impl AdUiBuilder {
                         }
                         return Task::none();
                     }
-                    ViewMessage::Preview(preview::Message::NavigatedToView(view_id)) => {
-                        if self.views.contains_key(&view_id) {
-                            self.selected_view_id = view_id;
-                        }
-                        return Task::none();
-                    }
                     ViewMessage::Preview(msg) => {
                         self.refresh_run();
-                        return preview::update(&self.flows, &mut self.run, msg)
+                        return preview::update(&mut self.run, msg)
                         .map(|m| Message::ViewMessages(ViewMessage::Preview(m)));
                     }
-                    #[cfg(feature = "action_editor")]
-                    ViewMessage::ActionEditor(msg) => {
-                        let task = action_editor::update_with_type_system(
-                            &mut self.views,
-                            &mut self.flows,
-                            &mut self.action_editor,
-                            msg,
-                            &self.type_system,
-                        )
-                        .map(|m| Message::ViewMessages(ViewMessage::ActionEditor(m)));
-                        self.regenerate_code();
-                        return task;
-                    }
-                    // The action graph owns the flow it is showing, so the
-                    // reducer says whether anything generated changed.
-                    #[cfg(not(feature = "action_editor"))]
-                    ViewMessage::ActionGraph(msg) => {
-                        use action_system::node_graph;
-
-                        // The flow bar owns the list; the graph and palette act on
-                        // whichever flow it has selected.
-                        let changed = match msg {
-                            node_graph::Message::Flow(msg) => node_graph::update_flows(
-                                &mut self.flows,
-                                &mut self.action_editor,
-                                msg,
-                            ),
-                            node_graph::Message::Graph(msg) => self
-                                .action_editor
-                                .selected_mut_graph(&mut self.flows)
-                                .is_some_and(|graph| node_graph::update(graph, msg)),
-                            // A trigger edit belongs to the flow, not to the
-                            // node that draws it.
-                            node_graph::Message::Node(
-                                action_system::node_body::NodeMessage::Trigger(msg),
-                            ) => self
-                                .action_editor
-                                .selected_mut(&mut self.flows)
-                                .is_some_and(|flow| {
-                                    action_system::node_body::update_trigger(flow, msg)
-                                }),
-                            node_graph::Message::Node(msg) => self
-                                .action_editor
-                                .selected_mut_graph(&mut self.flows)
-                                .is_some_and(|graph| {
-                                    action_system::node_body::update(graph, msg)
-                                }),
-                            node_graph::Message::Palette(msg) => {
-                                let palette = &mut self.action_editor.palette;
-                                let mut state = std::mem::take(palette);
-
-                                let changed = self
-                                    .action_editor
-                                    .selected_mut_graph(&mut self.flows)
-                                    .is_some_and(|graph| {
-                                        node_graph::update_palette(graph, &mut state, msg)
-                                    });
-
-                                self.action_editor.palette = state;
-                                changed
-                            }
-                        };
-
-                        if changed {
+                    ViewMessage::Flows(msg) => {
+                        let (flows, choices) = (&mut self.flows, &self.flow_choices);
+                        if action_system::editor::update(flows, &mut self.flow_editor, choices, msg)
+                        {
                             self.regenerate_code();
                         }
-
                         return Task::none();
                     }
                     ViewMessage::WindowSettings(msg) => {
@@ -1191,10 +1116,6 @@ impl AdUiBuilder {
             Some(selected_window) => self.windows.get(&selected_window),
             None => None,
         };
-        let selected_view = self
-            .views
-            .get(&self.selected_view_id)
-            .expect("Failed to get View Id");
         let code_view = full_code_view::view(
             &self.generated_files,
             &self.active_code_tab,
@@ -1233,26 +1154,11 @@ impl AdUiBuilder {
                 ]
                 .boxed()
             }
-            #[cfg(feature = "action_editor")]
-            navigation_bar::ViewSelection::Actions => action_editor::view(
-                &self.views,
-                &self.flows,
-                &self.action_editor,
-                &self.type_system,
-            )
-            .map(|m| Message::ViewMessages(ViewMessage::ActionEditor(m))),
-
-            // The action editor, rebuilt on `iced_nodegraph`. Shows the first
-            // flow; the flow browser that picks between them is the next
-            // piece, and lives in the parked `action_editor` module.
-            #[cfg(not(feature = "action_editor"))]
-            navigation_bar::ViewSelection::Actions =>
-                action_system::node_graph::editor(
-                    &self.flows,
-                    &self.action_editor,
-                    &self.node_context,
-                )
-                    .map(|msg| Message::ViewMessages(ViewMessage::ActionGraph(msg))).boxed(),
+            navigation_bar::ViewSelection::Actions => {
+                action_system::editor::view(&self.flows, &self.flow_editor, &self.flow_choices)
+                    .map(|msg| Message::ViewMessages(ViewMessage::Flows(msg)))
+                    .boxed()
+            }
 
             _ => container("No done, sorry :(").boxed(),
         };
@@ -1380,11 +1286,53 @@ impl AdUiBuilder {
             event::listen_with(handle_event),
             self.frame.subscription().map(Message::Frame),
             self.preview_frame.subscription().map(Message::Frame),
+            self.signals(),
             match self.run.is_stale() {
                 true => iced::time::every(REFRESH_AFTER).map(|_| Message::RefreshRun),
                 false => Subscription::none(),
             },
         ])
+    }
+
+    /// The project's own timers and shortcuts. The shortcuts work in the
+    /// project's window, where they cannot be meant for the builder.
+    fn signals(&self) -> Subscription<Message> {
+        use action_system::flow::Trigger;
+
+        fn pressed(
+            (window, flow, keys): (window::Id, Uuid, action_system::flow::Keys),
+            event: (window::Id, keyboard::Key, keyboard::Modifiers),
+        ) -> Option<Message> {
+            (event.0 == window && keys.are(&event.1, event.2)).then(|| signal(flow))
+        }
+        fn signal(flow: Uuid) -> Message {
+            Message::ViewMessages(ViewMessage::Preview(preview::Message::Signal(flow)))
+        }
+
+        let window = self
+            .windows
+            .iter()
+            .find(|(_, window)| window.windowtype == WindowEnum::Visualizer)
+            .map(|(id, _)| *id);
+        let Some(window) = window else {
+            return Subscription::none();
+        };
+        Subscription::batch(self.run.signals.iter().map(|(flow, trigger)| match trigger {
+            Trigger::Timer { interval_ms } => {
+                iced::time::every(std::time::Duration::from_millis((*interval_ms).max(10)))
+                    .with(*flow)
+                    .map(|(flow, _)| signal(flow))
+            }
+            Trigger::Keys(keys) => event::listen_with(|event, _, window| match event {
+                event::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                    Some((window, key, modifiers))
+                }
+                _ => None,
+            })
+            .with((window, *flow, keys.clone()))
+            .filter_map(|(wanted, event)| pressed(wanted, event)),
+            _ => Subscription::none(),
+        }))
     }
 
     fn regenerate_code(&mut self) {
@@ -1396,18 +1344,6 @@ impl AdUiBuilder {
         self.moon_host = (self.design.system == design_system::DesignSystem::Moonveil)
             .then(|| design_system::moonveil::host_theme(&self.design.moon_theme.theme()));
 
-        // The node bodies pick from these, and every change that can move them
-        // also regenerates.
-        #[cfg(not(feature = "action_editor"))]
-        {
-            self.node_context = action_system::node_body::NodeContext::gather(
-                &self.views,
-                &self.flows,
-                action_system::state_ref::collect_state_fields(&self.views),
-                &self.type_system,
-                self.action_editor.selected(&self.flows),
-            );
-        }
         use crate::code_gen_version_two::CodeGeneratorV2;
 
         let mut generator = CodeGeneratorV2::new(
@@ -1421,6 +1357,9 @@ impl AdUiBuilder {
         generator.set_app_name(self.app_name.clone());
         generator.set_design(&self.design);
 
+        if let Some(project) = generator.project() {
+            self.flow_choices = action_system::node_body::Choices::gather(&project, &self.flows);
+        }
         let widget_state = generator.widget_state();
         self.generated_files = generator.generate_project_structure(&self.custom_styles);
         self.schema_page.refresh(
@@ -1445,6 +1384,11 @@ impl AdUiBuilder {
 
     /// The project in use, with what it keeps underneath.
     fn project_window(&self, view_id: Uuid) -> Element<'_, Message> {
+        // The project may have gone to another page by itself.
+        let view_id = match view_id == self.selected_view_id {
+            true => self.run.page.filter(|id| self.views.contains_key(id)).unwrap_or(view_id),
+            false => view_id,
+        };
         let page = match self.run.views.get(&view_id) {
             Some(view) => preview::view(
                 &view.hierarchy,
@@ -1913,10 +1857,6 @@ impl AdUiBuilder {
             // The transient fields — next id, selection — are `serde(skip)`, so
             // a restored tree needs the same repair a loaded one does.
             view.hierarchy.post_load();
-            // What the preview has been used for is not an edit.
-            if let Some(current) = self.views.get_mut(id) {
-                view.custom_state_values = std::mem::take(&mut current.custom_state_values);
-            }
             self.views.insert(*id, view);
         }
 
@@ -2135,35 +2075,7 @@ impl AdUiBuilder {
             Design::default()
         });
 
-        // App-level flows: use top-level if present, else migrate from views (old saves).
-        let mut flows = data.flows;
-        if flows.is_empty() {
-            for view in views.values_mut() {
-                flows.append(&mut view.flows);
-            }
-        }
-        action_system::flow::rebuild_cached_graph_ports(&mut flows);
-        // Drop legacy GetState nodes (replaced by ValueSource::StateField).
-        for flow in &mut flows {
-            let removed: std::collections::HashSet<_> = flow
-                .graph
-                .nodes
-                .iter()
-                .filter(|n| {
-                    matches!(
-                        n.kind,
-                        action_system::node_kinds::ActionNodeKind::LegacyGetState { .. }
-                    )
-                })
-                .map(|n| n.id)
-                .collect();
-            if !removed.is_empty() {
-                flow.graph.nodes.retain(|n| !removed.contains(&n.id));
-                flow.graph
-                    .edges
-                    .retain(|e| !removed.contains(&e.from_node) && !removed.contains(&e.to_node));
-            }
-        }
+        let flows = data.flows;
 
         // Validate selected_view_id or pick the first view.
         let selected_view_id = if views.contains_key(&data.selected_view_id) {
@@ -2210,13 +2122,9 @@ impl AdUiBuilder {
             schema_layout: data.schema_layout,
             moon_host: None,
             panes: views::editor_panes::new_state(),
-            #[cfg(feature = "action_editor")]
-            action_editor: views::action_editor::ActionEditorState::default(),
             flows,
-            #[cfg(not(feature = "action_editor"))]
-            action_editor: Default::default(),
-            #[cfg(not(feature = "action_editor"))]
-            node_context: Default::default(),
+            flow_editor: Default::default(),
+            flow_choices: Default::default(),
             run: Default::default(),
             save_path: None,
             unsaved_changes: false,
@@ -2579,17 +2487,16 @@ mod tests {
             vec![data_structures::types::type_implementations::DataTableColumn::new("total".to_string())];
         props.style_condition_value = Some("Status::Paid".to_string());
 
-        app.flows.push(AppFlow::new("Pay".to_string(), action_system::flow::FlowTrigger::Callable));
-        let mut node = action_system::graph::ActionNodeData::new(
-            99,
-            action_system::node_kinds::ActionNodeKind::Match {
-                arms: vec!["Paid".to_string()],
-                enum_type: Some("Status".to_string()),
+        app.flows.push(AppFlow::new("Pay".to_string(), action_system::flow::Trigger::Called));
+        let formula = "match Status::Open { Status::Paid => \"Paid\", _ => self.draft.note }";
+        app.flows[0].then(
+            action_system::flow::TRIGGER,
+            0,
+            action_system::flow::NodeKind::Match {
+                on: action_system::flow::Value::Formula(formula.to_string()),
+                arms: Vec::new(),
             },
-            iced::Point::ORIGIN,
         );
-        node.selected = false;
-        app.flows[0].graph.nodes.push(node);
 
         let used = |app: &AdUiBuilder, id| {
             schema::uses(id, &app.type_system, &app.views, &app.flows).join(", ")
@@ -2605,7 +2512,7 @@ mod tests {
             (
                 props.data_table_columns[0].field.clone(),
                 props.style_condition_value.clone().unwrap(),
-                format!("{:?}", app.flows[0].graph.nodes.last().unwrap().kind),
+                format!("{:?}", app.flows[0].nodes[0].kind),
                 app.generated_files["main.rs"].contains("pub draft: Purchase"),
             )
         };
@@ -2624,7 +2531,7 @@ mod tests {
 
         let (column, condition, node, renamed) = look(&app);
         assert_eq!((column.as_str(), condition.as_str()), ("sum", "Stage::Settled"));
-        assert!(node.contains("Stage") && node.contains("Settled"), "{node}");
+        assert!(node.contains(r#"match Stage::Open { Stage::Settled => \"Paid\""#), "{node}");
         assert!(renamed);
 
         let _ = app.update(Message::Undo);
@@ -2701,6 +2608,28 @@ mod tests {
         app
     }
 
+    /// A picture of one flow in the editor. A run of its own, for the same
+    /// reason as below.
+    #[test]
+    #[ignore = "draws pictures to look at"]
+    fn flow_picture() {
+        use action_system::editor::Message as Edit;
+
+        let name = std::env::var("PICTURE").unwrap_or_else(|_| "Sort".to_string());
+        let (mut app, _) = AdUiBuilder::new();
+        (app.views, app.flows, app.type_system) = code_gen_version_two::actions_project();
+        app.selected_view_id = app.views.values().find(|view| view.is_main).unwrap().id;
+        app.regenerate_code();
+        let id = app.flows.iter().find(|flow| flow.name == name).unwrap().id;
+        let _ = app.update(Message::ViewMessages(ViewMessage::Flows(Edit::Opened(id))));
+
+        let page =
+            action_system::editor::view(&app.flows, &app.flow_editor, &app.flow_choices)
+                .map(|msg| Message::ViewMessages(ViewMessage::Flows(msg)))
+                .boxed();
+        shoot(&format!("flow_{name}"), [1800.0, 1000.0], page, &app);
+    }
+
     /// One picture of the schema page, named by `PICTURE`. The graph can only
     /// be drawn by one simulator in a process, so each picture is its own run.
     #[test]
@@ -2759,7 +2688,7 @@ mod tests {
         let before = app.undo_step();
         app.flows.push(action_system::flow::AppFlow::new(
             "Mine".to_string(),
-            action_system::flow::FlowTrigger::Callable,
+            action_system::flow::Trigger::Called,
         ));
 
         add_template(&mut app, "App shell");

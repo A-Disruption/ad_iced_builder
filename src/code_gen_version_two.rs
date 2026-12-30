@@ -2,7 +2,8 @@ use iced::{Theme, window};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
-use crate::action_system::semantic::build_view_reference_index;
+use crate::logic::flows::Logic;
+use crate::logic::project::Project;
 use crate::data_structures::types::types::*;
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
 use crate::design_system::{Design, DesignSystem};
@@ -12,7 +13,6 @@ use crate::{Window, WindowEnum};
 use builder::{CodeBuilder, handle_whitespace, sanitize_name, to_pascal_case, to_snake_case};
 
 // Sub-modules
-pub mod action_codegen;
 pub mod app;
 pub mod builder;
 pub mod events;
@@ -40,7 +40,7 @@ pub struct CodeGeneratorV2<'a> {
     pub(crate) views: Option<&'a BTreeMap<Uuid, AppView>>,
     windows: Option<&'a BTreeMap<window::Id, Window>>,
     current_hierarchy: Option<&'a WidgetHierarchy>,
-    flows: &'a [crate::action_system::flow::AppFlow],
+    pub(crate) flows: &'a [crate::action_system::flow::AppFlow],
     app_name: String,
     pub(crate) widget_names: HashMap<WidgetId, String>,
     pub(crate) type_system: &'a TypeSystem,
@@ -160,7 +160,7 @@ impl<'a> CodeGeneratorV2<'a> {
 
     /// The view in a view's title bar. Only the main view owns the window, so
     /// only it can have one.
-    pub(crate) fn title_bar_of(&self, view: &AppView) -> Option<events::TitleBarInfo> {
+    pub(crate) fn title_bar_of(&self, view: &AppView) -> Option<events::HeldView> {
         let window = self.generated_window_config();
         window
             .title_bar_view_id
@@ -168,7 +168,15 @@ impl<'a> CodeGeneratorV2<'a> {
             .and_then(|id| self.views?.get(&id))
             // A view cannot sit inside its own title bar.
             .filter(|title_view| title_view.id != view.id)
-            .map(events::TitleBarInfo::for_view)
+            .map(events::HeldView::for_view)
+    }
+
+    /// How the views fit together.
+    pub(crate) fn project(&self) -> Option<Project<'a>> {
+        let views = self.views?;
+        let main = views.values().find(|view| view.is_main);
+        let title_bar = main.and_then(|view| self.title_bar_of(view));
+        Some(Project::new(views, self.type_system, self.flows, title_bar))
     }
 
     /// Generate a multi-file project structure. Returns filename -> code string.
@@ -183,30 +191,15 @@ impl<'a> CodeGeneratorV2<'a> {
             .views
             .expect("Cannot generate project structure without views map");
 
-        // Detect whether any flow has NavigateToView nodes.
-        let has_navigation = views.len() > 1
-            && self.flows.iter().any(|f| {
-                f.graph.nodes.iter().any(|n| {
-                    matches!(
-                        &n.kind,
-                        crate::action_system::node_kinds::ActionNodeKind::NavigateToView { .. }
-                    )
-                })
-            });
-
-        // Build sorted view list for View enum (ordered by view.order).
-        let view_variants: Vec<(Uuid, String)> = if has_navigation {
-            let mut vs: Vec<_> = views.values().collect();
-            vs.sort_by_key(|v| v.order);
-            vs.iter().map(|v| (v.id, v.name.clone())).collect()
-        } else {
-            Vec::new()
-        };
+        let project = self.project().expect("there are views");
+        let logic = Logic::new(&project, self.flows, &BTreeSet::new());
 
         // 1. Generate types.rs (shared enums and structs + View enum if navigation is used)
         let mut b = CodeBuilder::new();
-        if has_navigation {
-            types::generate_view_enum(&mut b, &view_variants);
+        if !project.routes.is_empty() {
+            let pages: Vec<_> =
+                project.routes.iter().map(|id| (*id, views[id].name.clone())).collect();
+            types::generate_view_enum(&mut b, &pages);
             b.newline();
         }
         types::generate_enum_definitions(&mut b, self.type_system);
@@ -271,7 +264,7 @@ impl<'a> CodeGeneratorV2<'a> {
                 needs_advanced_table,
                 &widget_features,
                 moon_theme.is_some(),
-                &self.type_crates(),
+                &self.type_crates(&logic),
             ),
         );
 
@@ -288,42 +281,15 @@ impl<'a> CodeGeneratorV2<'a> {
             false
         };
 
-        // 4. Pre-scan all views to find which modules are actually referenced by ViewReference widgets
-        let mut all_referenced_modules: std::collections::HashSet<String> =
-            std::collections::HashSet::new();
-        for view_entry in views.values() {
-            let root = view_entry.hierarchy.root();
-            let refs = events::collect_view_refs(root, views);
-            for vr in refs {
-                all_referenced_modules.insert(vr.module_name.clone());
-                // Also include extra views (non-primary alternatives in multi-view ViewReference)
-                for (_, em, _) in &vr.extra_views {
-                    all_referenced_modules.insert(em.clone());
-                }
-            }
-        }
-
-        // 5. Pre-collect all non-main module names so main.rs sees them regardless of iteration order
-        let all_non_main_modules: Vec<String> = views
-            .values()
-            .filter(|v| !v.is_main)
-            .map(|v| to_snake_case(&v.name))
+        // 4. The views that are shown somewhere, which are the ones to compile.
+        let held = project.refs.values().flatten().flat_map(events::ViewRefInfo::held);
+        let modules: BTreeSet<String> = held
+            .map(|(_, held)| held.module_name)
+            .chain(project.title_bar.iter().chain(&project.pages).map(|held| held.module_name.clone()))
             .collect();
 
-        // 5b. Pre-compute widget name maps for all views (needed for cross-view intercept codegen).
-        let mut all_view_widget_names: std::collections::HashMap<
-            uuid::Uuid,
-            std::collections::HashMap<WidgetId, String>,
-        > = std::collections::HashMap::new();
+        // 5. Iterate through all views
         for view_entry in views.values() {
-            self.name_widgets(view_entry);
-            all_view_widget_names.insert(view_entry.id, self.widget_names.clone());
-        }
-
-        // 6. Iterate through all views
-        for view_entry in views.values() {
-            self.name_widgets(view_entry);
-
             let file_name = if view_entry.is_main {
                 "main.rs".to_string()
             } else {
@@ -336,17 +302,23 @@ impl<'a> CodeGeneratorV2<'a> {
                 generated_view_type_name(&view_entry.name)
             };
 
+            let code = events::ViewCode {
+                project: &project,
+                logic: &logic,
+                flows: self.flows,
+                view: view_entry,
+                // Only the main view is an application, so only it owns the
+                // window the frame decorates.
+                uses_native_frame: view_entry.is_main
+                    && self.generated_window_config().use_native_frame,
+            };
             let code = self.generate_single_view_content(
-                view_entry,
+                &code,
                 &struct_name,
                 files.contains_key("types.rs"),
                 has_styles,
-                &all_non_main_modules,
-                &all_referenced_modules,
+                &modules,
                 custom_styles,
-                &view_variants,
-                has_navigation,
-                &all_view_widget_names,
             );
             files.insert(file_name, code);
         }
@@ -355,7 +327,7 @@ impl<'a> CodeGeneratorV2<'a> {
     }
 
     /// The crates behind the types this project uses, as `Cargo.toml` lines.
-    fn type_crates(&self) -> String {
+    fn type_crates(&self, logic: &Logic) -> String {
         let views = self.views.into_iter().flat_map(|views| views.values());
         let types: Vec<&FieldType> = self
             .type_system
@@ -364,14 +336,24 @@ impl<'a> CodeGeneratorV2<'a> {
             .map(FieldType::base)
             .collect();
 
+        // A formula can use one that no field does.
+        let mentioned = |name: &str| {
+            let fields = self.views.into_iter().flat_map(|views| views.values());
+            let mut lines = logic.methods.iter().flat_map(|method| &method.lines);
+            lines.any(|line| line.text.contains(name))
+                || fields.flat_map(|view| &view.custom_state).any(|f| f.default_expr.contains(name))
+        };
+
         let mut crates = String::new();
-        if types.iter().any(|ty| matches!(ty, FieldType::Date | FieldType::DateTime)) {
+        if types.iter().any(|ty| matches!(ty, FieldType::Date | FieldType::DateTime))
+            || mentioned("chrono::")
+        {
             crates += "chrono = \"0.4\"\n";
         }
-        if types.contains(&&FieldType::Decimal) {
+        if types.contains(&&FieldType::Decimal) || mentioned("rust_decimal::") {
             crates += "rust_decimal = \"1\"\n";
         }
-        if types.contains(&&FieldType::Uuid) {
+        if types.contains(&&FieldType::Uuid) || mentioned("uuid::") {
             crates += "uuid = { version = \"1\", features = [\"v4\"] }\n";
         }
         crates
@@ -479,56 +461,33 @@ impl<'a> CodeGeneratorV2<'a> {
     }
 
     fn generate_single_view_content(
-        &mut self,
-        view_entry: &AppView,
+        &self,
+        code: &events::ViewCode<'_>,
         struct_name: &str,
         has_types: bool,
         has_styles: bool,
-        modules_to_mod: &[String],
-        all_referenced_modules: &std::collections::HashSet<String>,
+        modules: &BTreeSet<String>,
         custom_styles: &CustomThemes,
-        view_variants: &[(Uuid, String)],
-        has_navigation: bool,
-        all_view_widget_names: &std::collections::HashMap<
-            uuid::Uuid,
-            std::collections::HashMap<WidgetId, String>,
-        >,
     ) -> String {
+        let view = code.view;
         let mut b = CodeBuilder::new();
         b.theme_code = app::theme_code(self.theme);
-        b.looks = view_entry.hierarchy.looks().clone();
+        b.looks = view.hierarchy.looks().clone();
         if b.looks.moon().is_some() {
             b.theme_code = "crate::moonveil_theme::host()".to_string();
         }
-        let root = view_entry.hierarchy.root();
-        let names = &self.widget_names;
-
-        // Resolve ViewReference widgets for this view
-        let view_refs = if let Some(views) = self.views {
-            events::collect_view_refs(root, views)
-        } else {
-            Vec::new()
-        };
-        let semantic_view_reference_index =
-            self.views.map(|views| build_view_reference_index(views));
-
         let window_config = self.generated_window_config();
-        let title_bar = self.title_bar_of(view_entry);
-
-        // Only the main view is an application, so only it owns the window
-        // the frame decorates.
-        let uses_native_frame = view_entry.is_main && window_config.use_native_frame;
 
         // -- Imports --
         let tracker =
-            events::generate_imports(&mut b, root, view_entry.is_main, uses_native_frame);
+            events::generate_imports(&mut b, code.root(), view.is_main, code.uses_native_frame);
 
-        if b.looks.moon().is_some() && view_entry.is_main {
+        if b.looks.moon().is_some() && view.is_main {
             b.line("mod moonveil_theme;");
         }
 
         if has_types {
-            if view_entry.is_main {
+            if view.is_main {
                 b.line("mod types;");
                 b.line("use types::*;");
             } else {
@@ -537,205 +496,61 @@ impl<'a> CodeGeneratorV2<'a> {
         }
 
         if has_styles {
-            if view_entry.is_main {
+            if view.is_main {
                 b.line("mod styles;");
             } else {
                 b.line("use crate::styles;");
             }
         }
 
-        // If this is Main, mod only the referenced component files and add use aliases
-        if view_entry.is_main {
-            for module in modules_to_mod {
-                if all_referenced_modules.contains(module) {
-                    b.line(&format!("mod {};", module));
-                }
-            }
-            if let Some(title_bar) = &title_bar {
-                // The title bar view need not be referenced by any
-                // `ViewReference` widget, so its module may not be in the set
-                // above.
-                if !all_referenced_modules.contains(&title_bar.module_name) {
-                    b.line(&format!("mod {};", title_bar.module_name));
-                }
-
-                b.line(&format!(
-                    "use {}::{};",
-                    title_bar.module_name, title_bar.struct_name
-                ));
-            }
-            for vr in &view_refs {
-                b.line(&format!("use {}::{};", vr.module_name, vr.struct_name));
-                for (_, em, es) in &vr.extra_views {
-                    b.line(&format!("use {}::{};", em, es));
-                }
-            }
-            if !modules_to_mod.is_empty() || !view_refs.is_empty() {
-                b.newline();
+        if view.is_main {
+            for module in modules {
+                b.line(&format!("mod {module};"));
             }
         }
+        let held: BTreeSet<(String, String)> = code
+            .refs()
+            .iter()
+            .flat_map(events::ViewRefInfo::held)
+            .map(|(_, held)| held)
+            .chain(code.held().cloned())
+            .map(|held| (held.module_name, held.struct_name))
+            .collect();
+        for (module, name) in &held {
+            match view.is_main {
+                true => b.line(&format!("use {module}::{name};")),
+                false => b.line(&format!("use crate::{module}::{{self, {name}}};")),
+            }
+        }
+        if !held.is_empty() {
+            b.newline();
+        }
 
-        // Build all_flows ref slice — app-level flows are now stored directly on self.flows.
-        let all_flows_early: Vec<&crate::action_system::flow::AppFlow> =
-            self.flows.iter().collect();
-        let view_names: std::collections::HashMap<uuid::Uuid, String> =
-            if let Some(views) = self.views {
-                views.iter().map(|(id, v)| (*id, v.name.clone())).collect()
-            } else {
-                std::collections::HashMap::new()
-            };
-        let known_view_ids: std::collections::HashSet<uuid::Uuid> =
-            view_names.keys().copied().collect();
-        let emits_bubbled_navigation_message = !view_entry.is_main
-            && events::view_requires_bubbled_navigation_message(
-                view_entry.id,
-                &all_flows_early,
-                &known_view_ids,
-                semantic_view_reference_index.as_ref(),
-            );
-        let bubbled_navigation_subviews: std::collections::HashSet<uuid::Uuid> = if view_entry
-            .is_main
-        {
-            view_refs
-                .iter()
-                .flat_map(|vr| {
-                    std::iter::once(vr.referenced_view_id).chain(vr.extra_view_ids.iter().copied())
-                })
-                .filter(|view_id| {
-                    events::view_requires_bubbled_navigation_message(
-                        *view_id,
-                        &all_flows_early,
-                        &known_view_ids,
-                        semantic_view_reference_index.as_ref(),
-                    )
-                })
-                .collect()
-        } else {
-            std::collections::HashSet::new()
-        };
-
-        // For the main view: compute intercepts for each sub-view's cross-parent SetState actions.
-        // These let main intercept the original trigger message and set parent state directly.
-        let sub_view_intercepts: std::collections::HashMap<
-            uuid::Uuid,
-            Vec<events::CrossViewIntercept>,
-        > = if view_entry.is_main {
-            view_refs
-                .iter()
-                .flat_map(|vr| {
-                    let all_ids = std::iter::once(vr.referenced_view_id)
-                        .chain(vr.extra_view_ids.iter().copied());
-                    all_ids
-                        .filter_map(|vid| {
-                            let sv = self.views?.get(&vid)?;
-                            let names_map = all_view_widget_names.get(&vid)?;
-                            let intercepts = events::collect_cross_view_intercepts(
-                                &all_flows_early,
-                                vid,
-                                sv.hierarchy.root(),
-                                names_map,
-                                self.type_system,
-                                names,
-                                view_entry.id,
-                                semantic_view_reference_index.as_ref(),
-                                &events::build_view_reference_selection_index(
-                                    view_entry.id,
-                                    &view_refs,
-                                ),
-                            );
-                            if intercepts.is_empty() {
-                                None
-                            } else {
-                                Some((vid, intercepts))
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .collect()
-        } else {
-            std::collections::HashMap::new()
-        };
-
-        // -- Message Enum --
-        events::generate_message_enum(
-            &mut b,
-            root,
-            names,
-            self.type_system,
-            &view_refs,
-            self.flows,
-            view_entry.is_main,
-            emits_bubbled_navigation_message,
-            uses_native_frame,
-            title_bar.as_ref(),
-        );
+        events::generate_message_enum(&mut b, code);
         // -- Selection Enums for multi-view ViewReference widgets --
-        events::generate_view_selection_enums(&mut b, &view_refs);
+        events::generate_view_selection_enums(&mut b, code.refs());
         b.newline();
 
-        // current_view field + initializer only in the main view's App struct.
-        let initial_view_variant: Option<String> = if has_navigation && view_entry.is_main {
-            Some(generated_view_type_name(&view_entry.name))
-        } else {
-            None
-        };
-
-        // -- Struct --
-        app::generate_app_struct(
-            &mut b,
-            root,
-            names,
-            struct_name,
-            self.type_system,
-            &view_refs,
-            view_entry.is_main,
-            &view_entry.custom_state,
-            initial_view_variant.as_deref(),
-            uses_native_frame,
-            title_bar.as_ref(),
-        );
+        app::generate_app_struct(&mut b, code, struct_name);
         b.newline();
 
-        // all_flows was already computed above as all_flows_early (needed for sub_view_intercepts).
-        let all_flows = &all_flows_early;
-
-        // -- Impl --
         app::generate_impl(
             &mut b,
-            root,
-            names,
+            code,
             struct_name,
-            view_entry.id,
-            if view_entry.is_main {
-                Some((&window_config, self.theme))
-            } else {
-                None
-            },
-            self.type_system,
+            view.is_main.then_some((&window_config, self.theme)),
             custom_styles,
-            &view_refs,
-            &view_names,
-            all_view_widget_names,
-            &view_entry.custom_state,
-            self.flows,
-            &all_flows,
-            semantic_view_reference_index.as_ref(),
-            initial_view_variant.as_deref(),
-            emits_bubbled_navigation_message,
-            &bubbled_navigation_subviews,
-            &sub_view_intercepts,
-            title_bar.as_ref(),
         );
         b.newline();
 
         // -- Main Function (only for main view) --
-        if view_entry.is_main {
+        if view.is_main {
             app::generate_main_function(
                 &mut b,
                 struct_name,
                 Some(&window_config),
                 tracker.uses_icon,
-                self.flows,
+                code,
             );
         }
 
@@ -820,7 +635,7 @@ fn default_name(kind: WidgetType) -> String {
 #[cfg(test)]
 mod compile_check;
 #[cfg(test)]
-pub(crate) use compile_check::{build_dir, events_view, order_types, roles_view};
+pub(crate) use compile_check::{build_dir, events_view, actions_project, order_types, roles_view};
 
 #[cfg(test)]
 mod tests {
@@ -1788,119 +1603,6 @@ mod tests {
     }
 
 
-    /// Builds a flow the way the editor does -- palette, wiring, node edits --
-    /// and generates from it.
-    ///
-    /// The point is that the path a user actually takes reaches code
-    /// generation. Every other test here starts from a hand-built graph.
-    #[test]
-    fn a_flow_authored_through_the_editor_reaches_generated_code() {
-        use crate::action_system::flow::{AppFlow, FlowTrigger};
-        use crate::action_system::node_body::{self, NodeMessage};
-        use crate::action_system::node_graph::{
-            self, EditorState, FlowMessage, GraphMessage, PaletteMessage,
-        };
-        use crate::data_structures::types::types::AppView;
-        use crate::views::theme_and_stylefn_builder::CustomThemes;
-        use crate::{Window, WindowEnum};
-        use iced::Point;
-        use iced_nodegraph::PinRef;
-
-        let mut flows: Vec<AppFlow> = Vec::new();
-        let mut editor = EditorState::default();
-
-        // A flow to work in.
-        assert!(node_graph::update_flows(
-            &mut flows,
-            &mut editor,
-            FlowMessage::Added,
-        ));
-        assert!(node_graph::update_flows(
-            &mut flows,
-            &mut editor,
-            FlowMessage::Renamed("on_save".to_string()),
-        ));
-
-        let graph = editor.selected_mut_graph(&mut flows).unwrap();
-        let trigger = graph.nodes[0].id;
-
-        // Right-click, pick "Navigate to View".
-        let _ = node_graph::update_palette(
-            graph,
-            &mut editor.palette,
-            PaletteMessage::CursorMoved(Point::new(300.0, 120.0)),
-        );
-        let _ = node_graph::update_palette(graph, &mut editor.palette, PaletteMessage::Opened);
-        assert!(node_graph::update_palette(
-            graph,
-            &mut editor.palette,
-            PaletteMessage::Picked(3),
-        ));
-
-        let navigate = *graph.z_order.last().unwrap();
-
-        // Wire the trigger's flow output into it.
-        let from = graph
-            .nodes
-            .iter()
-            .find(|node| node.id == trigger)
-            .unwrap()
-            .cached_ports_out[0]
-            .id
-            .0;
-        let to = graph
-            .nodes
-            .iter()
-            .find(|node| node.id == navigate)
-            .unwrap()
-            .cached_ports_in[0]
-            .id
-            .0;
-
-        assert!(node_graph::update(
-            graph,
-            GraphMessage::Connect(PinRef::new(trigger, from), PinRef::new(navigate, to)),
-        ));
-
-        // Point it at a view.
-        let target_id = uuid::Uuid::new_v4();
-        assert!(node_body::update(
-            graph,
-            NodeMessage::SetNavigateTarget(navigate, 0, target_id),
-        ));
-
-        // Two views, so navigation generates a `View` enum to switch on.
-        let main_id = uuid::Uuid::new_v4();
-        let views = std::collections::BTreeMap::from([
-            (main_id, AppView::with_id(main_id, "Main View".to_string(), 0)),
-            (
-                target_id,
-                AppView::with_id(target_id, "Second View".to_string(), 1),
-            ),
-        ]);
-
-        let windows = std::collections::BTreeMap::from([(
-            iced::window::Id::unique(),
-            Window::new(iced::window::Id::unique(), WindowEnum::Visualizer),
-        )]);
-
-        let theme = iced::Theme::Dark;
-        let type_system = crate::enum_builder::TypeSystem::new();
-
-        let mut generator =
-            super::CodeGeneratorV2::new(&views, &windows, &theme, &type_system, &flows);
-        let files = generator.generate_project_structure(&CustomThemes::new(&theme));
-
-        let types = files
-            .get("types.rs")
-            .expect("navigation should generate a View enum");
-
-        assert!(
-            types.contains("enum View"),
-            "a NavigateToView node should produce the enum it switches on:\n{types}",
-        );
-        assert!(types.contains("SecondView"));
-    }
     #[test]
     fn generated_view_type_name_handles_spaces_and_numbers() {
         assert_eq!(generated_view_type_name("view 2"), "View2");

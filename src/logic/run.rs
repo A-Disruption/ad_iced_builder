@@ -7,6 +7,7 @@
 //! This and [`super::stand_ins`] are the only places that know about rawr.
 
 use super::script::{EventKey, Origin, Program, Read};
+use crate::action_system::flow::Trigger;
 use crate::code_gen_version_two::CodeGeneratorV2;
 use crate::data_structures::types::type_implementations::DatePickerSelectionMode;
 use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
@@ -88,6 +89,11 @@ pub struct Run {
     pub restarted: bool,
     values: Vec<String>,
     pub panel_open: bool,
+    /// The page that is being looked at.
+    pub page: Option<Uuid>,
+    /// The timers and shortcuts it answers to.
+    pub signals: Vec<(Uuid, Trigger)>,
+    flow_names: HashMap<Uuid, String>,
 }
 
 impl std::fmt::Debug for Run {
@@ -115,6 +121,9 @@ impl Default for Run {
             restarted: false,
             values: Vec::new(),
             panel_open: true,
+            page: None,
+            signals: Vec::new(),
+            flow_names: HashMap::new(),
         }
     }
 }
@@ -201,6 +210,19 @@ impl Run {
             }
         }
         self.program = program;
+        self.flow_names =
+            generator.flows.iter().map(|flow| (flow.id, flow.name.clone())).collect();
+        self.signals = generator
+            .flows
+            .iter()
+            .filter(|flow| self.program.flows.contains_key(&flow.id))
+            .map(|flow| (flow.id, flow.trigger.clone()))
+            .collect();
+        let notes = self.program.notes.iter().map(|note| Problem {
+            origin: Some(Origin::Flow { flow: note.flow, node: note.node }),
+            text: note.text.clone(),
+        });
+        self.broken.extend(notes);
         if self.live.is_none() {
             self.values.clear();
         }
@@ -249,7 +271,12 @@ impl Run {
             return;
         };
         match self.engine.call_fn::<Dynamic>(&mut Scope::new(), &live.script, "start", ()) {
-            Ok(state) => live.state = state,
+            Ok(state) => {
+                live.state = state;
+                if !self.program.pages.is_empty() {
+                    self.page = self.program.main;
+                }
+            }
             Err(error) => self.failed = Some(problem(&self.program, &error.to_string())),
         }
         self.after(live);
@@ -258,9 +285,19 @@ impl Run {
     /// Lets the project handle something a widget reported. If that fails,
     /// everything is as it was before.
     pub fn event(&mut self, key: EventKey, args: Vec<Arg>) {
-        let Some(name) = self.program.events.get(&key).cloned() else {
-            return;
-        };
+        if let Some(name) = self.program.events.get(&key).cloned() {
+            self.perform(&name, args);
+        }
+    }
+
+    /// Runs a flow that a timer or a shortcut sets off.
+    pub fn signal(&mut self, flow: Uuid) {
+        if let Some(name) = self.program.flows.get(&flow).cloned() {
+            self.perform(&name, Vec::new());
+        }
+    }
+
+    fn perform(&mut self, name: &str, args: Vec<Arg>) {
         let Some(mut live) = self.live.take() else {
             return;
         };
@@ -268,12 +305,34 @@ impl Run {
         self.restarted = false;
 
         let before = live.state.clone();
+        // The page that is looked at is the one the application is on.
+        let viewed = self.program.pages.iter().find(|(id, _)| Some(*id) == self.page);
+        let looked = match viewed {
+            Some((_, page)) => self.call(&mut live, "look", vec![page.clone().into()]).map(|_| ()),
+            None => Ok(()),
+        };
+        let was_on = viewed.map(|(_, page)| page.clone()).or_else(|| self.window_shows());
         let args = args.into_iter().map(Arg::into_dynamic).collect();
-        if let Err(error) = self.call(&mut live, &name, args) {
+        let done = looked.and_then(|()| self.call(&mut live, name, args));
+        if let Err(error) = done {
             live.state = before;
             self.failed = Some(problem(&self.program, &error));
         }
         self.after(live);
+
+        let shows = self.window_shows();
+        if shows != was_on
+            && let Some((id, _)) = self.program.pages.iter().find(|(_, page)| Some(page) == shows.as_ref())
+        {
+            self.page = Some(*id);
+        }
+    }
+
+    /// The page the application has in its window, if it has several.
+    fn window_shows(&self) -> Option<String> {
+        self.read_back()
+            .find(|(read, _)| read.key == "current_view" && Some(read.view) == self.program.main)
+            .map(|(_, page)| page.to_string())
     }
 
     /// Reads the state back and puts it on screen.
@@ -289,6 +348,10 @@ impl Run {
     /// What is wrong with the project, and what went wrong just now.
     pub fn problems(&self) -> impl Iterator<Item = &Problem> {
         self.failed.iter().chain(&self.broken)
+    }
+
+    pub fn flow_name(&self, flow: Uuid) -> &str {
+        self.flow_names.get(&flow).map_or("?", String::as_str)
     }
 
     /// The state of each view, for the panel.
@@ -331,6 +394,12 @@ impl Run {
 
     fn read_back(&self) -> impl Iterator<Item = (&Read, &str)> {
         self.program.reads.iter().zip(self.values.iter().map(String::as_str))
+    }
+
+    /// Everything that is read back.
+    #[cfg(test)]
+    pub fn values(&self) -> Vec<(Read, String)> {
+        self.read_back().map(|(read, value)| (read.clone(), value.to_string())).collect()
     }
 
     /// What a field or a piece of Rust in a view came to.

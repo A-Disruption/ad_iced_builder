@@ -2,6 +2,10 @@ use super::parts;
 use super::run::{Arg, Run};
 use super::script::Origin;
 use crate::action_system::custom_state::CustomStateField;
+use crate::action_system::flow::{
+    AppFlow, Change, Destination, EventRow, FieldRef, FieldSource, Is, NodeKind, TRIGGER, Test,
+    Trigger, Value,
+};
 use crate::code_gen_version_two::{CodeGeneratorV2, events_view, order_types, unique_names};
 use crate::data_structures::types::types::{AppView, WidgetId, WidgetType};
 use crate::enum_builder::{FieldType, TypeSystem};
@@ -10,10 +14,19 @@ use uuid::Uuid;
 
 /// Runs the project as the preview would after the user left it alone.
 fn refresh(run: &mut Run, views: &BTreeMap<Uuid, AppView>, types: &TypeSystem) {
+    refresh_with(run, views, types, &[]);
+}
+
+fn refresh_with(
+    run: &mut Run,
+    views: &BTreeMap<Uuid, AppView>,
+    types: &TypeSystem,
+    flows: &[AppFlow],
+) {
     let windows = BTreeMap::new();
     let theme = iced::Theme::Dark;
     run.follow(views);
-    run.refresh(&mut CodeGeneratorV2::new(views, &windows, &theme, types, &[]));
+    run.refresh(&mut CodeGeneratorV2::new(views, &windows, &theme, types, flows));
 }
 
 fn started(views: &BTreeMap<Uuid, AppView>, types: &TypeSystem) -> Run {
@@ -240,4 +253,151 @@ fn every_type_starts_and_reads_back() {
     assert_eq!(run.value(id, "orders"), Some("[]"));
     let order = run.value(id, "order").unwrap();
     assert!(order.starts_with("Order { id: 00000000-") && order.contains("total: 0, "), "{order}");
+}
+
+/// A flow that starts with a button, and a field for it to change.
+fn pressed(
+    views: &mut BTreeMap<Uuid, AppView>,
+    view: Uuid,
+    nodes: impl FnOnce(&mut AppFlow),
+) -> (WidgetId, AppFlow) {
+    let button = add(views, view, WidgetType::Button);
+    let row = EventRow { widget: Some((view, button)), event: "on_press".to_string() };
+    let mut flow = AppFlow::new("Press", Trigger::Events(vec![row]));
+    nodes(&mut flow);
+    (button, flow)
+}
+
+fn own(views: &BTreeMap<Uuid, AppView>, view: Uuid, name: &str) -> FieldRef {
+    let field = views[&view].custom_state.iter().find(|field| field.name == name).unwrap();
+    FieldRef { view, source: FieldSource::Own(field.id), path: Vec::new() }
+}
+
+fn formula(code: &str) -> Value {
+    Value::Formula(code.to_string())
+}
+
+fn set(field: &FieldRef, value: Value) -> NodeKind {
+    NodeKind::Set(vec![Change { field: Some(field.clone()), value }])
+}
+
+#[test]
+fn ways_that_part_and_meet_again_run_what_follows_once() {
+    let (id, mut views) = page(&[("n", FieldType::I32, "0"), ("path", FieldType::String, "")]);
+    let (n, path) = (own(&views, id, "n"), own(&views, id, "path"));
+    let step = |text: &str| set(&path, formula(&format!("format!(\"{{}}{text}\", self.path)")));
+    let (button, flow) = pressed(&mut views, id, |flow| {
+        let more = flow.then(TRIGGER, 0, set(&n, formula("self.n + 1")));
+        let test = |is, right: &str| Test {
+            left: Value::Field(n.clone()),
+            is,
+            right: Value::Typed(right.to_string()),
+        };
+        let choose =
+            flow.then(more, 0, NodeKind::If { tests: vec![test(Is::Less, "2")], any: false });
+        let first = flow.then(choose, 0, step("a"));
+        let arms = vec!["2".to_string(), "3".to_string()];
+        let matched = flow.then(choose, 1, NodeKind::Match { on: Value::Field(n.clone()), arms });
+        let (two, three) = (flow.then(matched, 0, step("b")), flow.then(matched, 1, step("c")));
+        let last = flow.then(first, 0, step("."));
+        for (from, way) in [(two, 0), (three, 0), (matched, 2)] {
+            flow.connect(crate::action_system::flow::Wire { from, way, to: last });
+        }
+    });
+    let mut run = Run::default();
+    refresh_with(&mut run, &views, &TypeSystem::new(), &[flow]);
+    for _ in 0..4 {
+        run.event((id, button, "on_press"), Vec::new());
+    }
+    assert_eq!(problems(&run), Vec::<String>::new());
+    assert_eq!(run.value(id, "path"), Some("a.b.c.."));
+}
+
+#[test]
+fn what_is_not_finished_is_named_and_the_rest_runs() {
+    let (id, mut views) = page(&[("n", FieldType::I32, "0"), ("ok", FieldType::Bool, "false")]);
+    let (n, ok) = (own(&views, id, "n"), own(&views, id, "ok"));
+    let (button, good) = pressed(&mut views, id, |flow| {
+        let typed = flow.then(TRIGGER, 0, set(&n, Value::Typed("many".to_string())));
+        flow.then(typed, 0, set(&ok, Value::Typed("true".to_string())));
+    });
+    let (_, round) = pressed(&mut views, id, |flow| {
+        let one = flow.then(TRIGGER, 0, NodeKind::GoTo(None));
+        flow.connect(crate::action_system::flow::Wire { from: one, way: 0, to: one });
+    });
+    let (_, wrong) = pressed(&mut views, id, |flow| {
+        flow.then(TRIGGER, 0, set(&n, formula("self.nowhere")));
+    });
+
+    let mut run = Run::default();
+    let flows = [good, round, wrong];
+    refresh_with(&mut run, &views, &TypeSystem::new(), &flows);
+    let named: Vec<_> = run
+        .problems()
+        .map(|problem| match problem.origin {
+            Some(Origin::Flow { flow, node }) => {
+                (flows.iter().position(|other| other.id == flow).unwrap(), node)
+            }
+            _ => panic!("{problem:?}"),
+        })
+        .collect();
+    assert_eq!(named, [(2, 1), (0, 1), (1, 1), (1, 1)], "{:?}", problems(&run));
+
+    run.event((id, button, "on_press"), Vec::new());
+    assert_eq!(run.value(id, "ok"), Some("true"));
+}
+
+#[test]
+fn going_to_a_page_shows_it_and_timers_run() {
+    let (id, mut views) = page(&[("ticks", FieldType::U32, "0")]);
+    let detail = AppView::with_id(Uuid::new_v4(), "Detail".to_string(), 1);
+    let other = detail.id;
+    views.insert(other, detail);
+    let (there, go) = pressed(&mut views, id, |flow| {
+        flow.then(TRIGGER, 0, NodeKind::GoTo(Some(Destination::Page(other))));
+    });
+    let (back, home) = pressed(&mut views, other, |flow| {
+        flow.then(TRIGGER, 0, NodeKind::GoTo(Some(Destination::Page(id))));
+    });
+    let mut tick = AppFlow::new("Tick", Trigger::Timer { interval_ms: 1000 });
+    tick.then(TRIGGER, 0, set(&own(&views, id, "ticks"), formula("self.ticks + 1")));
+    let mut begin = AppFlow::new("Begin", Trigger::Start);
+    begin.then(TRIGGER, 0, set(&own(&views, id, "ticks"), Value::Typed("5".to_string())));
+
+    let mut run = Run::default();
+    let timer = tick.id;
+    refresh_with(&mut run, &views, &TypeSystem::new(), &[go, home, tick, begin]);
+    assert_eq!(problems(&run), Vec::<String>::new());
+    assert_eq!(run.signals.len(), 1);
+
+    run.event((id, there, "on_press"), Vec::new());
+    assert_eq!((run.page, run.value(id, "current_view")), (Some(other), Some("Detail")));
+    run.event((other, back, "on_press"), Vec::new());
+    assert_eq!(run.page, Some(id));
+    // Looking at another page is going there, too.
+    run.page = Some(other);
+    run.event((other, back, "on_press"), Vec::new());
+    assert_eq!(run.page, Some(id));
+
+    run.signal(timer);
+    assert_eq!(run.value(id, "ticks"), Some("6"));
+}
+
+#[test]
+fn a_flow_that_is_off_does_nothing() {
+    let (id, mut views) = page(&[("n", FieldType::I32, "0")]);
+    let n = own(&views, id, "n");
+    let (button, mut off) = pressed(&mut views, id, |flow| {
+        flow.then(TRIGGER, 0, set(&n, formula("self.gone")));
+    });
+    off.enabled = false;
+    let mut timer = AppFlow::new("Tick", Trigger::Timer { interval_ms: 10 });
+    timer.enabled = false;
+
+    let mut run = Run::default();
+    refresh_with(&mut run, &views, &TypeSystem::new(), &[off, timer]);
+    run.event((id, button, "on_press"), Vec::new());
+    assert_eq!(problems(&run), Vec::<String>::new());
+    assert!(run.signals.is_empty());
+    assert_eq!(run.value(id, "n"), Some("0"));
 }

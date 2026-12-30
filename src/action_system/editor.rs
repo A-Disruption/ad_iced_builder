@@ -1,0 +1,474 @@
+//! The page flows are made on: the list of them, and the one that is open.
+//!
+//! `iced_nodegraph` draws the nodes and reports what the user asks for;
+//! [`update`] is the only place that changes a flow.
+
+use super::flow::{AppFlow, NodeKind, TRIGGER, Trigger, Wire};
+use super::node_body::{self, Choices, NODE_WIDTH};
+use iced::Widget as _;
+use iced::widget::{button, checkbox, column, container, row, scrollable, space, text, text_input};
+use iced::{Alignment, Element, Length, Point, Vector};
+use iced_nodegraph::prelude::*;
+use uuid::Uuid;
+
+/// Where a wire attaches to a node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Pin {
+    In,
+    Way(usize),
+}
+
+/// The names `iced_nodegraph` uses for things.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FlowIds;
+
+impl Ids for FlowIds {
+    type NodeId = u64;
+    type PinId = Pin;
+    type EdgeId = Wire;
+    type AnchorId = usize;
+    type Payload = ();
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    // The list.
+    Opened(Uuid),
+    Added,
+    Deleted(Uuid),
+    Renamed(String),
+    Enabled(bool),
+
+    // The canvas.
+    Connected(PinRef<FlowIds>, PinRef<FlowIds>),
+    Disconnected(PinRef<FlowIds>, PinRef<FlowIds>),
+    WiresDeleted(Vec<Wire>),
+    Moved(Vector, Vec<u64>),
+    NodesDeleted(Vec<u64>),
+    NodesCloned(Vec<u64>),
+    CameraMoved(Point, f32),
+
+    // The palette.
+    CursorMoved(Point),
+    PaletteOpened,
+    PaletteClosed,
+    Filtered(String),
+    Picked(NodeKind),
+
+    // The nodes.
+    /// A node as it should be.
+    Edited(u64, NodeKind),
+    /// The same, with one way out less.
+    WayRemoved(u64, usize, NodeKind),
+    /// The same, with one more before the last.
+    WayAdded(u64, NodeKind),
+    /// The same, with ways that have nothing to do with the old ones.
+    Rearmed(u64, NodeKind),
+    TriggerSet(Trigger),
+    TriggerWayRemoved(usize, Trigger),
+}
+
+/// What the page keeps for itself.
+#[derive(Debug, Clone, Default)]
+pub struct Editor {
+    open: Option<Uuid>,
+    /// Where the cursor is on the canvas. A right press does not say.
+    cursor: Point,
+    palette: Option<Palette>,
+}
+
+#[derive(Debug, Clone)]
+struct Palette {
+    /// Where it is on the canvas.
+    at: Point,
+    /// Where the node goes.
+    world: Point,
+    filter: String,
+}
+
+impl Editor {
+    /// The flow that is open: the one that was chosen, or else the first.
+    pub fn open<'f>(&self, flows: &'f [AppFlow]) -> Option<&'f AppFlow> {
+        flows.iter().find(|flow| Some(flow.id) == self.open).or(flows.first())
+    }
+}
+
+/// Makes a change. Returns whether the project is another one now.
+pub fn update(
+    flows: &mut Vec<AppFlow>,
+    editor: &mut Editor,
+    choices: &Choices,
+    message: Message,
+) -> bool {
+    match message {
+        Message::Opened(id) => {
+            editor.open = Some(id);
+            editor.palette = None;
+            return false;
+        }
+        Message::Added => {
+            let name = std::iter::once("New flow".to_string())
+                .chain((2..).map(|number| format!("New flow {number}")))
+                .find(|name| flows.iter().all(|flow| flow.name != *name))
+                .expect("there is always another number");
+            let trigger = Trigger::all().swap_remove(0);
+            flows.push(AppFlow::new(name, trigger));
+            editor.open = flows.last().map(|flow| flow.id);
+            return true;
+        }
+        Message::Deleted(id) => {
+            flows.retain(|flow| flow.id != id);
+            return true;
+        }
+        _ => {}
+    }
+
+    let open = editor.open(flows).map(|flow| flow.id);
+    let Some(flow) = flows.iter_mut().find(|flow| Some(flow.id) == open) else {
+        return false;
+    };
+    match message {
+        Message::Renamed(name) => flow.name = name,
+        Message::Enabled(on) => flow.enabled = on,
+
+        Message::Connected(from, to) => {
+            let wire = match (from.pin_id, to.pin_id) {
+                (Pin::Way(way), Pin::In) => Wire { from: from.node_id, way, to: to.node_id },
+                (Pin::In, Pin::Way(way)) => Wire { from: to.node_id, way, to: from.node_id },
+                _ => return false,
+            };
+            flow.connect(wire);
+        }
+        Message::Disconnected(from, to) => {
+            let before = flow.wires.len();
+            flow.wires.retain(|wire| {
+                let ends = [(wire.from, Pin::Way(wire.way)), (wire.to, Pin::In)];
+                !(ends.contains(&(from.node_id, from.pin_id))
+                    && ends.contains(&(to.node_id, to.pin_id)))
+            });
+            return flow.wires.len() != before;
+        }
+        Message::WiresDeleted(wires) => flow.wires.retain(|wire| !wires.contains(wire)),
+        Message::Moved(by, ids) => {
+            if ids.contains(&TRIGGER) {
+                flow.trigger_position = flow.trigger_position + by;
+            }
+            for node in flow.nodes.iter_mut().filter(|node| ids.contains(&node.id)) {
+                node.position = node.position + by;
+            }
+        }
+        Message::NodesDeleted(ids) => flow.remove(&ids),
+        Message::NodesCloned(ids) => {
+            for id in ids {
+                // Set off, so that it can be seen to be another one.
+                if let Some(node) = flow.node(id).cloned() {
+                    flow.add(node.kind, node.position + Vector::new(24.0, 24.0));
+                }
+            }
+        }
+        Message::CameraMoved(position, zoom) => {
+            flow.camera = position;
+            flow.zoom = zoom;
+            return false;
+        }
+
+        Message::CursorMoved(position) => {
+            editor.cursor = position;
+            return false;
+        }
+        Message::PaletteOpened => {
+            let at = editor.cursor;
+            let world = Point::new(
+                at.x / flow.zoom - flow.camera.x,
+                at.y / flow.zoom - flow.camera.y,
+            );
+            editor.palette = Some(Palette { at, world, filter: String::new() });
+            return false;
+        }
+        Message::PaletteClosed => {
+            editor.palette = None;
+            return false;
+        }
+        Message::Filtered(filter) => {
+            if let Some(palette) = &mut editor.palette {
+                palette.filter = filter;
+            }
+            return false;
+        }
+        Message::Picked(kind) => {
+            let Some(palette) = editor.palette.take() else {
+                return false;
+            };
+            flow.add(kind, palette.world);
+        }
+
+        Message::Edited(id, kind) => {
+            let Some(node) = flow.node_mut(id) else { return false };
+            node.kind = kind;
+            keep_ways(flow, id, choices);
+        }
+        Message::WayRemoved(id, way, kind) => {
+            let Some(node) = flow.node_mut(id) else { return false };
+            node.kind = kind;
+            flow.without_way(id, way);
+        }
+        Message::WayAdded(id, kind) => {
+            let last = node_body::ways(flow, id, choices).saturating_sub(1);
+            let Some(node) = flow.node_mut(id) else { return false };
+            node.kind = kind;
+            for wire in &mut flow.wires {
+                if wire.from == id && wire.way == last {
+                    wire.way += 1;
+                }
+            }
+            keep_ways(flow, id, choices);
+        }
+        Message::Rearmed(id, kind) => {
+            let Some(node) = flow.node_mut(id) else { return false };
+            node.kind = kind;
+            flow.wires.retain(|wire| wire.from != id);
+        }
+        Message::TriggerSet(trigger) => {
+            flow.trigger = trigger;
+            keep_ways(flow, TRIGGER, choices);
+        }
+        Message::TriggerWayRemoved(way, trigger) => {
+            flow.trigger = trigger;
+            flow.without_way(TRIGGER, way);
+        }
+        Message::Opened(_) | Message::Added | Message::Deleted(_) => {}
+    }
+    true
+}
+
+/// Drops the wires of ways a node does not have any more.
+fn keep_ways(flow: &mut AppFlow, id: u64, choices: &Choices) {
+    let ways = node_body::ways(flow, id, choices);
+    flow.wires.retain(|wire| wire.from != id || wire.way < ways);
+}
+
+pub fn view<'a>(
+    flows: &'a [AppFlow],
+    editor: &'a Editor,
+    choices: &'a Choices,
+) -> Element<'a, Message> {
+    let open = editor.open(flows);
+    let list = flows.iter().map(|flow| {
+        let selected = open.is_some_and(|open| open.id == flow.id);
+        let what = match flow.enabled {
+            true => flow.trigger.label(),
+            false => "Off",
+        };
+        button(column![text(&flow.name).size(13), text(what).size(10)].spacing(2))
+            .on_press(Message::Opened(flow.id))
+            .style(if selected { button::secondary } else { button::text })
+            .width(Length::Fill)
+            .boxed()
+    });
+    let list = container(
+        column![
+            button(text("+ New flow").size(13)).on_press(Message::Added).width(Length::Fill),
+            scrollable(column(list).spacing(2)).height(Length::Fill),
+        ]
+        .spacing(8),
+    )
+    .padding(8)
+    .width(Length::Fixed(200.0))
+    .height(Length::Fill);
+
+    let page: Element<'a, Message> = match open {
+        Some(flow) => column![bar(flow), canvas(flow, editor, choices)].boxed(),
+        None => container(
+            text("A flow says what happens when a button is pressed, when time passes, or when the application starts.")
+                .size(14),
+        )
+        .center(Length::Fill)
+        .boxed(),
+    };
+    row![list, page].boxed()
+}
+
+/// The open flow's name and switches.
+fn bar<'a>(flow: &'a AppFlow) -> Element<'a, Message> {
+    container(
+        row![
+            text_input("Name", &flow.name)
+                .on_input(Message::Renamed)
+                .size(13)
+                .width(Length::Fixed(240.0)),
+            checkbox(flow.enabled).label("On").size(14).text_size(12).on_toggle(Message::Enabled),
+            space::horizontal(),
+            text("Right-click to add a node").size(11),
+            button(text("Delete flow").size(12))
+                .on_press(Message::Deleted(flow.id))
+                .style(button::text),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center),
+    )
+    .padding(8)
+    .boxed()
+}
+
+fn canvas<'a>(
+    flow: &'a AppFlow,
+    editor: &'a Editor,
+    choices: &'a Choices,
+) -> Element<'a, Message> {
+    let mut graph = NodeGraph::<'a, FlowIds, Message>::new()
+        .camera(flow.camera, flow.zoom)
+        .on_connect(Message::Connected)
+        .on_disconnect(Message::Disconnected)
+        .on_move(Message::Moved)
+        .on_delete(Message::NodesDeleted)
+        .on_clone(Message::NodesCloned)
+        .on_edge_delete(Message::WiresDeleted)
+        .on_camera(Message::CameraMoved)
+        .can_connect(|from, to| from.direction() != to.direction());
+
+    let body = node_body::trigger_body(flow, choices);
+    graph = graph.push_node(node(TRIGGER, flow.trigger_position, card("Trigger", body)));
+    for data in &flow.nodes {
+        let body = node_body::body(data, flow, choices);
+        graph = graph.push_node(node(data.id, data.position, card(data.kind.label(), body)));
+    }
+    for wire in &flow.wires {
+        let there = wire.to != TRIGGER && flow.node(wire.to).is_some();
+        if there && wire.way < node_body::ways(flow, wire.from, choices) {
+            graph = graph.push_edge(edge(
+                *wire,
+                PinRef::new(wire.from, Pin::Way(wire.way)),
+                PinRef::new(wire.to, Pin::In),
+            ));
+        }
+    }
+
+    // The canvas does not report a press on nothing, so it is caught here.
+    let canvas = iced::widget::mouse_area(graph)
+        .on_move(Message::CursorMoved)
+        .on_right_press(Message::PaletteOpened);
+    let Some(palette) = &editor.palette else {
+        return canvas.boxed();
+    };
+    let list = widgets::layer::layer(palette_list(palette))
+        .at(palette.at)
+        .dismiss_on_outside_press(true)
+        .dismiss_on_escape(true)
+        .on_dismiss(Message::PaletteClosed)
+        .padding(0.0);
+    iced::widget::stack![canvas, list].boxed()
+}
+
+fn card<'a>(title: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
+    container(column![text(title).size(13), body].spacing(6))
+        .padding([6, 4])
+        .width(Length::Fixed(NODE_WIDTH))
+        .boxed()
+}
+
+fn palette_list<'a>(palette: &'a Palette) -> Element<'a, Message> {
+    let wanted = palette.filter.to_lowercase();
+    let kinds = NodeKind::all().into_iter().filter(|kind| {
+        [kind.label(), kind.description()].iter().any(|text| text.to_lowercase().contains(&wanted))
+    });
+    let kinds = kinds.map(|kind| {
+        button(column![text(kind.label()).size(13), text(kind.description()).size(10)])
+            .on_press(Message::Picked(kind))
+            .style(button::text)
+            .width(Length::Fill)
+            .boxed()
+    });
+    container(
+        column![
+            text_input("Search", &palette.filter).on_input(Message::Filtered).size(13),
+            column(kinds).spacing(2),
+        ]
+        .spacing(6),
+    )
+    .padding(8)
+    .width(Length::Fixed(240.0))
+    .style(container::bordered_box)
+    .boxed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::action_system::flow::Value;
+
+    fn edited(flows: &mut Vec<AppFlow>, editor: &mut Editor, messages: Vec<Message>) {
+        for message in messages {
+            update(flows, editor, &Choices::default(), message);
+        }
+    }
+
+    fn pin(node: u64, pin: Pin) -> PinRef<FlowIds> {
+        PinRef::new(node, pin)
+    }
+
+    #[test]
+    fn a_node_lands_where_the_canvas_was_pressed() {
+        let (mut flows, mut editor) = (Vec::new(), Editor::default());
+        edited(
+            &mut flows,
+            &mut editor,
+            vec![
+                Message::Added,
+                Message::CameraMoved(Point::new(100.0, 50.0), 2.0),
+                Message::CursorMoved(Point::new(200.0, 100.0)),
+                Message::PaletteOpened,
+                Message::Picked(NodeKind::GoTo(None)),
+            ],
+        );
+        assert_eq!(flows[0].nodes[0].position, Point::ORIGIN);
+        assert!(editor.palette.is_none());
+    }
+
+    #[test]
+    fn a_way_out_has_one_wire_and_a_node_takes_many() {
+        let mut flow = AppFlow::new("a", Trigger::Start);
+        let first = flow.then(TRIGGER, 0, NodeKind::If { tests: Vec::new(), any: false });
+        let second = flow.add(NodeKind::Run(None), Point::ORIGIN);
+        let (mut flows, mut editor) = (vec![flow], Editor::default());
+        edited(
+            &mut flows,
+            &mut editor,
+            vec![
+                Message::Connected(pin(first, Pin::Way(0)), pin(second, Pin::In)),
+                // Drawn the other way round.
+                Message::Connected(pin(second, Pin::In), pin(first, Pin::Way(1))),
+                Message::Connected(pin(TRIGGER, Pin::Way(0)), pin(second, Pin::In)),
+            ],
+        );
+        let to: Vec<_> = flows[0].wires.iter().map(|wire| (wire.from, wire.way, wire.to)).collect();
+        assert_eq!(to, [(first, 0, second), (first, 1, second), (TRIGGER, 0, second)]);
+
+        edited(&mut flows, &mut editor, vec![Message::NodesDeleted(vec![TRIGGER, second])]);
+        assert!(flows[0].wires.is_empty());
+        assert_eq!(flows[0].nodes.len(), 1);
+    }
+
+    #[test]
+    fn wires_stay_with_their_values_when_a_match_changes() {
+        let matched = |arms: &[&str]| NodeKind::Match {
+            on: Value::Typed(String::new()),
+            arms: arms.iter().map(|arm| arm.to_string()).collect(),
+        };
+        let mut flow = AppFlow::new("a", Trigger::Start);
+        let node = flow.then(TRIGGER, 0, matched(&["a", "b"]));
+        let ends: Vec<_> = (0..3).map(|way| flow.then(node, way, NodeKind::Run(None))).collect();
+        let (mut flows, mut editor) = (vec![flow], Editor::default());
+
+        edited(&mut flows, &mut editor, vec![Message::WayAdded(node, matched(&["a", "b", "c"]))]);
+        let next = |flows: &[AppFlow], way| flows[0].next(node, way);
+        assert_eq!([0, 1, 2, 3].map(|way| next(&flows, way)), [
+            Some(ends[0]),
+            Some(ends[1]),
+            None,
+            Some(ends[2])
+        ]);
+
+        edited(&mut flows, &mut editor, vec![Message::WayRemoved(node, 0, matched(&["b", "c"]))]);
+        assert_eq!([0, 1, 2].map(|way| next(&flows, way)), [Some(ends[1]), None, Some(ends[2])]);
+    }
+}

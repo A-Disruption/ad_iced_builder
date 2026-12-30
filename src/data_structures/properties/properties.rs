@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::action_system::StateFieldRef;
 use crate::data_structures::types::type_implementations::*;
 use crate::data_structures::types::types::*;
 use crate::persistence::serde_iced;
@@ -678,8 +677,6 @@ pub struct Properties {
     pub grid_use_fluid: bool,          // Use fluid (auto-column) mode instead of fixed columns
     pub grid_fluid_max_width: f32,     // Max column width in fluid mode (default 200.0)
 
-    // Action system
-    pub state_field_override: Option<StateFieldRef>,
 }
 
 fn default_combobox_state() -> combo_box::State<String> {
@@ -1183,7 +1180,6 @@ impl Default for Properties {
             grid_fluid_max_width: 200.0,
 
             // Action system defaults
-            state_field_override: None,
         }
     }
 }

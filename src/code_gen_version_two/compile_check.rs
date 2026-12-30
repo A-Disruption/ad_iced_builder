@@ -12,7 +12,10 @@
 
 use super::CodeGeneratorV2;
 use super::tests as fixtures;
-use crate::action_system::flow::{AppFlow, FlowTrigger};
+use crate::action_system::flow::{
+    AppFlow, Change, Destination, EventRow, FieldRef, FieldSource, Is, Keys, NodeKind, TRIGGER,
+    Test, Trigger, Value as From,
+};
 use crate::data_structures::types::type_implementations::{
     ContainerAlignX, ContainerSizingMode, DataTableColumn, DataTableSelection, FontType,
 };
@@ -28,6 +31,8 @@ use iced::{Color, Length};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+const FLAGS: &str = "-Adead_code -Cdebuginfo=0";
 
 pub(crate) type Files = HashMap<String, String>;
 
@@ -56,6 +61,7 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("roles_iced", roles_project(DesignSystem::Iced)),
         ("roles_moonveil", roles_project(DesignSystem::Moonveil)),
         ("hosted_moonveil", hosted_project()),
+        ("actions", actions_app().files()),
         ("order_pages", order_pages(DesignSystem::Iced, true).files()),
         ("fields_iced", order_pages(DesignSystem::Iced, false).files()),
         ("fields_moonveil", order_pages(DesignSystem::Moonveil, false).files()),
@@ -423,24 +429,22 @@ fn names_project() -> Files {
 /// Every trigger that fires without a widget.
 fn flows_project() -> Files {
     let view_id = uuid::Uuid::new_v4();
-    let view = AppView::with_id(view_id, "Main View".to_string(), 0);
+    let mut view = AppView::with_id(view_id, "Main View".to_string(), 0);
+    let mut field = CustomStateField::new("count".to_string());
+    field.field_type = FieldType::I32;
+    let count = FieldRef { view: view_id, source: FieldSource::Own(field.id), path: Vec::new() };
+    view.custom_state.push(field);
 
     let flows = [
-        ("Tick", FlowTrigger::Timer { interval_ms: 1000 }),
-        (
-            "Save",
-            FlowTrigger::KeyCombo {
-                ctrl: true,
-                shift: true,
-                alt: false,
-                key: "s".to_string(),
-            },
-        ),
-        ("Begin", FlowTrigger::AppStartup),
+        ("Tick", Trigger::Timer { interval_ms: 1000 }),
+        ("Save", Trigger::Keys(Keys { ctrl: true, shift: true, alt: false, key: "s".into() })),
+        ("Send", Trigger::Keys(Keys { key: "enter".into(), ..Keys::default() })),
+        ("Begin", Trigger::Start),
     ]
     .map(|(name, trigger)| {
-        let mut flow = AppFlow::new(name.to_string(), trigger);
-        flow.sync_trigger_topology();
+        let mut flow = AppFlow::new(name, trigger);
+        let change = Change { field: Some(count.clone()), value: From::Formula("self.count + 1".into()) };
+        flow.then(TRIGGER, 0, NodeKind::Set(vec![change]));
         flow
     });
 
@@ -662,8 +666,10 @@ struct Compared {
     flows: Vec<AppFlow>,
     types: TypeSystem,
     size: [f32; 2],
-    /// Buttons pressed one after the other, with a picture after each. With
-    /// none there is one picture, of how the application starts.
+    /// Buttons pressed one after the other, with a picture after each and a
+    /// look at the state. With none there is one picture, of how the
+    /// application starts. `Name<x` types an x into the field that says Name,
+    /// and `!Tick` is what the flow Tick waits for.
     presses: Vec<String>,
 }
 
@@ -783,9 +789,31 @@ fn in_shell(
     }
 }
 
+/// How far under its name a field is pressed.
+const UNDER: f32 = 25.0;
+
+/// What the state of a run is, in words both sides can say.
+fn state_of(app: &Compared, run: &crate::logic::Run) -> Vec<String> {
+    let windows = BTreeMap::new();
+    let theme = iced::Theme::Dark;
+    let generator =
+        CodeGeneratorV2::new(&app.views, &windows, &theme, &app.types, &app.flows);
+    let project = generator.project().unwrap();
+    run.values()
+        .into_iter()
+        .filter(|(read, _)| project.is_shown(read.view) && is_compared(read))
+        .map(|(read, value)| format!("{}.{} = {value}", app.views[&read.view].name, read.key))
+        .collect()
+}
+
+/// The stand-in for a date picker's state writes itself in a way of its own.
+fn is_compared(read: &crate::logic::script::Read) -> bool {
+    read.ty.as_ref().is_some_and(|ty| !ty.contains("date_picker"))
+}
+
 /// Draws the project the way the builder's preview does, to `path` and a
-/// number.
-fn draw_preview(mut app: Compared, path: &Path) {
+/// number. Returns the state after every press.
+fn draw_preview(app: &Compared, path: &Path) -> Vec<Vec<String>> {
     let theme = match app.design.system {
         DesignSystem::Iced => iced::Theme::Dark,
         DesignSystem::Moonveil => {
@@ -794,54 +822,115 @@ fn draw_preview(mut app: Compared, path: &Path) {
     };
     let styles = CustomThemes::new(&theme);
     let mut run = app.run();
-    let drawn = |app: &Compared, run: &crate::logic::Run| {
-        let preview = crate::views::preview::view(
-            &run.views[&app.main].hierarchy,
-            &theme,
-            &styles,
-            false,
-            &run.views,
-            Some(app.main),
-            &app.types,
-        )
-;
-        // Each press needs a simulator of its own, over the views as they are.
-        let mut simulator =
-            iced_test::Simulator::with_size(Default::default(), app.size, preview);
-        let press = app.presses.first().cloned();
-        if let Some(press) = press {
-            simulator.click(press.as_str()).expect("the button is there");
-        }
-        simulator.into_messages().collect::<Vec<_>>()
-    };
+    run.page = Some(app.main);
+    let mut states = Vec::new();
 
     for index in 0..app.presses.len().max(1) {
-        for message in drawn(&app, &run) {
-            let _ = crate::views::preview::update(&app.flows, &mut run, message);
-        }
-        if !app.presses.is_empty() {
-            app.presses.remove(0);
-        }
+        let drawn = |run: &crate::logic::Run, press: Option<&String>| {
+            let page = run.page.unwrap();
+            let preview = crate::views::preview::view(
+                &run.views[&page].hierarchy,
+                &theme,
+                &styles,
+                false,
+                &run.views,
+                Some(page),
+                &app.types,
+            );
+            use iced_test::selector::Bounded as _;
+            // Each press needs a simulator of its own, over the views as they
+            // are.
+            let mut simulator =
+                iced_test::Simulator::with_size(Default::default(), app.size, preview);
+            match press {
+                Some(press) => {
+                    match press.split_once('<') {
+                        // A field is under the text that names it.
+                        Some((name, typed)) => {
+                            let name = simulator.find(name).expect("it is there").bounds();
+                            simulator.point_at([name.x + 20.0, name.y + name.height + UNDER]);
+                            simulator.simulate(iced_test::simulator::click());
+                            simulator.typewrite(typed);
+                        }
+                        None => {
+                            simulator.click(press.as_str()).expect("it is there");
+                        }
+                    }
+                }
+                None => {
+                    simulator
+                        .snapshot(&theme)
+                        .expect("the preview draws")
+                        .matches_image(format!("{}-{index}", path.display()))
+                        .expect("the picture is saved");
+                }
+            }
+            simulator.into_messages().collect::<Vec<_>>()
+        };
 
-        let preview = crate::views::preview::view(
-            &run.views[&app.main].hierarchy,
-            &theme,
-            &styles,
-            false,
-            &run.views,
-            Some(app.main),
-            &app.types,
-        );
-        iced_test::Simulator::with_size(Default::default(), app.size, preview)
-            .snapshot(&theme)
-            .expect("the preview draws")
-            .matches_image(format!("{}-{index}", path.display()))
-            .expect("the picture is saved");
+        if let Some(press) = app.presses.get(index) {
+            match press.strip_prefix('!') {
+                Some(name) => {
+                    run.signal(app.flows.iter().find(|flow| flow.name == name).unwrap().id);
+                }
+                None => {
+                    for message in drawn(&run, Some(press)) {
+                        let _ = crate::views::preview::update(&mut run, message);
+                    }
+                }
+            }
+        }
+        assert_eq!(run.problems().next(), None, "{:?}", app.presses.get(index));
+        drawn(&run, None);
+        states.push(state_of(app, &run));
     }
+    states
 }
 
-/// Has a generated project draw itself and compare that with the preview.
-fn add_picture_test(app: &Compared, package: &Path, picture: &Path) {
+/// Has a generated project draw itself and compare that, and what it keeps,
+/// with the preview.
+fn add_picture_test(app: &Compared, states: &[Vec<String>], package: &Path, picture: &Path) {
+    let windows = BTreeMap::new();
+    let theme = iced::Theme::Dark;
+    let mut generator =
+        CodeGeneratorV2::new(&app.views, &windows, &theme, &app.types, &app.flows);
+    let program = generator.program(&Default::default());
+    let project = generator.project().unwrap();
+
+    // Each view says what it keeps, as only it can see all of it.
+    let mut all = String::new();
+    for view in app.views.values().filter(|view| project.is_shown(view.id)) {
+        let (file, name) = match view.is_main {
+            true => ("main".to_string(), "App".to_string()),
+            false => (
+                super::to_snake_case(&view.name),
+                super::generated_view_type_name(&view.name),
+            ),
+        };
+        let mut code = format!("\n#[cfg(test)]\nimpl {name} {{\n    pub fn state(&self) -> Vec<String> {{\n        vec![\n");
+        for read in program.reads.iter().filter(|read| read.view == view.id && is_compared(read)) {
+            let field = crate::logic::parts::Field {
+                name: read.key.clone(),
+                ty: read.ty.clone().unwrap(),
+                initial: String::new(),
+                public: true,
+            };
+            let value = crate::logic::script::way_out(&field);
+            code += &format!("format!(\"{}.{} = {{}}\", {value}),\n", view.name, read.key);
+        }
+        code += "        ]\n    }\n}\n";
+        let file = package.join(format!("src/{file}.rs"));
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(file, text + code.as_str()).unwrap();
+        all += &format!("all.extend(app{}.state());\n", project.places[&view.id].path);
+    }
+    let signals: String = app
+        .flows
+        .iter()
+        .filter(|flow| matches!(flow.trigger, Trigger::Timer { .. } | Trigger::Keys(_)))
+        .map(|flow| format!("\"!{0}\" => vec![Message::{0}],\n", flow.name))
+        .collect();
+
     let main = package.join("src/main.rs");
     let code = std::fs::read_to_string(&main).unwrap();
     let picture = picture.to_string_lossy().replace('\\', "/");
@@ -856,17 +945,38 @@ fn add_picture_test(app: &Compared, package: &Path, picture: &Path) {
 fn looks_like_the_preview() {{
     let (mut app, _) = App::new();
     let presses: &[&str] = &{presses:?};
+    let states: &[&[&str]] = &{states:?};
 
     for index in 0..presses.len().max(1) {{
         if let Some(press) = presses.get(index) {{
-            let mut simulator =
-                iced_test::Simulator::with_size(Default::default(), {size:?}, app.view());
-            simulator.click(*press).unwrap();
-            let messages: Vec<_> = simulator.into_messages().collect();
+            let messages: Vec<Message> = match *press {{
+                {signals}
+                press => {{
+                    let mut simulator =
+                        iced_test::Simulator::with_size(Default::default(), {size:?}, app.view());
+                    match press.split_once('<') {{
+                        Some((name, typed)) => {{
+                            #[allow(unused_imports)]
+                            use iced_test::selector::Bounded as _;
+                            let name = simulator.find(name).unwrap().bounds();
+                            simulator.point_at([name.x + 20.0, name.y + name.height + {UNDER:?}]);
+                            simulator.simulate(iced_test::simulator::click());
+                            simulator.typewrite(typed);
+                        }}
+                        None => {{
+                            simulator.click(press).unwrap();
+                        }}
+                    }}
+                    simulator.into_messages().collect()
+                }}
+            }};
             for message in messages {{
                 let _ = app.update(message);
             }}
         }}
+        let mut all = Vec::new();
+        {all}
+        assert_eq!(all, states[index], "after {{:?}}", presses.get(index));
 
         let drawn = iced_test::Simulator::with_size(Default::default(), {size:?}, app.view())
             .snapshot(&app.theme())
@@ -878,7 +988,8 @@ fn looks_like_the_preview() {{
     }}
 }}
 "#
-        ),
+        )
+        .replace("&[[", "&[&[").replace("], [", "], &["),
     )
     .unwrap();
 
@@ -889,6 +1000,354 @@ fn looks_like_the_preview() {{
         text + "\n[dev-dependencies]\niced_test = \"0.15.0-dev\"\n",
     )
     .unwrap();
+}
+
+/// The project with every kind of node, for a picture of its flows.
+pub(crate) fn actions_project() -> (BTreeMap<uuid::Uuid, AppView>, Vec<AppFlow>, TypeSystem) {
+    let app = actions_app();
+    (app.views, app.flows, app.types)
+}
+
+/// Every kind of node and value, in views that sit inside each other and on a
+/// page of their own, used by pressing buttons.
+fn actions_app() -> Compared {
+    use crate::templates::{builtin, insert_page};
+
+    let (types, order, status) = order_types();
+    let FieldType::CustomStruct(order_id) = order else { unreachable!() };
+    let FieldType::CustomEnum(status_id) = status else { unreachable!() };
+    let maybe = |ty| FieldType::Option(Box::new(ty));
+    let design = Design::default();
+
+    let mut views = BTreeMap::new();
+    let mut main = uuid::Uuid::nil();
+    let button = |name: &str| builtin::button(name).named(name);
+    for (name, buttons) in [
+        ("Start", &["Count", "Sort", "Swap", "Open", "Ask"][..]),
+        ("Side", &["Deep", "Own"]),
+        ("Inner", &["Reach", "Both"]),
+        ("Other", &["Return"]),
+        ("Detail", &["Back", "Keep"]),
+    ] {
+        let page = builtin::page(buttons.iter().map(|name| button(name)));
+        insert_page(&mut views, &mut main, name, page.widget());
+    }
+    let id = |name: &str, views: &BTreeMap<uuid::Uuid, AppView>| {
+        views.values().find(|view| view.name == name).unwrap().id
+    };
+    let [start, side, inner, other, detail] =
+        ["Start", "Side", "Inner", "Other", "Detail"].map(|name| id(name, &views));
+
+    let mut widget = |view, kind, set: &dyn Fn(&mut Widget)| {
+        let view: &mut AppView = views.get_mut(&view).unwrap();
+        let parent = view.hierarchy.root().children[0].id;
+        let id = add(view, parent, kind);
+        set(view.hierarchy.get_widget_by_id_mut(id).unwrap());
+        id
+    };
+    let switcher = widget(start, WidgetType::ViewReference, &|widget| {
+        widget.properties.widget_name = "area".to_string();
+        widget.properties.referenced_view_id = Some(side);
+        widget.properties.extra_view_ids = vec![other];
+    });
+    widget(side, WidgetType::ViewReference, &|widget| {
+        widget.properties.referenced_view_id = Some(inner);
+    });
+    let mut field = |view, name: &str| {
+        widget(view, WidgetType::Text, &|widget| {
+            widget.properties.text_content = name.to_string();
+        });
+        widget(view, WidgetType::TextInput, &|widget| {
+            widget.properties.widget_name = name.to_string();
+            widget.properties.text_input_placeholder = name.to_string();
+        })
+    };
+    let (search, note) = (field(start, "Search"), field(inner, "Note"));
+    let editors = [start, inner].map(|view| widget(view, WidgetType::TextEditor, &|_| {}));
+    let check = widget(inner, WidgetType::Checkbox, &|_| {});
+
+    let own = |view: uuid::Uuid, fields: &[(&str, FieldType)], views: &mut BTreeMap<_, AppView>| {
+        let state = &mut views.get_mut(&view).unwrap().custom_state;
+        fields
+            .iter()
+            .map(|(name, ty)| {
+                let mut field = CustomStateField::new(name.to_string());
+                field.field_type = ty.clone();
+                let source = FieldSource::Own(field.id);
+                state.push(field);
+                FieldRef { view, source, path: Vec::new() }
+            })
+            .collect::<Vec<_>>()
+    };
+    let fields = own(
+        start,
+        &[
+            ("count", FieldType::I32),
+            ("name", FieldType::String),
+            ("total", FieldType::Decimal),
+            ("status", FieldType::CustomEnum(status_id)),
+            ("draft", FieldType::CustomStruct(order_id)),
+            ("tags", FieldType::Vec(Box::new(FieldType::String))),
+            ("maybe", maybe(FieldType::String)),
+            ("ratio", FieldType::F32),
+            ("due", FieldType::Date),
+            ("at", FieldType::DateTime),
+            ("key", FieldType::Uuid),
+            ("on", FieldType::Bool),
+            ("log", FieldType::String),
+        ],
+        &mut views,
+    );
+    let at = |name: &str, views: &BTreeMap<uuid::Uuid, AppView>| {
+        let index = views[&start].custom_state.iter().position(|field| field.name == name);
+        fields[index.unwrap()].clone()
+    };
+    let seen = own(side, &[("seen", FieldType::U32)], &mut views).remove(0);
+    let deep = own(inner, &[("deep", FieldType::I64)], &mut views).remove(0);
+    let kept = own(detail, &[("kept", FieldType::String)], &mut views).remove(0);
+    let inside = |name: &str| {
+        let mut field = at("draft", &views);
+        let def = types.get_struct(order_id).unwrap();
+        field.path.push(def.fields.iter().find(|field| field.name == name).unwrap().id);
+        field
+    };
+    let of = |view, widget, suffix: &str| FieldRef {
+        view,
+        source: FieldSource::Widget(widget, suffix.to_string()),
+        path: Vec::new(),
+    };
+    let field = |name: &str| at(name, &views);
+    let variant = |at: usize| types.get_enum(status_id).unwrap().variants[at].id;
+
+    let typed = |text: &str| From::Typed(text.to_string());
+    let rust = |code: &str| From::Formula(code.to_string());
+    let set = |all: Vec<(FieldRef, From)>| {
+        NodeKind::Set(
+            all.into_iter().map(|(field, value)| Change { field: Some(field), value }).collect(),
+        )
+    };
+    let log = |text: &str| {
+        set(vec![(field("log"), rust(&format!("format!(\"{{}}{text} \", self.log)")))])
+    };
+    let test = |left, is, right| Test { left, is, right };
+
+    let named = |view: uuid::Uuid, name: &str| {
+        let mut found = None;
+        crate::schema::each_widget(views[&view].hierarchy.root(), &mut |widget| {
+            if widget.properties.widget_name == name {
+                found = Some(widget.id);
+            }
+        });
+        EventRow { widget: Some((view, found.unwrap())), event: "on_press".to_string() }
+    };
+    let on = |name: &str, rows: Vec<EventRow>| AppFlow::new(name, Trigger::Events(rows));
+    let mut flows = Vec::new();
+
+    // Every type, typed in and taken from another field.
+    let mut flow = on("Count", vec![named(start, "Count")]);
+    let first = flow.then(
+        TRIGGER,
+        0,
+        set(vec![
+            (field("count"), rust("self.count + 1")),
+            (field("total"), From::Field(field("count"))),
+            (field("name"), From::Field(field("count"))),
+            (field("ratio"), From::Field(field("count"))),
+            (field("maybe"), From::Field(field("name"))),
+            (field("status"), From::Variant(variant(1))),
+            (field("due"), typed("2026-02-03")),
+            (field("at"), typed("2026-02-03 04:05")),
+            (field("key"), typed("67e55044-10b1-426f-9247-bb680e5fe0c8")),
+            (field("on"), typed("true")),
+            (inside("customer"), typed("Ann \"A\" \\ self.count")),
+            (inside("total"), typed("-12.50")),
+            (inside("due"), typed("2026-03-04")),
+            (inside("note"), From::Field(field("name"))),
+            (field("tags"), rust("vec![String::from(\"self.x\"), self.name.clone()]")),
+        ]),
+    );
+    flow.then(first, 0, NodeKind::Run(None));
+    flows.push(flow);
+
+    // Ways that part and meet.
+    let mut flow = on("Sort", vec![named(start, "Sort")]);
+    let sort = flow.then(
+        TRIGGER,
+        0,
+        NodeKind::Match {
+            on: From::Field(field("status")),
+            arms: vec![variant(0).to_string(), variant(1).to_string()],
+        },
+    );
+    let open = flow.then(sort, 0, log("open"));
+    let paid = flow.then(
+        sort,
+        1,
+        NodeKind::Match { on: From::Field(field("name")), arms: vec!["1".into(), "\"".into()] },
+    );
+    let one = flow.then(paid, 0, log("one"));
+    let many = flow.then(paid, 2, log("many"));
+    let end = flow.then(open, 0, log("end"));
+    for from in [one, many] {
+        flow.connect(crate::action_system::flow::Wire { from, way: 0, to: end });
+    }
+    flow.then(
+        end,
+        0,
+        NodeKind::Match { on: rust("self.count * 2"), arms: vec!["2".into(), "4".into()] },
+    );
+    flows.push(flow);
+
+    // Every comparison, in all the ways that hold.
+    let mut flow = on("Ask", vec![named(start, "Ask")]);
+    let asks = [
+        test(From::Field(field("count")), Is::Equal, typed("1")),
+        test(From::Field(field("count")), Is::Different, typed("0")),
+        test(From::Field(field("count")), Is::Less, rust("self.count + 1")),
+        test(From::Field(field("total")), Is::More, typed("0.5")),
+        test(From::Field(field("total")), Is::AtMost, typed("1")),
+        test(From::Field(field("ratio")), Is::AtLeast, typed("1")),
+        test(From::Field(field("name")), Is::Equal, typed("1")),
+        test(From::Field(field("name")), Is::Containing, typed("1")),
+        test(From::Field(field("name")), Is::StartingWith, From::Field(field("name"))),
+        test(From::Field(field("name")), Is::EndingWith, typed("")),
+        test(From::Field(field("name")), Is::Filled, typed("")),
+        test(From::Field(of(start, search, "_value")), Is::Empty, typed("")),
+        test(From::Field(field("maybe")), Is::Filled, typed("")),
+        test(From::Field(field("maybe")), Is::Equal, typed("1")),
+        test(From::Field(inside("note")), Is::Filled, typed("")),
+        test(From::Field(field("tags")), Is::Containing, typed("self.x")),
+        test(From::Field(field("tags")), Is::Filled, typed("")),
+        test(From::Field(field("due")), Is::Equal, typed("2026-02-03")),
+        test(From::Field(field("status")), Is::Equal, From::Variant(variant(1))),
+        test(From::Field(field("on")), Is::Yes, typed("")),
+        test(rust("self.count > 5"), Is::No, typed("")),
+    ];
+    let every = flow.then(TRIGGER, 0, NodeKind::If { tests: asks.to_vec(), any: false });
+    let yes = flow.then(every, 0, log("all"));
+    flow.then(every, 1, log("not all"));
+    let email = test(rust("String::from(\"a@b.c\")"), Is::Email, typed(""));
+    let not = test(From::Field(field("name")), Is::Email, typed(""));
+    let any = flow.then(yes, 0, NodeKind::If { tests: vec![not.clone(), email], any: true });
+    flow.then(any, 0, log("email"));
+    let none = flow.then(any, 1, NodeKind::If { tests: vec![not], any: false });
+    flow.then(none, 1, log("no email"));
+    flows.push(flow);
+
+    // From one view to another, and pages.
+    let mut flow = on("Swap", vec![named(start, "Swap")]);
+    let shows = |page| {
+        NodeKind::GoTo(Some(Destination::Switcher { view: start, widget: switcher, page }))
+    };
+    flow.then(TRIGGER, 0, shows(other));
+    flows.push(flow);
+    let mut flow = on("Return", vec![named(other, "Return")]);
+    let next = flow.then(TRIGGER, 0, shows(side));
+    flow.then(next, 0, set(vec![(field("log"), typed("returned "))]));
+    flows.push(flow);
+    let mut flow = on("Open", vec![named(start, "Open")]);
+    let next = flow.then(TRIGGER, 0, set(vec![(kept.clone(), From::Field(field("name")))]));
+    flow.then(next, 0, NodeKind::GoTo(Some(Destination::Page(detail))));
+    flows.push(flow);
+    let mut flow = on("Back", vec![named(detail, "Back")]);
+    let next = flow.then(TRIGGER, 0, set(vec![(field("name"), rust("self.kept.to_uppercase()"))]));
+    flow.then(next, 0, NodeKind::GoTo(Some(Destination::Page(start))));
+    flows.push(flow);
+    let mut flow = on("Keep", vec![named(detail, "Keep")]);
+    flow.then(TRIGGER, 0, set(vec![(kept, rust("format!(\"{}!\", self.kept)"))]));
+    flows.push(flow);
+
+    // What a view does for itself, and what the application does about it.
+    let mut flow = on("Own", vec![named(side, "Own")]);
+    flow.then(TRIGGER, 0, set(vec![(seen.clone(), rust("self.seen + 1"))]));
+    flows.push(flow);
+    let mut flow = on("Deep", vec![named(side, "Deep")]);
+    flow.then(TRIGGER, 0, set(vec![(deep.clone(), rust("i64::from(self.seen) + self.inner.deep"))]));
+    flows.push(flow);
+    let mut flow = on("Reach", vec![named(inner, "Reach")]);
+    let next = flow.then(TRIGGER, 0, set(vec![(field("count"), rust("self.deep as i32"))]));
+    flow.then(next, 0, set(vec![(of(inner, note, "_value"), typed("reached"))]));
+    flows.push(flow);
+    let mut flow = on("Both", vec![named(inner, "Both"), named(start, "Count")]);
+    let next = flow.then(TRIGGER, 0, set(vec![(field("ratio"), rust("self.ratio + 0.5"))]));
+    flow.connect(crate::action_system::flow::Wire { from: TRIGGER, way: 1, to: next });
+    let mut helper = AppFlow::new("Help", Trigger::Called);
+    helper.then(TRIGGER, 0, log("helped"));
+    flow.then(next, 0, NodeKind::Run(Some(helper.id)));
+    flows.extend([flow, helper]);
+
+    // What events bring along.
+    let input = |view, widget, event: &str| EventRow {
+        widget: Some((view, widget)),
+        event: event.to_string(),
+    };
+    let text = From::Event("text".to_string());
+    let rows = vec![input(start, search, "on_input"), input(inner, note, "on_input")];
+    let mut flow = on("Typing", rows);
+    let next = flow.then(TRIGGER, 0, set(vec![(field("name"), text.clone())]));
+    flow.connect(crate::action_system::flow::Wire { from: TRIGGER, way: 1, to: next });
+    flow.then(next, 0, set(vec![(field("count"), rust("text.len() as i32 + self.count"))]));
+    flows.push(flow);
+    let rows = vec![input(start, editors[0], "on_edit"), input(inner, editors[1], "on_edit")];
+    let mut flow = on("Writing", rows);
+    let next = flow.then(TRIGGER, 0, set(vec![(of(start, editors[0], "_text"), text)]));
+    flow.connect(crate::action_system::flow::Wire { from: TRIGGER, way: 1, to: next });
+    flows.push(flow);
+    let mut flow = on("Checked", vec![input(inner, check, "on_toggle")]);
+    flow.then(TRIGGER, 0, set(vec![(field("on"), From::Event("checked".to_string()))]));
+    flows.push(flow);
+
+    // What no widget sets off.
+    let mut flow = AppFlow::new("Tick", Trigger::Timer { interval_ms: 60_000 });
+    flow.then(TRIGGER, 0, log("tick"));
+    flows.push(flow);
+    let mut flow = AppFlow::new("Begin", Trigger::Start);
+    flow.then(TRIGGER, 0, set(vec![(seen, typed("40"))]));
+    flows.push(flow);
+    // The one that is not finished.
+    flows[0].nodes.pop();
+    flows[0].wires.pop();
+
+    for view in views.values_mut() {
+        view.hierarchy.refresh_looks(&design);
+    }
+    Compared {
+        design,
+        views,
+        main: start,
+        flows,
+        types,
+        size: [900.0, 1400.0],
+        presses: [
+            "Ask", "Count", "Ask", "Sort", "Count", "Sort", "!Tick", "Own", "Deep", "Reach",
+            "Both", "Note<x", "Search<y", "Swap", "Return", "Open", "Keep", "Back", "Count",
+        ]
+        .map(String::from)
+        .to_vec(),
+    }
+}
+
+/// The same presses as in the big check, which also asks the application.
+#[test]
+fn actions_do_what_they_say_in_the_preview() {
+    let app = actions_app();
+    let states = draw_preview(&app, &build_dir().join("pictures/actions"));
+    // The last time it was pressed.
+    let value = |press: &str, field: &str| {
+        let at = app.presses.iter().rposition(|other| other == press).unwrap();
+        let start = format!("{field} = ");
+        states[at].iter().find_map(|line| line.strip_prefix(&start)).unwrap().to_string()
+    };
+    assert_eq!(
+        value("Search<y", "Start.log"),
+        "not all helped all email one end helped many end tick helped "
+    );
+    assert_eq!(value("Deep", "Inner.deep"), "41");
+    assert_eq!(value("Reach", "Start.count"), "41");
+    assert_eq!(value("Swap", "Start.area_selection"), "Other");
+    assert_eq!(value("Return", "Start.log"), "returned ");
+    assert_eq!(value("Open", "Start.current_view"), "Detail");
+    assert_eq!(value("Back", "Start.name"), "Y!");
 }
 
 fn in_design(
@@ -954,7 +1413,8 @@ fn write_workspace(dir: &Path, projects: &[(&str, Files)]) {
     }
 
     let root = format!(
-        "[workspace]\nresolver = \"3\"\nmembers = [{}]\n{}",
+        "[workspace]\nresolver = \"3\"\nmembers = [{}]\n\n\
+         [profile.dev.package.\"*\"]\nopt-level = 1\n{}",
         members.join(", "),
         patch
     );
@@ -1003,6 +1463,8 @@ fn replace_changed(from: &Path, to: &Path) {
 #[test]
 #[ignore = "compiles every generated project; run it by name"]
 fn generated_projects_compile() {
+    let begun = std::time::Instant::now();
+    let took = |what: &str| println!("{what}: {:.0} s", begun.elapsed().as_secs_f32());
     let dir = build_dir().join("generated-check");
     let fresh = build_dir().join("generated-check-new");
     let _ = std::fs::remove_dir_all(&fresh);
@@ -1010,22 +1472,29 @@ fn generated_projects_compile() {
 
     write_workspace(&fresh, &projects());
 
+    took("projects written");
     let pictures = dir.join("pictures");
     let _ = std::fs::remove_dir_all(&pictures);
-    let compared = [
-        ("roles_iced", roles_app(DesignSystem::Iced)),
-        ("roles_moonveil", roles_app(DesignSystem::Moonveil)),
-        ("fields_iced", order_pages(DesignSystem::Iced, false)),
-        ("fields_moonveil", order_pages(DesignSystem::Moonveil, false)),
-        ("templates_iced", templates_app(DesignSystem::Iced)),
-        ("templates_moonveil", templates_app(DesignSystem::Moonveil)),
+    let compared: [(&str, fn() -> Compared); 7] = [
+        ("roles_iced", || roles_app(DesignSystem::Iced)),
+        ("roles_moonveil", || roles_app(DesignSystem::Moonveil)),
+        ("fields_iced", || order_pages(DesignSystem::Iced, false)),
+        ("fields_moonveil", || order_pages(DesignSystem::Moonveil, false)),
+        ("templates_iced", || templates_app(DesignSystem::Iced)),
+        ("templates_moonveil", || templates_app(DesignSystem::Moonveil)),
+        ("actions", actions_app),
     ];
-    let mut test = vec!["test", "--quiet", "--no-fail-fast"];
-    for (name, app) in compared {
-        add_picture_test(&app, &fresh.join(name), &pictures.join(name));
-        draw_preview(app, &pictures.join(name));
-        test.extend(["-p", name]);
-    }
+    std::thread::scope(|scope| {
+        for (name, app) in compared {
+            let (package, picture) = (fresh.join(name), pictures.join(name));
+            scope.spawn(move || {
+                let app = app();
+                let states = draw_preview(&app, &picture);
+                add_picture_test(&app, &states, &package, &picture);
+            });
+        }
+    });
+    took("previews drawn");
     replace_changed(&fresh, &dir);
 
     let cargo = |args: &[&str]| {
@@ -1036,7 +1505,7 @@ fn generated_projects_compile() {
             // uses.
             .env("CARGO_INCREMENTAL", "0")
             .env("CARGO_TARGET_DIR", dir.join("target"))
-            .env("RUSTFLAGS", "-Adead_code -Cdebuginfo=0")
+            .env("RUSTFLAGS", FLAGS)
             .status()
             .expect("cargo runs")
             .success()
@@ -1047,9 +1516,55 @@ fn generated_projects_compile() {
         "a generated project does not compile; the errors are above, the projects in {}",
         dir.display()
     );
+
+    took("projects compile");
+    // Built in one go: on its own a project may pick other features of the
+    // libraries, and build them all again.
+    let packages = compared.map(|(name, _)| ["-p", name]).concat();
+    assert!(cargo(&[&["test", "--quiet", "--no-run"], &packages[..]].concat()));
+    let programs = programs(&dir, &packages);
+    took("tests built");
+    // A graphics driver gives up on many more programs than this at a time.
+    let mut same = Vec::new();
+    for some in compared.chunks(3) {
+        let running: Vec<_> = some
+            .iter()
+            .map(|(name, _)| {
+                let program = programs.get(*name).expect("it was built");
+                (*name, Command::new(program).arg("--quiet").spawn().expect("it runs"))
+            })
+            .collect();
+        for (name, mut program) in running {
+            same.push((name, program.wait().unwrap().success()));
+        }
+    }
+    took("applications drawn");
+    let different: Vec<_> =
+        same.into_iter().filter(|(_, same)| !same).map(|(name, _)| name).collect();
     assert!(
-        cargo(&test),
-        "a generated application does not look like its preview; see {}",
+        different.is_empty(),
+        "{different:?} do not look or act like their previews; see {}",
         pictures.display()
     );
+}
+
+/// Where cargo put the tests of each package.
+fn programs(dir: &Path, packages: &[&str]) -> HashMap<String, PathBuf> {
+    let built = Command::new(env!("CARGO"))
+        .args(["test", "--no-run", "--quiet", "--message-format", "json"])
+        .args(packages)
+        .current_dir(dir)
+        .env("CARGO_INCREMENTAL", "0")
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .env("RUSTFLAGS", FLAGS)
+        .output()
+        .expect("cargo runs");
+    String::from_utf8_lossy(&built.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|line| {
+            let program = line["executable"].as_str()?;
+            Some((line["target"]["name"].as_str()?.to_string(), PathBuf::from(program)))
+        })
+        .collect()
 }

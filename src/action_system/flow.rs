@@ -1,402 +1,393 @@
-use crate::action_system::graph::ActionGraph;
-use crate::action_system::node_kinds::{ActionNodeKind, StateAssignment};
+//! A flow: what sets it off, and the nodes that follow.
+//!
+//! Everything is named by its ID, so nothing here has to hear about a new
+//! name. Wires say what comes next and nothing else; the values a node works
+//! with are chosen on the node.
+
+use crate::data_structures::types::types::WidgetId;
+use iced::Point;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-/// One row in a WidgetEvent trigger: independently selects an event type + a target widget.
+/// The number of the node that shows what sets the flow off.
+pub const TRIGGER: u64 = 0;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct WidgetEventRow {
-    pub id: Uuid,
-    /// Event name, e.g. "on_press".
-    pub event_type: String,
-    /// `(view_id, widget_id.0)`, `None` when not yet selected.
-    pub target: Option<(Uuid, usize)>,
-}
-
-impl WidgetEventRow {
-    pub fn new() -> Self {
-        Self {
-            id: Uuid::new_v4(),
-            event_type: "on_press".to_string(),
-            target: None,
-        }
-    }
-}
-
-/// A flow — one unit of behavior triggered by an event, timer, key combo, startup, or callable entry.
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppFlow {
     pub id: Uuid,
+    /// The method the flow becomes is called after this.
     pub name: String,
-    pub trigger: FlowTrigger,
-    pub graph: ActionGraph,
     pub enabled: bool,
+    pub trigger: Trigger,
+    #[serde(with = "crate::persistence::serde_iced::point")]
+    pub trigger_position: Point,
+    /// In the order they are drawn.
+    pub nodes: Vec<Node>,
+    pub wires: Vec<Wire>,
+    #[serde(with = "crate::persistence::serde_iced::point")]
+    pub camera: Point,
+    pub zoom: f32,
 }
 
-/// How a flow is triggered.
+/// What sets a flow off.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum FlowTrigger {
-    /// Triggered by widget events. Each row independently selects an event + target widget.
-    WidgetEvent { rows: Vec<WidgetEventRow> },
-    /// Triggered at a repeating interval.
+pub enum Trigger {
+    /// Something widgets report. Each has a way out of its own.
+    Events(Vec<EventRow>),
     Timer { interval_ms: u64 },
-    /// Triggered by a keyboard shortcut.
-    KeyCombo {
-        ctrl: bool,
-        shift: bool,
-        alt: bool,
-        key: String,
-    },
-    /// Triggered once when the app starts.
-    AppStartup,
-    /// Callable flow (invoked via `CallFlow`) — not triggered automatically.
-    #[serde(alias = "Named")]
-    Callable,
+    Keys(Keys),
+    /// The application starts.
+    Start,
+    /// Another flow runs it.
+    Called,
 }
 
-impl FlowTrigger {
-    pub fn kind_label(&self) -> &'static str {
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventRow {
+    pub widget: Option<(Uuid, WidgetId)>,
+    /// By its name in `logic::parts`.
+    pub event: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Keys {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Node {
+    pub id: u64,
+    pub kind: NodeKind,
+    #[serde(with = "crate::persistence::serde_iced::point")]
+    pub position: Point,
+}
+
+/// What follows one of a node's ways out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Wire {
+    pub from: u64,
+    pub way: usize,
+    pub to: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum NodeKind {
+    /// Gives fields new values, one after the other.
+    Set(Vec<Change>),
+    /// Goes one of two ways.
+    If { tests: Vec<Test>, any: bool },
+    /// Goes a way for each value something can have.
+    Match { on: Value, arms: Vec<String> },
+    GoTo(Option<Destination>),
+    /// Runs another flow, then goes on.
+    Run(Option<Uuid>),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    pub field: Option<FieldRef>,
+    pub value: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Test {
+    pub left: Value,
+    pub is: Is,
+    pub right: Value,
+}
+
+impl Default for Test {
+    fn default() -> Self {
+        Self { left: Value::default(), is: Is::Equal, right: Value::default() }
+    }
+}
+
+/// Where a value comes from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Value {
+    /// Typed in, and read as whatever type is called for.
+    Typed(String),
+    /// A variant of an enum.
+    Variant(Uuid),
+    Field(FieldRef),
+    /// Something the event brought along.
+    Event(String),
+    /// Rust.
+    Formula(String),
+}
+
+impl Default for Value {
+    fn default() -> Self {
+        Self::Typed(String::new())
+    }
+}
+
+/// A field of a view's state, or one inside it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FieldRef {
+    pub view: Uuid,
+    pub source: FieldSource,
+    /// The fields of structs to go through from there.
+    pub path: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FieldSource {
+    /// One the user made.
+    Own(Uuid),
+    /// One a widget brings along, by what comes after the widget's name.
+    Widget(WidgetId, String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Destination {
+    /// The whole window shows this view.
+    Page(Uuid),
+    /// A page switcher shows one of its pages.
+    Switcher { view: Uuid, widget: WidgetId, page: Uuid },
+}
+
+/// How two values are compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Is {
+    Equal,
+    Different,
+    Less,
+    More,
+    AtMost,
+    AtLeast,
+    Containing,
+    StartingWith,
+    EndingWith,
+    Empty,
+    Filled,
+    Yes,
+    No,
+    Email,
+}
+
+impl Is {
+    pub const ALL: [Self; 14] = [
+        Self::Equal,
+        Self::Different,
+        Self::Less,
+        Self::More,
+        Self::AtMost,
+        Self::AtLeast,
+        Self::Containing,
+        Self::StartingWith,
+        Self::EndingWith,
+        Self::Empty,
+        Self::Filled,
+        Self::Yes,
+        Self::No,
+        Self::Email,
+    ];
+
+    /// Whether it takes something to compare with.
+    pub fn compares(self) -> bool {
+        !matches!(self, Self::Empty | Self::Filled | Self::Yes | Self::No | Self::Email)
+    }
+}
+
+impl std::fmt::Display for Is {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Equal => "is",
+            Self::Different => "is not",
+            Self::Less => "is less than",
+            Self::More => "is more than",
+            Self::AtMost => "is at most",
+            Self::AtLeast => "is at least",
+            Self::Containing => "contains",
+            Self::StartingWith => "starts with",
+            Self::EndingWith => "ends with",
+            Self::Empty => "is empty",
+            Self::Filled => "is not empty",
+            Self::Yes => "is true",
+            Self::No => "is false",
+            Self::Email => "is an email address",
+        })
+    }
+}
+
+impl Keys {
+    /// The keys that are not characters, by iced's names for them.
+    pub const NAMED: [&str; 27] = [
+        "Enter", "Escape", "Tab", "Space", "Backspace", "Delete", "Insert", "Home", "End",
+        "PageUp", "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "F1", "F2", "F3",
+        "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    ];
+
+    /// The key's name, if it is not a character.
+    pub fn named(&self) -> Option<&'static str> {
+        let key = self.key.trim();
+        Self::NAMED.into_iter().find(|name| name.eq_ignore_ascii_case(key))
+    }
+
+    /// Whether these are the keys that were pressed.
+    pub fn are(&self, key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers) -> bool {
+        let is_key = match key {
+            iced::keyboard::Key::Named(named) => self.named() == Some(&format!("{named:?}")),
+            iced::keyboard::Key::Character(character) => {
+                !self.key.trim().is_empty() && character.eq_ignore_ascii_case(self.key.trim())
+            }
+            iced::keyboard::Key::Unidentified => false,
+        };
+        is_key
+            && (modifiers.control(), modifiers.shift(), modifiers.alt())
+                == (self.ctrl, self.shift, self.alt)
+    }
+}
+
+impl NodeKind {
+    /// One of each, as they are when they are added.
+    pub fn all() -> Vec<Self> {
+        vec![
+            Self::Set(vec![Change::default()]),
+            Self::If { tests: vec![Test::default()], any: false },
+            Self::Match { on: Value::default(), arms: Vec::new() },
+            Self::GoTo(None),
+            Self::Run(None),
+        ]
+    }
+
+    pub fn label(&self) -> &'static str {
         match self {
-            Self::WidgetEvent { .. } => "Widget Event",
-            Self::Timer { .. } => "Timer",
-            Self::KeyCombo { .. } => "Key Combo",
-            Self::AppStartup => "App Startup",
-            Self::Callable => "Callable Flow",
+            Self::Set(_) => "Set state",
+            Self::If { .. } => "If",
+            Self::Match { .. } => "Match",
+            Self::GoTo(_) => "Go to page",
+            Self::Run(_) => "Run flow",
         }
     }
 
-    /// All selectable trigger kinds (for picker lists).
-    pub fn all_kinds() -> Vec<Self> {
-        vec![
-            Self::WidgetEvent {
-                rows: vec![WidgetEventRow::new()],
-            },
-            Self::Timer { interval_ms: 1000 },
-            Self::KeyCombo {
-                ctrl: false,
-                shift: false,
-                alt: false,
-                key: String::new(),
-            },
-            Self::AppStartup,
-            Self::Callable,
-        ]
+    pub fn description(&self) -> &'static str {
+        match self {
+            Self::Set(_) => "Give fields new values",
+            Self::If { .. } => "Choose between two ways on",
+            Self::Match { .. } => "A way on for each value",
+            Self::GoTo(_) => "Show another page",
+            Self::Run(_) => "Do what another flow does",
+        }
     }
 }
 
-impl std::fmt::Display for FlowTrigger {
+impl Trigger {
+    pub fn all() -> Vec<Self> {
+        vec![
+            Self::Events(vec![EventRow::default()]),
+            Self::Timer { interval_ms: 1000 },
+            Self::Keys(Keys::default()),
+            Self::Start,
+            Self::Called,
+        ]
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Events(_) => "When a widget",
+            Self::Timer { .. } => "Every so often",
+            Self::Keys(_) => "On a shortcut",
+            Self::Start => "When it starts",
+            Self::Called => "When run by a flow",
+        }
+    }
+
+    /// How many ways out it has.
+    pub fn ways(&self) -> usize {
+        match self {
+            Self::Events(rows) => rows.len(),
+            _ => 1,
+        }
+    }
+}
+
+impl std::fmt::Display for Trigger {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.kind_label())
+        f.write_str(self.label())
+    }
+}
+
+impl Default for EventRow {
+    fn default() -> Self {
+        Self { widget: None, event: "on_press".to_string() }
     }
 }
 
 impl AppFlow {
-    pub fn new(name: String, trigger: FlowTrigger) -> Self {
+    pub fn new(name: impl Into<String>, trigger: Trigger) -> Self {
         Self {
             id: Uuid::new_v4(),
-            name,
-            trigger,
-            graph: ActionGraph::new_named_action(),
+            name: name.into(),
             enabled: true,
+            trigger,
+            trigger_position: Point::new(60.0, 80.0),
+            nodes: Vec::new(),
+            wires: Vec::new(),
+            camera: Point::ORIGIN,
+            zoom: 1.0,
         }
     }
 
-    /// Canonical trigger-node topology sync for this flow.
-    /// Rebuilds trigger ports for the current trigger kind and prunes stale trigger edges.
-    pub fn sync_trigger_topology(&mut self) {
-        let trigger_kind_label = self.trigger.kind_label().to_string();
-        let trigger_event_name = match &self.trigger {
-            FlowTrigger::WidgetEvent { .. } => "widget_event".to_string(),
-            FlowTrigger::Timer { .. } => "timer".to_string(),
-            FlowTrigger::KeyCombo { .. } => "key_combo".to_string(),
-            FlowTrigger::AppStartup => "app_startup".to_string(),
-            FlowTrigger::Callable => "entry".to_string(),
-        };
+    pub fn node(&self, id: u64) -> Option<&Node> {
+        self.nodes.iter().find(|node| node.id == id)
+    }
 
-        let (trigger_id, valid_in_ports, valid_out_ports) = {
-            let Some(trigger_node) = self.graph.nodes.iter_mut().find(|n| n.is_trigger()) else {
-                return;
-            };
+    pub fn node_mut(&mut self, id: u64) -> Option<&mut Node> {
+        self.nodes.iter_mut().find(|node| node.id == id)
+    }
 
-            if !matches!(trigger_node.kind, ActionNodeKind::Trigger { .. }) {
-                trigger_node.kind = ActionNodeKind::Trigger {
-                    event_name: trigger_event_name.clone(),
-                    // Non-widget trigger kinds currently expose no payload ports.
-                    output_ports: Vec::new(),
-                };
+    /// Adds a node and returns its number.
+    pub fn add(&mut self, kind: NodeKind, position: Point) -> u64 {
+        let id = self.nodes.iter().map(|node| node.id).max().unwrap_or(TRIGGER) + 1;
+        self.nodes.push(Node { id, kind, position });
+        id
+    }
+
+    /// Adds a node after a way out of another, beside it.
+    pub fn then(&mut self, from: u64, way: usize, kind: NodeKind) -> u64 {
+        let beside = self.node(from).map_or(self.trigger_position, |node| node.position);
+        let down = way as f32 * 180.0;
+        let id = self.add(kind, Point::new(beside.x + 380.0, beside.y + down));
+        self.connect(Wire { from, way, to: id });
+        id
+    }
+
+    /// Draws a wire. One way out leads to one place.
+    pub fn connect(&mut self, wire: Wire) {
+        self.wires.retain(|other| (other.from, other.way) != (wire.from, wire.way));
+        self.wires.push(wire);
+    }
+
+    pub fn next(&self, from: u64, way: usize) -> Option<u64> {
+        self.wires.iter().find(|wire| (wire.from, wire.way) == (from, way)).map(|wire| wire.to)
+    }
+
+    /// Closes the gap a way out leaves behind.
+    pub fn without_way(&mut self, from: u64, way: usize) {
+        self.wires.retain(|wire| (wire.from, wire.way) != (from, way));
+        for wire in &mut self.wires {
+            if wire.from == from && wire.way > way {
+                wire.way -= 1;
             }
+        }
+    }
 
-            if let ActionNodeKind::Trigger {
-                event_name,
-                output_ports,
-            } = &mut trigger_node.kind
-            {
-                *event_name = trigger_event_name;
-                // Non-widget trigger kinds currently expose no payload ports.
-                output_ports.clear();
-            }
-
-            match &self.trigger {
-                FlowTrigger::WidgetEvent { rows } => {
-                    trigger_node.rebuild_ports_for_widget_event(rows)
-                }
-                _ => trigger_node.rebuild_ports(),
-            }
-            trigger_node.kind_label_override = Some(trigger_kind_label);
-
-            let valid_in_ports: HashSet<u64> = trigger_node
-                .cached_ports_in
-                .iter()
-                .map(|p| p.id.0)
-                .collect();
-            let valid_out_ports: HashSet<u64> = trigger_node
-                .cached_ports_out
-                .iter()
-                .map(|p| p.id.0)
-                .collect();
-            (trigger_node.id, valid_in_ports, valid_out_ports)
-        };
-
-        self.graph.edges.retain(|e| {
-            let from_ok = if e.from_node == trigger_id {
-                valid_out_ports.contains(&e.from_port)
-            } else {
-                true
-            };
-            let to_ok = if e.to_node == trigger_id {
-                valid_in_ports.contains(&e.to_port)
-            } else {
-                true
-            };
-            from_ok && to_ok
+    pub fn remove(&mut self, ids: &[u64]) {
+        self.nodes.retain(|node| !ids.contains(&node.id));
+        self.wires.retain(|wire| {
+            !ids.contains(&wire.to) && (wire.from == TRIGGER || !ids.contains(&wire.from))
         });
     }
 }
 
-fn callable_flow_id_index(flows: &[AppFlow]) -> HashMap<String, Option<Uuid>> {
-    let mut by_name: HashMap<String, Option<Uuid>> = HashMap::new();
-    for flow in flows
-        .iter()
-        .filter(|f| f.enabled && matches!(f.trigger, FlowTrigger::Callable))
-    {
-        by_name
-            .entry(flow.name.clone())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(flow.id));
-    }
-    by_name
-}
-
-fn normalize_legacy_node_kinds(flows: &mut [AppFlow]) {
-    let callable_by_name = callable_flow_id_index(flows);
-    for flow in flows {
-        for node in &mut flow.graph.nodes {
-            let replacement = match &node.kind {
-                ActionNodeKind::SetState {
-                    target,
-                    value_source,
-                } => Some(ActionNodeKind::StateMutation {
-                    assignments: vec![StateAssignment {
-                        target: target.clone(),
-                        value_source: value_source.clone(),
-                    }],
-                }),
-                ActionNodeKind::UpdateState { assignments } => {
-                    Some(ActionNodeKind::StateMutation {
-                        assignments: assignments.clone(),
-                    })
-                }
-                ActionNodeKind::CallAction { action_name } => Some(ActionNodeKind::CallFlow {
-                    flow_id: action_name
-                        .as_ref()
-                        .and_then(|name| callable_by_name.get(name).copied().flatten()),
-                }),
-                _ => None,
-            };
-            if let Some(kind) = replacement {
-                node.kind = kind;
-            }
-        }
-    }
-}
-
-/// Rebuilds transient graph caches for all flows and applies canonical trigger topology sync.
-pub fn rebuild_cached_graph_ports(flows: &mut [AppFlow]) {
-    normalize_legacy_node_kinds(flows);
-    for flow in flows {
-        for node in &mut flow.graph.nodes {
-            node.rebuild_ports();
-        }
-        flow.sync_trigger_topology();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::action_system::graph::{ActionEdge, ActionNodeData};
-    use crate::action_system::node_kinds::{ActionValue, StateAssignment, ValueSource};
-    use iced::Point;
-
-    #[test]
-    fn sync_trigger_topology_rebuilds_widget_event_ports_and_prunes_stale_trigger_edges() {
-        let view_id = Uuid::new_v4();
-        let row = WidgetEventRow {
-            id: Uuid::new_v4(),
-            event_type: "on_press".to_string(),
-            target: Some((view_id, 1)),
-        };
-        let mut flow = AppFlow::new(
-            "flow".to_string(),
-            FlowTrigger::WidgetEvent {
-                rows: vec![row.clone()],
-            },
-        );
-
-        let set_state = ActionNodeData::new(
-            2,
-            ActionNodeKind::StateMutation {
-                assignments: vec![StateAssignment {
-                    target: None,
-                    value_source: ValueSource::Literal(ActionValue::String(String::new())),
-                }],
-            },
-            Point::new(280.0, 120.0),
-        );
-        let set_state_in = set_state
-            .cached_ports_in
-            .iter()
-            .find(|p| p.label == "flow_in")
-            .expect("setstate flow_in")
-            .id
-            .0;
-        flow.graph.nodes.push(set_state);
-        flow.graph.z_order.push(2);
-        flow.graph.next_id = 3;
-
-        // Stale edge from old generic trigger flow_out port (1001).
-        flow.graph.edges.push(ActionEdge {
-            from_node: 1,
-            from_port: 1001,
-            to_node: 2,
-            to_port: set_state_in,
-        });
-
-        flow.sync_trigger_topology();
-
-        let trigger = flow
-            .graph
-            .nodes
-            .iter()
-            .find(|n| n.is_trigger())
-            .expect("trigger node");
-        assert_eq!(trigger.cached_ports_out.len(), 1);
-        assert_eq!(trigger.cached_ports_out[0].label, "on_press");
-        let expected_port_id = 1 * 1_000 + 500 + (row.id.as_u128() as u64 & 0xFFF);
-        assert_eq!(trigger.cached_ports_out[0].id.0, expected_port_id);
-        assert_eq!(trigger.kind_label_override.as_deref(), Some("Widget Event"));
-        assert!(flow.graph.edges.is_empty());
-    }
-
-    #[test]
-    fn rebuild_cached_graph_ports_applies_trigger_sync_for_all_flows() {
-        let view_id = Uuid::new_v4();
-        let row = WidgetEventRow {
-            id: Uuid::new_v4(),
-            event_type: "on_toggle".to_string(),
-            target: Some((view_id, 3)),
-        };
-        let mut widget_flow = AppFlow::new(
-            "widget".to_string(),
-            FlowTrigger::WidgetEvent { rows: vec![row] },
-        );
-        let mut callable_flow = AppFlow::new("callable".to_string(), FlowTrigger::Callable);
-
-        for node in &mut widget_flow.graph.nodes {
-            node.cached_ports_in.clear();
-            node.cached_ports_out.clear();
-            node.cached_height = 0.0;
-        }
-        for node in &mut callable_flow.graph.nodes {
-            node.cached_ports_in.clear();
-            node.cached_ports_out.clear();
-            node.cached_height = 0.0;
-        }
-
-        let mut flows = vec![widget_flow, callable_flow];
-        rebuild_cached_graph_ports(&mut flows);
-
-        let widget_trigger = flows[0]
-            .graph
-            .nodes
-            .iter()
-            .find(|n| n.is_trigger())
-            .expect("widget trigger");
-        assert_eq!(widget_trigger.cached_ports_out.len(), 1);
-        assert_eq!(widget_trigger.cached_ports_out[0].label, "on_toggle");
-        assert_eq!(
-            widget_trigger.kind_label_override.as_deref(),
-            Some("Widget Event")
-        );
-
-        let callable_trigger = flows[1]
-            .graph
-            .nodes
-            .iter()
-            .find(|n| n.is_trigger())
-            .expect("callable trigger");
-        assert_eq!(callable_trigger.cached_ports_out.len(), 1);
-        assert_eq!(callable_trigger.cached_ports_out[0].label, "flow_out");
-        assert_eq!(
-            callable_trigger.kind_label_override.as_deref(),
-            Some("Callable Flow")
-        );
-    }
-
-    #[test]
-    fn rebuild_cached_graph_ports_converts_legacy_call_action_to_call_flow_id() {
-        let callable_id = Uuid::new_v4();
-        let mut callable = AppFlow::new("Callable".to_string(), FlowTrigger::Callable);
-        callable.id = callable_id;
-
-        let mut caller = AppFlow::new("Caller".to_string(), FlowTrigger::Callable);
-        caller.graph.nodes.push(ActionNodeData::new(
-            2,
-            ActionNodeKind::CallAction {
-                action_name: Some("Callable".to_string()),
-            },
-            Point::new(260.0, 120.0),
-        ));
-        caller.graph.z_order.push(2);
-        caller.graph.next_id = 3;
-
-        let mut flows = vec![callable, caller];
-        rebuild_cached_graph_ports(&mut flows);
-
-        let caller_node = flows[1]
-            .graph
-            .nodes
-            .iter()
-            .find(|n| n.id == 2)
-            .expect("caller node");
-        match &caller_node.kind {
-            ActionNodeKind::CallFlow { flow_id } => assert_eq!(*flow_id, Some(callable_id)),
-            other => panic!("expected CallFlow, got {other:?}"),
-        }
-
-        // Rename callable flow after conversion; stable id reference must remain valid.
-        flows[0].name = "Callable Renamed".to_string();
-        rebuild_cached_graph_ports(&mut flows);
-        let caller_node_after_rename = flows[1]
-            .graph
-            .nodes
-            .iter()
-            .find(|n| n.id == 2)
-            .expect("caller node after rename");
-        match &caller_node_after_rename.kind {
-            ActionNodeKind::CallFlow { flow_id } => assert_eq!(*flow_id, Some(callable_id)),
-            other => panic!("expected CallFlow, got {other:?}"),
-        }
-    }
+/// Flows as they were saved. One from before they were rebuilt cannot be read
+/// and is left out.
+pub fn saved<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<AppFlow>, D::Error> {
+    let saved = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(saved.into_iter().filter_map(|flow| serde_json::from_value(flow).ok()).collect())
 }

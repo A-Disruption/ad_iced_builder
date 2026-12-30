@@ -1,6 +1,4 @@
 use crate::action_system::custom_state::CustomStateField;
-use crate::action_system::flow::AppFlow;
-use crate::action_system::node_kinds::ActionValue;
 use crate::data_structures::{
     properties::properties::Properties, widget_hierarchy::WidgetHierarchy,
 };
@@ -108,15 +106,9 @@ pub struct AppView {
     pub _is_component: bool,
     /// User-defined state fields for this view (not auto-generated from widgets).
     pub custom_state: Vec<CustomStateField>,
-    /// Live-preview runtime values keyed by stable field key
-    /// (custom field IDs plus generated view-selection field keys).
-    pub custom_state_values: HashMap<Uuid, ActionValue>,
     /// While the preview runs, what each field and piece of Rust came to.
     #[serde(skip)]
     pub live: HashMap<String, String>,
-    /// Flows stored on the view for legacy migration only (loaded from old saves, then moved to app level).
-    #[serde(default, skip_serializing)]
-    pub flows: Vec<AppFlow>,
     /// Override the generated state field name prefix for auto-state widgets.
     /// Maps widget_id.0 (usize cast to u64) → custom snake_case name.
     pub widget_state_names: HashMap<u64, String>,
@@ -136,9 +128,7 @@ impl AppView {
             is_main: order == 0,
             _is_component: false,
             custom_state: Vec::new(),
-            custom_state_values: HashMap::new(),
             live: HashMap::new(),
-            flows: Vec::new(),
             widget_state_names: HashMap::new(),
             made_from: None,
         }
@@ -154,9 +144,7 @@ impl AppView {
             is_main: order == 0,
             _is_component: false,
             custom_state: Vec::new(),
-            custom_state_values: HashMap::new(),
             live: HashMap::new(),
-            flows: Vec::new(),
             widget_state_names: HashMap::new(),
             made_from: None,
         }

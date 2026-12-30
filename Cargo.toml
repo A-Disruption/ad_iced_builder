@@ -88,9 +88,6 @@ rawr-lower = { opt-level = 2 }
 
 [features]
 default = []
-# The node-graph action editor. Parked until `flow_editor` is ported to
-# iced master; the action *data model* and *code generation* stay compiled.
-action_editor = []
 
 # `iced` is asked for by version above and pointed at a source here, so every
 # crate in the graph asking for `iced 0.15.0-dev` resolves to one checkout —
