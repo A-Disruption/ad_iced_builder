@@ -16,6 +16,7 @@ use crate::data_structures::types::types::{AppView, WidgetId};
 use crate::enum_builder::{FieldType, TypeChoice, TypeSystem};
 use crate::icon;
 use crate::schema::{self, Edit, Layout, Place, Row, RowId, Table, TableId, WidgetState};
+use crate::views::rows_page;
 use crate::templates::from_struct::{self, Missing, Shape};
 
 const WIDTH: f32 = 300.0;
@@ -88,6 +89,8 @@ pub enum Message {
     /// Handled by the app: gives a page the fields its struct has gained, or
     /// with `false` stops mentioning them.
     SettleMissing(Uuid, bool),
+    /// Handled by the app: goes to the rows, and works with them.
+    Rows(rows_page::Message),
     /// Handled by the app: shows the widget a piece of state comes from.
     OpenWidget(Uuid, WidgetId),
 }
@@ -286,6 +289,7 @@ pub fn update(state: &mut State, layout: &mut Layout, message: Message) -> bool 
         | Message::MakePage(..)
         | Message::MakePages(_)
         | Message::SettleMissing(..)
+        | Message::Rows(_)
         | Message::OpenWidget(..) => false,
     }
 }
@@ -341,6 +345,7 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let bar = container(
         row![
+            rows_page::switch(false).map(Message::Rows),
             text_input("Find a table, field or type", &state.search)
                 .on_input(Message::Search)
                 .on_submit(Message::Go)

@@ -57,6 +57,10 @@ chrome_icons! {
     chevron_down => "chevron-down",
     /// Up one place.
     chevron_up => "chevron-up",
+    /// Back a page.
+    chevron_left => "chevron-left",
+    /// Close.
+    x => "x",
     /// A tree row that is closed.
     chevron_right => "chevron-right",
     /// The generated-code view.

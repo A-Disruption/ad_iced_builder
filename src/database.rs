@@ -4,6 +4,7 @@
 //! how a struct becomes a row and back, for the exported application and the
 //! preview alike.
 
+pub mod other;
 pub mod store;
 pub mod test_db;
 pub mod updates;
@@ -12,7 +13,6 @@ pub mod updates;
 mod tests;
 
 use crate::enum_builder::{EnumDef, FieldDef, FieldType, StructDef, TypeId, TypeSystem};
-use crate::code_gen_version_two::builder::to_snake_case;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -63,7 +63,13 @@ pub enum Kind {
     Choice(Vec<(Uuid, String)>),
     /// Something with other values in it, which have names of their own: what
     /// they are of, and where they are.
-    Packed { inside: Vec<(String, String)> },
+    Packed {
+        inside: Vec<(String, String)>,
+        /// The variants the values can be: what they are of, where, and what
+        /// they are called.
+        #[serde(default)]
+        variants: Vec<(String, String, String)>,
+    },
 }
 
 /// Words SQL has a use for.
@@ -113,9 +119,25 @@ impl Kind {
     }
 
     fn packed(ty: &FieldType, types: &TypeSystem) -> Self {
-        let mut inside = Vec::new();
-        names_inside(ty, types, String::new(), "value".to_string(), &mut Vec::new(), &mut inside);
-        Self::Packed { inside }
+        let (mut inside, mut variants) = (Vec::new(), Vec::new());
+        let at = (String::new(), "value".to_string());
+        names_inside(ty, types, at, &mut Vec::new(), &mut inside, &mut variants);
+        Self::Packed { inside, variants }
+    }
+
+    /// What there is to choose from, by what it is of.
+    pub fn choices(&self) -> Vec<(String, &str)> {
+        match self {
+            Self::Choice(names) => {
+                names.iter().map(|(id, name)| (id.to_string(), name.as_str())).collect()
+            }
+            Self::Packed { variants, .. } => variants
+                .iter()
+                .filter(|(_, place, _)| place == "value")
+                .map(|(id, _, name)| (id.trim_start_matches('=').to_string(), name.as_str()))
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Its name, whatever there is to choose from or inside it.
@@ -173,15 +195,16 @@ impl Kind {
 fn names_inside(
     ty: &FieldType,
     types: &TypeSystem,
-    ids: String,
-    names: String,
+    (ids, names): (String, String),
     held: &mut Vec<TypeId>,
     all: &mut Vec<(String, String)>,
+    variants: &mut Vec<(String, String, String)>,
 ) {
     match ty {
-        FieldType::Option(inner) => names_inside(inner, types, ids, names, held, all),
+        FieldType::Option(inner) => names_inside(inner, types, (ids, names), held, all, variants),
         FieldType::Vec(inner) => {
-            names_inside(inner, types, format!("{ids}.*"), format!("{names}.*"), held, all);
+            let at = (format!("{ids}.*"), format!("{names}.*"));
+            names_inside(inner, types, at, held, all, variants);
         }
         _ => {
             // A type can hold a list of itself, which has no end.
@@ -194,12 +217,18 @@ fn names_inside(
                     .flat_map(|def| def.variants.iter().flat_map(|variant| &variant.fields))
                     .collect(),
             };
+            if let TypeId::Enum(id) = id {
+                let its = types.get_enum(id).into_iter().flat_map(|def| &def.variants);
+                variants.extend(
+                    its.map(|one| (format!("{ids}={}", one.id), names.clone(), one.name.clone())),
+                );
+            }
             held.push(id);
             for field in fields {
                 let (ids, names) =
                     (format!("{ids}.{}", field.id), format!("{names}.{}", field.name));
                 all.push((ids.clone(), names.clone()));
-                names_inside(&field.field_type, types, ids, names, held, all);
+                names_inside(&field.field_type, types, (ids, names), held, all, variants);
             }
             held.pop();
         }
@@ -279,6 +308,20 @@ impl Table {
     }
 }
 
+/// `OrderItem` as `order_item`.
+pub fn snake(name: &str) -> String {
+    let mut out = String::new();
+    let mut before = '_';
+    for c in name.chars() {
+        if c.is_uppercase() && (before.is_lowercase() || before.is_ascii_digit()) {
+            out.push('_');
+        }
+        out.extend(c.to_lowercase());
+        before = c;
+    }
+    out
+}
+
 fn is_plain(def: &EnumDef) -> bool {
     def.variants.iter().all(|variant| variant.fields.is_empty())
 }
@@ -308,7 +351,7 @@ impl Schema {
         let kept = types.all_structs().into_iter().filter_map(|def| Some((def, key(def)?.id)));
         let tables = kept
             .map(|(def, key)| {
-                let name = crate::templates::from_struct::plural(&to_snake_case(&def.name));
+                let name = crate::templates::from_struct::plural(&snake(&def.name));
                 let name = std::iter::once(name.clone())
                     .chain((2..).map(|number| format!("{name}_{number}")))
                     .find(|name| taken.insert(name.clone()))

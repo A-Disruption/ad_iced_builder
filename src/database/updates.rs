@@ -138,6 +138,8 @@ fn rename_column(table: &mut Table, at: usize, to: Option<&str>, sql: &mut Strin
 
 /// SQL for a cell as another kind of value.
 fn converted(cell: &str, from: &Kind, to: &Kind, instead: &str) -> String {
+    let renamed = renamed(cell, from, to);
+    let cell = renamed.as_deref().unwrap_or(cell);
     let is_packed = |kind: &Kind| matches!(kind, Kind::Packed { .. });
     match (is_packed(from), is_packed(to)) {
         (true, true) => format!("coalesce({cell}, {instead})"),
@@ -150,39 +152,56 @@ fn converted(cell: &str, from: &Kind, to: &Kind, instead: &str) -> String {
     }
 }
 
+/// SQL for a cell with the names in it that its kind has now, if any of them
+/// is another one.
+fn renamed(cell: &str, from: &Kind, to: &Kind) -> Option<String> {
+    if let (
+        Kind::Packed { inside: old, variants: old_variants },
+        Kind::Packed { inside: new, variants: new_variants },
+    ) = (from, to)
+    {
+        let fields = old.iter().filter_map(|(id, old)| {
+            let (_, new) = new.iter().find(|(other, new)| other == id && new != old)?;
+            Some(serde_json::json!([old, new]))
+        });
+        let names = old_variants.iter().filter_map(|(id, place, old)| {
+            let (_, _, new) = new_variants.iter().find(|(o, _, new)| o == id && new != old)?;
+            Some(serde_json::json!([place, old, new]))
+        });
+        let all: Vec<_> = fields.chain(names).collect();
+        let list = serde_json::Value::from(all.clone()).to_string();
+        return (!all.is_empty()).then(|| format!("rename_inside({cell}, {})", text_literal(&list)));
+    }
+    let new = to.choices();
+    let changed: Vec<_> = from
+        .choices()
+        .into_iter()
+        .filter_map(|(id, old)| {
+            let (_, new) = new.iter().find(|(other, new)| *other == id && *new != old)?;
+            Some((text_literal(old), text_literal(new)))
+        })
+        .collect();
+    if changed.is_empty() {
+        return None;
+    }
+    let whens = |value: &str| {
+        let whens = changed.iter().map(|(old, new)| format!(" WHEN {old} THEN {new}"));
+        format!("CASE {value}{} ELSE {value} END", whens.collect::<String>())
+    };
+    Some(match from {
+        Kind::Packed { .. } => {
+            let value = whens(&format!("json_extract({cell}, '$.value')"));
+            format!("json_set({cell}, '$.value', {value})")
+        }
+        _ => whens(cell),
+    })
+}
+
 /// Follows the names that are inside the cells of a column.
 fn rename_values(table: &str, old: &Column, new: &Column, sql: &mut String) {
     let cell = quoted(&new.name);
-    match (&old.kind, &new.kind) {
-        (Kind::Choice(old), Kind::Choice(new)) => {
-            let renamed: String = old
-                .iter()
-                .filter_map(|(id, old)| {
-                    let (_, new) = new.iter().find(|(other, new)| other == id && new != old)?;
-                    Some(format!(" WHEN {} THEN {}", text_literal(old), text_literal(new)))
-                })
-                .collect();
-            if !renamed.is_empty() {
-                *sql +=
-                    &format!("UPDATE {table} SET {cell} = CASE {cell}{renamed} ELSE {cell} END;\n");
-            }
-        }
-        (Kind::Packed { inside: old }, Kind::Packed { inside: new }) => {
-            // What is furthest in comes first, while it can still be found
-            // under its whole old name.
-            for (id, before) in old.iter().rev() {
-                if let Some((_, after)) = new.iter().find(|(other, _)| other == id)
-                    && before != after
-                {
-                    *sql += &format!(
-                        "UPDATE {table} SET {cell} = rename_inside({cell}, {}, {});\n",
-                        text_literal(before),
-                        text_literal(after)
-                    );
-                }
-            }
-        }
-        _ => {}
+    if let Some(renamed) = renamed(&cell, &old.kind, &new.kind) {
+        *sql += &format!("UPDATE {table} SET {cell} = {renamed};\n");
     }
 }
 

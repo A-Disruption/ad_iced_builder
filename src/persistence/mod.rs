@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::action_system::flow::AppFlow;
 use crate::data_structures::types::types::{AppView, WindowConfig};
+use crate::database::test_db::Starting;
 use crate::design_system::Design;
 use crate::enum_builder::TypeSystem;
 use crate::styles::style_enum::SavedStyleDefinition;
@@ -75,6 +76,10 @@ pub struct ProjectData {
     /// Where the tables are on the schema page.
     #[serde(default)]
     pub schema_layout: crate::schema::Layout,
+
+    /// The rows a new database starts with.
+    #[serde(default)]
+    pub starting: Option<Starting>,
 }
 
 fn default_format_version() -> u32 {
@@ -99,6 +104,7 @@ impl ProjectData {
             window: None,
             design: None,
             schema_layout: Default::default(),
+            starting: None,
         }
     }
 }
@@ -126,6 +132,8 @@ pub struct ProjectDataRef<'a> {
     pub window: Option<&'a WindowConfig>,
     pub design: &'a Design,
     pub schema_layout: &'a crate::schema::Layout,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub starting: Option<Starting>,
 }
 
 pub fn save_project(data: &ProjectData, path: &Path) -> Result<(), String> {

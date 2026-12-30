@@ -260,10 +260,10 @@ fn add_functions(connection: &Connection) -> rusqlite::Result<()> {
         let (kind, instead) = (given.get::<String>(1)?, written(given.get(2)?));
         Ok(written(given.get::<Value>(0)?).and_then(|text| read_as(&text, &kind)).or(instead))
     })?;
-    connection.create_scalar_function("rename_inside", 3, pure, |given| {
-        let (old, new) = (given.get::<String>(1)?, given.get::<String>(2)?);
+    connection.create_scalar_function("rename_inside", 2, pure, |given| {
+        let names = given.get::<String>(1)?;
         let text = given.get::<Option<String>>(0)?;
-        Ok(text.map(|text| rename_inside(&text, &old, &new)))
+        Ok(text.map(|text| rename_inside(&text, &names)))
     })
 }
 
@@ -327,22 +327,43 @@ pub fn read_as(text: &str, kind: &str) -> Option<String> {
     }
 }
 
-/// Gives what is under one name in a cell another. A `*` stands for the
-/// number of an item in a list.
-pub fn rename_inside(text: &str, old: &str, new: &str) -> String {
-    let Ok(all) = serde_json::from_str::<Map<String, serde_json::Value>>(text) else {
+/// Gives what is inside a cell other names. There is a list of them: the place
+/// of a field and its new one, or the place of a value with what it was and is
+/// called. A `*` in a place stands for the number of an item in a list.
+pub fn rename_inside(text: &str, names: &str) -> String {
+    let all = serde_json::from_str::<Map<String, serde_json::Value>>(text);
+    let names = serde_json::from_str::<Vec<Vec<String>>>(names);
+    let (Ok(all), Ok(names)) = (all, names) else {
         return text.to_string();
     };
-    let renamed = |name: &str| {
-        let steps: Vec<_> = name.split('.').collect();
-        let (old, new): (Vec<_>, Vec<_>) = (old.split('.').collect(), new.split('.').collect());
-        let fits = |(step, old): (&&str, &&str)| step == old || *old == "*";
-        if steps.len() < old.len() || !steps.iter().zip(&old).all(fits) {
-            return name.to_string();
-        }
-        let start = new.iter().zip(&steps).map(|(new, step)| if *new == "*" { step } else { new });
-        start.chain(&steps[old.len()..]).copied().collect::<Vec<_>>().join(".")
+    let is_at = |steps: &[&str], place: &str| {
+        let place: Vec<_> = place.split('.').collect();
+        steps.len() >= place.len()
+            && steps.iter().zip(&place).all(|(step, place)| step == place || *place == "*")
     };
-    let all: Map<_, _> = all.into_iter().map(|(name, value)| (renamed(&name), value)).collect();
-    serde_json::to_string(&all).unwrap_or_default()
+    let renamed = all.into_iter().map(|(name, value)| {
+        let steps: Vec<_> = name.split('.').collect();
+        // The one that is furthest in knows what everything around it is
+        // called now.
+        let field = names
+            .iter()
+            .filter(|field| field.len() == 2 && is_at(&steps, &field[0]))
+            .max_by_key(|field| field[0].split('.').count());
+        let value = names
+            .iter()
+            .filter(|one| one.len() == 3 && one[0].split('.').count() == steps.len())
+            .find(|one| is_at(&steps, &one[0]) && value.as_str() == Some(&one[1]))
+            .map_or(value.clone(), |one| one[2].clone().into());
+        let name = match field {
+            None => name.clone(),
+            Some(field) => {
+                let new = field[1].split('.').zip(&steps);
+                let start = new.map(|(new, step)| if new == "*" { step } else { new });
+                let rest = &steps[field[0].split('.').count()..];
+                start.chain(rest.iter().copied()).collect::<Vec<_>>().join(".")
+            }
+        };
+        (name, value)
+    });
+    serde_json::to_string(&renamed.collect::<Map<_, _>>()).unwrap_or_default()
 }

@@ -137,6 +137,7 @@ struct AdUiBuilder {
     /// What is typed on the Design page but not in the design yet.
     design_page: design_page::State,
     schema_page: views::schema_page::State,
+    rows_page: views::rows_page::State,
     /// Where the tables are on the schema page.
     schema_layout: schema::Layout,
     /// The iced theme the project is drawn in while it is on Moonveil.
@@ -229,6 +230,12 @@ enum DatabaseAnswer {
     /// The rows somebody asked for, by the number of the asking.
     Rows(u64, Arc<Result<Vec<Vec<database::store::Row>>, String>>),
     Saved(Result<(), String>),
+    /// What the page with the rows asked for.
+    Shown(Result<database::test_db::Shown, String>),
+    /// Something else than the preview changed the rows.
+    Changed(Result<(), String>),
+    Starting(Result<database::test_db::Starting, String>),
+    Found(Result<database::other::Found, String>),
 }
 
 impl std::fmt::Debug for DatabaseAnswer {
@@ -239,6 +246,12 @@ impl std::fmt::Debug for DatabaseAnswer {
                 write!(f, "Rows({asked}, {counts:?})")
             }
             Self::Saved(saved) => write!(f, "Saved({saved:?})"),
+            Self::Shown(shown) => {
+                write!(f, "Shown({:?})", shown.as_ref().map(|shown| shown.rows.len()))
+            }
+            Self::Changed(changed) => write!(f, "Changed({changed:?})"),
+            Self::Starting(starting) => write!(f, "{starting:?}"),
+            Self::Found(found) => write!(f, "Found({found:?})"),
         }
     }
 }
@@ -306,6 +319,7 @@ impl AdUiBuilder {
             design: Design::default(),
             design_page: Default::default(),
             schema_page: Default::default(),
+            rows_page: Default::default(),
             schema_layout: Default::default(),
             moon_host: None,
             panes: views::editor_panes::new_state(),
@@ -395,7 +409,97 @@ impl AdUiBuilder {
                     .map(move |rows| Message::Database(DatabaseAnswer::Rows(asked, Arc::new(rows))))
             }
         };
-        Task::batch([save, load])
+        // The tables may have changed under the page that shows them.
+        let show = match self.sees_rows()
+            && self.rows_page.schema != database::Schema::of(&self.type_system)
+        {
+            true => self.show_rows(),
+            false => Task::none(),
+        };
+        Task::batch([save, load, show])
+    }
+
+    /// Whether the rows of a table are on screen.
+    fn sees_rows(&self) -> bool {
+        self.rows_page.open && self.selected_view == navigation_bar::ViewSelection::Schema
+    }
+
+    /// Reads the rows that are looked at again.
+    fn show_rows(&mut self) -> Task<Message> {
+        let schema = database::Schema::of(&self.type_system);
+        self.rows_page.follow(schema.clone());
+        self.database
+            .show(schema, self.rows_page.table, self.rows_page.page)
+            .map(|shown| Message::Database(DatabaseAnswer::Shown(shown)))
+    }
+
+    fn update_rows(&mut self, message: views::rows_page::Message) -> Task<Message> {
+        use views::rows_page::Action;
+
+        let changed = |done| Message::Database(DatabaseAnswer::Changed(done));
+        let schema = database::Schema::of(&self.type_system);
+        match self.rows_page.update(message) {
+            None => Task::none(),
+            Some(Action::Show) => self.show_rows(),
+            Some(Action::Change(changes)) => self.database.change(schema, changes).map(changed),
+            Some(Action::Reset) => self.database.reset(schema).map(changed),
+            Some(Action::StartWith(true)) => self
+                .database
+                .as_starting(schema)
+                .map(|starting| Message::Database(DatabaseAnswer::Starting(starting))),
+            Some(Action::StartWith(false)) => {
+                self.database.start_with(None);
+                self.unsaved_changes = true;
+                Task::none()
+            }
+            Some(Action::OpenFile) => Task::future(async {
+                let handle = rfd::AsyncFileDialog::new()
+                    .set_title("Copy in a database")
+                    .add_filter("SQLite", &["db", "sqlite", "sqlite3", "db3"])
+                    .add_filter("Any file", &["*"])
+                    .pick_file()
+                    .await;
+                match handle {
+                    Some(file) => {
+                        Message::Database(DatabaseAnswer::Found(database::other::read(file.path())))
+                    }
+                    None => Message::PersistenceError("Open cancelled".to_string()),
+                }
+            }),
+        }
+    }
+
+    /// Makes a struct for every table of another database, and puts its rows
+    /// into the test database.
+    fn copy_in(&mut self, found: database::other::Found) -> Task<Message> {
+        let (made, _) = self.edit_types(|app| database::other::add(&mut app.type_system, &found));
+        let made = match made {
+            Ok(made) => made,
+            Err(problem) => {
+                self.rows_page.note = Some((true, problem));
+                return Task::none();
+            }
+        };
+        let schema = database::Schema::of(&self.type_system);
+        let rows = made.iter().zip(found.tables).flat_map(|(id, table)| {
+            let sql = schema.table(*id).expect("it is kept").insert();
+            let insert = move |values| database::store::Change { sql: sql.clone(), values };
+            table.rows.into_iter().map(insert)
+        });
+        let rows: Vec<_> = rows.collect();
+        let words = format!(
+            "Copied {} rows in {} tables. The file itself was not changed. For a page that shows \
+             them, pick a struct under Tables and make a list",
+            rows.len(),
+            made.len()
+        );
+        self.rows_page.table = made.first().copied();
+        self.rows_page.page = 0;
+        self.rows_page.note =
+            Some((false, std::iter::once(words).chain(found.notes).collect::<Vec<_>>().join(". ")));
+        self.database
+            .change(schema, rows)
+            .map(|done| Message::Database(DatabaseAnswer::Changed(done)))
     }
 
     fn handle(&mut self, message: Message) -> Task<Message> {
@@ -635,6 +739,9 @@ impl AdUiBuilder {
                         self.make_pages(id, &[shape]);
                         return Task::none();
                     }
+                    ViewMessage::SchemaPage(views::schema_page::Message::Rows(msg)) => {
+                        return self.update_rows(msg);
+                    }
                     ViewMessage::SchemaPage(views::schema_page::Message::MakePages(id)) => {
                         self.make_pages(id, &templates::from_struct::Shape::ALL);
                         return Task::none();
@@ -840,7 +947,35 @@ impl AdUiBuilder {
             Message::Database(DatabaseAnswer::Rows(asked, rows)) => {
                 self.run.loaded(asked, Arc::unwrap_or_clone(rows));
             }
-            Message::Database(DatabaseAnswer::Saved(saved)) => self.run.saved(saved),
+            Message::Database(DatabaseAnswer::Saved(saved)) => {
+                self.run.saved(saved);
+                if self.sees_rows() {
+                    return self.show_rows();
+                }
+            }
+            Message::Database(DatabaseAnswer::Shown(shown)) => self.rows_page.shown(shown),
+            Message::Database(DatabaseAnswer::Changed(changed)) => {
+                self.rows_page.changed(&changed);
+                // The preview has the rows from before.
+                self.run.reload();
+                return self.show_rows();
+            }
+            Message::Database(DatabaseAnswer::Starting(starting)) => {
+                self.rows_page.note = Some(match starting {
+                    Ok(starting) => {
+                        self.database.start_with(Some(starting));
+                        self.unsaved_changes = true;
+                        let words = "A reset puts these rows back, and the exported application \
+                                     comes with them. They are saved in the project";
+                        (false, words.to_string())
+                    }
+                    Err(problem) => (true, problem),
+                });
+            }
+            Message::Database(DatabaseAnswer::Found(found)) => match found {
+                Ok(found) => return self.copy_in(found),
+                Err(problem) => self.rows_page.note = Some((true, problem)),
+            },
 
             Message::NewProjectDiscard => {
                 let windows = std::mem::take(&mut self.windows);
@@ -1200,6 +1335,14 @@ impl AdUiBuilder {
         let view = match self.selected_view {
             navigation_bar::ViewSelection::Main => self.main_panes(),
             //             navigation_bar::ViewSelection::Code => {}
+            navigation_bar::ViewSelection::Schema if self.rows_page.open => {
+                views::rows_page::view(&self.rows_page, self.database.starting().is_some())
+                    .map(|msg| {
+                        let msg = views::schema_page::Message::Rows(msg);
+                        Message::ViewMessages(ViewMessage::SchemaPage(msg))
+                    })
+                    .boxed()
+            }
             navigation_bar::ViewSelection::Schema => {
                 views::schema_page::view(
                     &self.schema_page,
@@ -2133,6 +2276,7 @@ impl AdUiBuilder {
             window: self.generated_window_config(),
             design: &self.design,
             schema_layout: &self.schema_layout,
+            starting: self.database.starting(),
         };
         save_project_ref(&data, path)
     }
@@ -2197,6 +2341,9 @@ impl AdUiBuilder {
         custom_styles.restore_styles(data.custom_styles.styles);
         let (templates, template_state) = load_templates();
 
+        let database = database::test_db::TestDatabase::default();
+        database.start_with(data.starting);
+
         let mut builder = Self {
             frame: NativeFrame::new(NativeFrameConfig::platform_default()),
             preview_frame: NativeFrame::new(
@@ -2228,6 +2375,7 @@ impl AdUiBuilder {
             design,
             design_page: Default::default(),
             schema_page: Default::default(),
+            rows_page: Default::default(),
             schema_layout: data.schema_layout,
             moon_host: None,
             panes: views::editor_panes::new_state(),
@@ -2235,7 +2383,7 @@ impl AdUiBuilder {
             flow_editor: Default::default(),
             flow_choices: Default::default(),
             run: logic::Run::with_database(),
-            database: Default::default(),
+            database,
             save_path: None,
             unsaved_changes: false,
             pending_new_project: false,
@@ -3051,6 +3199,140 @@ mod tests {
         let json = serde_json::to_string(&app.views[&page]).unwrap();
         let loaded: AppView = serde_json::from_str(&json).unwrap();
         assert!(loaded.made_from == app.views[&page].made_from);
+    }
+
+    /// Sends a message and everything that comes of it.
+    fn settle(app: &mut AdUiBuilder, message: Message) {
+        let task = app.update(message);
+        for message in code_gen_version_two::compile_check::finished(task) {
+            settle(app, message);
+        }
+        if app.run.is_stale() {
+            settle(app, Message::RefreshRun);
+        }
+    }
+
+    fn rows_message(app: &mut AdUiBuilder, message: views::rows_page::Message) {
+        let message = views::schema_page::Message::Rows(message);
+        settle(app, Message::ViewMessages(ViewMessage::SchemaPage(message)));
+    }
+
+    /// Orders that are kept, with the rows on screen.
+    fn kept_orders_app() -> AdUiBuilder {
+        let mut app = orders_app();
+        app.selected_view = navigation_bar::ViewSelection::Schema;
+        let order = struct_id(&app, "Order").type_id().unwrap().uuid();
+        let keep = views::schema_page::Message::Edit(schema::Edit::Keep(order, true));
+        settle(&mut app, Message::ViewMessages(ViewMessage::SchemaPage(keep)));
+        rows_message(&mut app, views::rows_page::Message::Open(true));
+        app
+    }
+
+    #[test]
+    fn rows_are_added_changed_and_deleted_by_hand() {
+        use views::rows_page::Message as Rows;
+
+        let mut app = kept_orders_app();
+        let view = app.selected_view_id;
+        let list = |app: &AdUiBuilder| app.run.value(view, "orders").unwrap().to_string();
+        let cell = |app: &AdUiBuilder, name: &str| {
+            let table = app.rows_page.table().unwrap();
+            table.columns.iter().position(|column| column.name == name).unwrap()
+        };
+        let (customer, total, due) =
+            (cell(&app, "customer"), cell(&app, "total"), cell(&app, "due"));
+        let mut send = |message| rows_message(&mut app, message);
+        send(Rows::New);
+        send(Rows::Cell(customer, Some("Ann".into())));
+        send(Rows::Cell(total, Some("a lot".into())));
+        send(Rows::Save);
+        // Refused, and still there to be put right.
+        send(Rows::Cell(total, Some("12.50".into())));
+        send(Rows::Cell(due, Some("2026-02-28".into())));
+        send(Rows::Save);
+        send(Rows::New);
+        send(Rows::Cell(customer, Some("Bo".into())));
+        send(Rows::Save);
+        assert_eq!(app.rows_page.note, None);
+        let both = list(&app);
+        assert!(both.contains("Ann") && both.contains("total: 12.50") && both.contains("Bo"), "{both}");
+        assert!(both.contains("due: Some(2026-02-28)"), "{both}");
+
+        rows_message(&mut app, Rows::StartWith(true));
+        rows_message(&mut app, Rows::Pick(0));
+        rows_message(&mut app, Rows::Cell(customer, Some("Cy".into())));
+        rows_message(&mut app, Rows::Save);
+        rows_message(&mut app, Rows::Pick(1));
+        rows_message(&mut app, Rows::Delete);
+        let one = list(&app);
+        assert!(one.contains("Cy") && !one.contains("Ann") && !one.contains("Bo"), "{one}");
+
+        // A field that is new since then does not get in the way.
+        let order = struct_id(&app, "Order");
+        let add = views::schema_page::Message::Edit(schema::Edit::AddRow(order));
+        settle(&mut app, Message::ViewMessages(ViewMessage::SchemaPage(add)));
+        rows_message(&mut app, Rows::Reset);
+        let again = list(&app);
+        assert!(again.contains("Ann") && again.contains("Bo") && !again.contains("Cy"), "{again}");
+        assert_eq!(app.run.problems().count(), 0);
+
+        rows_message(&mut app, Rows::StartWith(false));
+        rows_message(&mut app, Rows::Reset);
+        assert_eq!(list(&app), "[]");
+    }
+
+    #[test]
+    fn the_starting_rows_are_in_the_project() {
+        use views::rows_page::Message as Rows;
+
+        let folder = std::env::temp_dir().join(format!("adui-starting-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("shop.adui");
+        let mut app = kept_orders_app();
+        for message in [Rows::New, Rows::Cell(1, Some("Ann".into())), Rows::Save] {
+            rows_message(&mut app, message);
+        }
+        rows_message(&mut app, Rows::StartWith(true));
+        app.save_to_path(&file).unwrap();
+        // Somebody else has the project, but not the test database.
+        let json = persistence::load_project(&file).unwrap();
+        settle(&mut app, Message::ProjectLoaded(file.clone(), json));
+        let view = app.selected_view_id;
+        assert!(app.run.value(view, "orders").unwrap().contains("Ann"));
+        assert!(folder.join("shop.test.db").exists());
+        drop(app);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// One picture of the page with the rows, named by `PICTURE`.
+    #[test]
+    #[ignore = "draws a picture to look at"]
+    fn rows_picture() {
+        use views::rows_page::Message as Rows;
+
+        let name = std::env::var("PICTURE").unwrap_or("rows".to_string());
+        let mut app = kept_orders_app();
+        for (at, customer) in ["Ann", "Bo", "Cy Twombly", "Dee"].into_iter().enumerate() {
+            rows_message(&mut app, Rows::New);
+            rows_message(&mut app, Rows::Cell(1, Some(customer.into())));
+            rows_message(&mut app, Rows::Cell(2, Some(format!("{}.50", at * 7))));
+            rows_message(&mut app, Rows::Save);
+        }
+        match name.as_str() {
+            "rows_edit" => {
+                rows_message(&mut app, Rows::Pick(1));
+                rows_message(&mut app, Rows::Cell(2, Some("a lot".into())));
+                rows_message(&mut app, Rows::Save);
+            }
+            "rows_reset" => {
+                rows_message(&mut app, Rows::Ask(Some(views::rows_page::Ask::Reset)));
+            }
+            _ => {}
+        }
+        let page = views::rows_page::view(&app.rows_page, false)
+            .map(|msg| Message::ViewMessages(ViewMessage::SchemaPage(views::schema_page::Message::Rows(msg))))
+            .boxed();
+        shoot(&name, [1400.0, 900.0], page, &app);
     }
 
     #[test]

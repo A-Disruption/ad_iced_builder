@@ -7,6 +7,7 @@ pub mod full_code_view;
 pub mod inspector;
 pub mod navigation_bar;
 pub mod preview;
+pub mod rows_page;
 pub mod schema_page;
 pub mod state_panel;
 pub mod settings_views;

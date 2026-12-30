@@ -5,8 +5,10 @@ use super::store::{Change, Db, Row, Worker};
 use super::updates::updates;
 use super::{Schema, quoted};
 use iced::Task;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 
 /// What says that a file is one of ours: ADUI.
 const OURS: i64 = 0x4144_5549;
@@ -21,18 +23,63 @@ pub fn finish() {
     }
 }
 
+/// How many rows are shown at a time.
+pub const PAGE: usize = 50;
+
+/// Rows a new database starts with, and the tables they were in then.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Starting {
+    pub schema: Schema,
+    /// By table.
+    pub rows: Vec<Vec<Vec<Option<String>>>>,
+}
+
+impl Starting {
+    /// What puts the rows into their tables.
+    pub fn changes(&self) -> Vec<Change> {
+        let tables = self.schema.tables.iter().zip(&self.rows);
+        tables
+            .flat_map(|(table, rows)| {
+                let sql = table.insert();
+                rows.iter().map(move |row| Change { sql: sql.clone(), values: row.clone() })
+            })
+            .collect()
+    }
+}
+
+impl std::fmt::Debug for Starting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Starting({:?})", self.rows.iter().map(Vec::len).collect::<Vec<_>>())
+    }
+}
+
+/// A piece of one table.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shown {
+    pub rows: Vec<Row>,
+    counts: Vec<(Uuid, usize)>,
+}
+
+impl Shown {
+    /// How many rows a table has.
+    pub fn count(&self, table: Option<Uuid>) -> usize {
+        self.counts.iter().find(|(id, _)| Some(*id) == table).map_or(0, |(_, count)| *count)
+    }
+}
+
 #[derive(Debug)]
 pub struct TestDatabase {
     worker: Worker,
     /// The file, which is only made once there is something to keep.
     place: Arc<Mutex<Option<PathBuf>>>,
+    starting: Arc<Mutex<Option<Starting>>>,
 }
 
 impl Default for TestDatabase {
     fn default() -> Self {
         let worker = Worker::start();
         WORKERS.lock().unwrap().push(worker.clone());
-        Self { worker, place: Arc::default() }
+        Self { worker, place: Arc::default(), starting: Arc::default() }
     }
 }
 
@@ -95,12 +142,7 @@ impl TestDatabase {
         schema: Schema,
         wanted: Vec<String>,
     ) -> Task<Result<Vec<Vec<Row>>, String>> {
-        let place = self.place.clone();
-        self.worker.ask(move |db| {
-            if !db.is_open() {
-                open(db, place.lock().unwrap().as_deref())?;
-            }
-            follow(db, &schema)?;
+        self.with(schema, move |db, _| {
             let mut left = crate::logic::run::MOST_ROWS;
             let mut all = Vec::new();
             for select in wanted {
@@ -117,6 +159,85 @@ impl TestDatabase {
                 all.push(rows);
             }
             Ok(all)
+        })
+    }
+
+    /// Does something with the file once it is open, and its tables are what
+    /// the project says.
+    fn with<T: Send + 'static>(
+        &self,
+        schema: Schema,
+        job: impl FnOnce(&mut Db, &Schema) -> Result<T, String> + Send + 'static,
+    ) -> Task<Result<T, String>> {
+        let (place, starting) = (self.place.clone(), self.starting.clone());
+        self.worker.ask(move |db| {
+            if !db.is_open() {
+                open(db, place.lock().unwrap().as_deref())?;
+            }
+            follow(db, &schema, starting.lock().unwrap().as_ref())?;
+            job(db, &schema)
+        })
+    }
+
+    pub fn starting(&self) -> Option<Starting> {
+        self.starting.lock().unwrap().clone()
+    }
+
+    /// Says what a new file starts with.
+    pub fn start_with(&self, starting: Option<Starting>) {
+        *self.starting.lock().unwrap() = starting;
+    }
+
+    /// The rows there are now, for new files to start with.
+    pub fn as_starting(&self, schema: Schema) -> Task<Result<Starting, String>> {
+        self.with(schema, |db, schema| {
+            let rows = schema.tables.iter().map(|table| {
+                Ok(db.rows(&table.select())?.into_iter().map(|row| row.0).collect())
+            });
+            Ok(Starting { rows: rows.collect::<Result<_, String>>()?, schema: schema.clone() })
+        })
+    }
+
+    /// Reads a page of a table.
+    pub fn show(
+        &self,
+        schema: Schema,
+        table: Option<Uuid>,
+        page: usize,
+    ) -> Task<Result<Shown, String>> {
+        self.with(schema, move |db, schema| {
+            let mut shown = Shown::default();
+            for table in &schema.tables {
+                shown.counts.push((table.id, count(db, &table.name)?));
+            }
+            if let Some(table) = table.and_then(|id| schema.table(id)) {
+                // The last row of the last page may be gone.
+                let page = page.min(shown.count(Some(table.id)).saturating_sub(1) / PAGE);
+                let select = format!("{} LIMIT {PAGE} OFFSET {}", table.select(), page * PAGE);
+                shown.rows = db.rows(&select)?;
+            }
+            Ok(shown)
+        })
+    }
+
+    pub fn change(&self, schema: Schema, changes: Vec<Change>) -> Task<Result<(), String>> {
+        self.with(schema, move |db, _| db.save(&changes))
+    }
+
+    /// Goes back to what a new file starts with.
+    pub fn reset(&self, schema: Schema) -> Task<Result<(), String>> {
+        let starting = self.starting.clone();
+        self.with(schema, move |db, schema| {
+            let tables = db.rows(
+                "SELECT name FROM sqlite_master WHERE type = 'table' \
+                 AND name NOT LIKE 'sqlite%' AND name <> '_builder'",
+            )?;
+            let drops = tables.iter().map(|table| format!("DROP TABLE {};", quoted(&table.text(0))));
+            let step = db.connection()?.transaction().map_err(|error| error.to_string())?;
+            step.execute_batch(&format!("{} DELETE FROM _builder;", drops.collect::<String>()))
+                .and_then(|()| step.commit())
+                .map_err(|error| error.to_string())?;
+            follow(db, schema, starting.lock().unwrap().as_ref())
         })
     }
 
@@ -173,8 +294,15 @@ pub fn tables_in(db: &mut Db) -> Result<Schema, String> {
         .map_err(|error| format!("The test database cannot be read: {error}"))
 }
 
-/// Makes the tables what the project says.
-fn follow(db: &mut Db, schema: &Schema) -> Result<(), String> {
+/// Makes the tables what the project says. A new file gets the rows it starts
+/// with first, in the tables they came from, which then change like any other.
+fn follow(db: &mut Db, schema: &Schema, starting: Option<&Starting>) -> Result<(), String> {
+    if let Some(starting) = starting
+        && db.rows("SELECT schema FROM _builder")?.is_empty()
+    {
+        follow(db, &starting.schema, None)?;
+        db.save(&starting.changes())?;
+    }
     let before = tables_in(db)?;
     let (now, sql) = updates(&before, schema);
     if now == before {

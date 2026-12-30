@@ -141,12 +141,17 @@ fn another_type_takes_what_it_can_read() {
     // One of its variants gets a field, which makes it another kind of cell.
     let id = all.types.get_enum_by_name("Status").unwrap().id;
     let paid = all.types.enums[&id].variants[1].id;
+    all.types.update_variant(id, paid, "Settled".into()).unwrap();
     all.types.add_variant_field(id, paid, "on".into(), FieldType::Date).unwrap();
     all.follow();
     assert_eq!(
         all.rows("SELECT customer, total, old_total, status FROM orders"),
-        [r#"Ann|12.50|12.50|{"value":"Paid"}"#, r#"O'Brien|-|soon|{"value":"Open"}"#]
+        [r#"Ann|12.50|12.50|{"value":"Settled"}"#, r#"O'Brien|-|soon|{"value":"Open"}"#]
     );
+    all.types.update_variant(id, paid, "Done".into()).unwrap();
+    all.follow();
+    assert_eq!(all.rows("SELECT status FROM orders")[0], r#"{"value":"Done"}"#);
+    all.types.update_variant(id, paid, "Paid".into()).unwrap();
     all.types.enums.get_mut(&id).unwrap().variants[1].fields.clear();
     all.types.set_field_type(owner, total, FieldType::Decimal).unwrap();
     all.follow();
@@ -187,8 +192,11 @@ fn text_is_only_read_as_what_it_is() {
         assert_eq!(read_as(text, kind).as_deref(), read, "{text} as {kind}");
     }
     assert_eq!(
-        rename_inside(r#"{"value":"1","value.0.a.b":"x"}"#, "value.*.a", "value.*.c"),
-        r#"{"value":"1","value.0.c.b":"x"}"#
+        rename_inside(
+            r#"{"value":"2","value.0.a.b":"x","value.1.c":"x"}"#,
+            r#"[["value.*.a","value.*.c"],["value.*.c","value.*.a"],["value.*.c","x","y"]]"#
+        ),
+        r#"{"value":"2","value.0.c.b":"x","value.1.a":"y"}"#
     );
 }
 
@@ -249,5 +257,67 @@ fn the_rows_go_along_when_a_project_is_saved_elsewhere() {
     assert_eq!(load(&fresh), 0);
     assert!(folder.join("one.test.db.old").exists());
     drop((database, fresh));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_database_from_elsewhere_is_copied_in() {
+    let folder = folder("copied");
+    let file = folder.join("their shop.db");
+    let theirs = rusqlite::Connection::open(&file).unwrap();
+    theirs
+        .execute_batch(
+            "CREATE TABLE Customers (CustomerId INTEGER PRIMARY KEY, \"Full Name\" VARCHAR(40), \
+                 type TEXT, vip BOOLEAN, born DATE, photo BLOB);
+             INSERT INTO Customers VALUES (3, 'Ann', 'a', 1, '1990-05-04', x'00'), \
+                 (5, 'O''Brien', NULL, 0, '1991-01-02', NULL);
+             CREATE TABLE order_lines (order_no INT, line INT, price NUMERIC, at TEXT, code TEXT, \
+                 PRIMARY KEY (order_no, line));
+             INSERT INTO order_lines VALUES \
+                 (1, 1, 2.5, '2026-01-02 10:00:00', '6f1c2a34-0000-4000-8000-000000000001'), \
+                 (1, 2, 3, '2026-01-03 11:30:00', '6f1c2a34-0000-4000-8000-000000000002');
+             CREATE TABLE empty_ones (id TEXT PRIMARY KEY, n INT);",
+        )
+        .unwrap();
+    drop(theirs);
+    let before = std::fs::read(&file).unwrap();
+    let found = other::read(&file).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "nothing is left next to it");
+
+    let mut types = TypeSystem::new();
+    types.add_struct("EmptyOne".into()).unwrap();
+    let made = other::add(&mut types, &found).unwrap();
+    let says: Vec<String> = made
+        .iter()
+        .map(|id| {
+            let def = &types.structs[id];
+            let fields = def.fields.iter().map(|f| format!("{}: {}", f.name, f.field_type.label(&types)));
+            format!("{} by {}: {}", def.name, key(def).unwrap().name, fields.collect::<Vec<_>>().join(", "))
+        })
+        .collect();
+    assert_eq!(
+        says,
+        [
+            "Customer by customer_id: customer_id: i64, full_name: Text, type_value: Text, optional, \
+             vip: Yes/no, born: Date",
+            "OrderLine by id: id: i64, order_no: i64, line: i64, price: Decimal, at: Date and time, \
+             code: UUID",
+            "EmptyOne2 by id: id: Text, n: i64",
+        ]
+    );
+    assert_eq!(found.notes, ["Customers.photo was left out, as it is not text"]);
+
+    let database = TestDatabase::default();
+    let schema = Schema::of(&types);
+    let rows = made.iter().zip(&found.tables).flat_map(|(id, table)| {
+        let sql = schema.table(*id).unwrap().insert();
+        table.rows.iter().map(move |row| Change { sql: sql.clone(), values: row.clone() })
+    });
+    assert_eq!(finished(database.change(schema.clone(), rows.collect())), [Ok(())]);
+    let shown = finished(database.show(schema.clone(), Some(made[1]), 7)).remove(0).unwrap();
+    assert_eq!(shown.count(Some(made[0])), 2);
+    assert_eq!(shown.rows[1].text(4), "2026-01-03T11:30:00");
+    drop(database);
     let _ = std::fs::remove_dir_all(folder);
 }
