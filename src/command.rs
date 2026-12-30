@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
-const HELP: &str = "ad_iced_builder                      opens the builder
+const HELP: &str = "ad_iced_builder [project]            opens the builder
 ad_iced_builder check <project>      says what is wrong with a project, line by line
 ad_iced_builder describe [word]      says what there is to write in one
 ad_iced_builder press <project> <what>...
@@ -39,6 +39,9 @@ pub fn run() -> Option<ExitCode> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first()?;
+    if project_to_open().is_some() {
+        return None;
+    }
     if std::env::var_os("ICED_TEST_BACKEND").is_none() {
         // Draws without a graphics card, and starts faster.
         // SAFETY: nothing has started a thread yet.
@@ -65,6 +68,14 @@ pub fn run() -> Option<ExitCode> {
             ExitCode::from(2)
         }
     })
+}
+
+/// The project that the builder should open with.
+pub fn project_to_open() -> Option<std::path::PathBuf> {
+    let mut words = std::env::args().skip(1);
+    let path = std::path::PathBuf::from(words.next().filter(|word| word.ends_with(".adui"))?);
+    let alone = words.next().is_none();
+    std::path::absolute(path).ok().filter(|path| alone && path.exists())
 }
 
 /// Runs a task to its end, and returns what comes of it.

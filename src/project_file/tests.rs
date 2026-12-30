@@ -298,6 +298,16 @@ flows:
 }
 
 #[test]
+fn line_endings_make_no_difference() {
+    let text = include_str!("../../examples/order_screen.adui").replace("\r\n", "\n");
+    let as_json = |text: &str| {
+        let data = read(text).unwrap().data;
+        (serde_json::to_string(&data.views).unwrap(), serde_json::to_string(&data.flows).unwrap())
+    };
+    assert_eq!(as_json(&text), as_json(&text.replace('\n', "\r\n")));
+}
+
+#[test]
 fn a_broken_formula_is_on_its_line() {
     let text = include_str!("sample.adui").replace("[add.on_press, title.on_submit]", "add.on_press");
     let problems = |text: &str| {

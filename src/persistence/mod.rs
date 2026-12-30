@@ -217,8 +217,23 @@ pub fn open_project(path: &Path, text: &str) -> Result<ProjectData, String> {
 
 /// The rows in the file beside a project, if there is one.
 pub fn rows_of(project: &Path) -> Result<Option<Starting>, String> {
-    let Ok(rows) = std::fs::read_to_string(rows_beside(project)) else { return Ok(None) };
-    serde_json::from_str(&rows).map_err(|error| format!("The starting rows cannot be read: {error}"))
+    match std::fs::read_to_string(rows_beside(project)) {
+        Ok(rows) => rows_in(&rows),
+        Err(_) => Ok(None),
+    }
+}
+
+fn rows_in(rows: &str) -> Result<Option<Starting>, String> {
+    serde_json::from_str(rows).map_err(|error| format!("The starting rows cannot be read: {error}"))
+}
+
+/// The project in the text of its file, and of the one with its rows.
+pub fn project_of(text: &str, rows: Option<&str>) -> Result<ProjectData, String> {
+    let mut data = deserialize_project(text)?;
+    if data.starting.is_none() {
+        data.starting = rows.map(rows_in).transpose()?.flatten();
+    }
+    Ok(data)
 }
 
 /// Reads the text of a project, in the format of today or the JSON of before.

@@ -14,6 +14,7 @@ mod database;
 mod design_system;
 mod enum_builder;
 mod export;
+mod follow;
 mod icon;
 mod icon_lucide;
 mod logic;
@@ -77,6 +78,9 @@ struct UndoStep {
     flows: Vec<action_system::flow::AppFlow>,
     /// Flows this step changed, as they were before it.
     changed: Vec<action_system::flow::AppFlow>,
+    /// The whole project, for a step that came from its file and may have
+    /// changed anything.
+    whole: Option<(Arc<str>, Option<database::test_db::Starting>)>,
 }
 
 struct AdUiBuilder {
@@ -188,6 +192,8 @@ struct AdUiBuilder {
     save_path: Option<PathBuf>,
     unsaved_changes: bool,
     pending_new_project: bool,
+    /// What is known of the project's file, which others may change.
+    file: follow::State,
 }
 
 #[derive(Clone, Debug)]
@@ -204,6 +210,8 @@ enum Message {
     Frame(FrameAction),
     /// The project was left alone for a moment, so the preview can catch up.
     RefreshRun,
+    /// About the project's file, and what others do to it.
+    File(follow::Message),
     /// The thread with the test database has done something.
     Database(DatabaseAnswer),
 
@@ -347,15 +355,24 @@ impl AdUiBuilder {
             save_path: None,
             unsaved_changes: false,
             pending_new_project: false,
+            file: Default::default(),
         };
 
         editor.regenerate_code();
+        let open = match command::project_to_open() {
+            Some(path) => match persistence::load_project(&path) {
+                Ok(text) => Task::done(Message::ProjectLoaded(path, text)),
+                Err(error) => Task::done(Message::PersistenceError(error)),
+            },
+            None => Task::none(),
+        };
 
         (
             editor,
             Task::done(Message::RequestOpenWindow(WindowEnum::Editor)).chain(Task::done(
                 Message::RequestOpenWindow(WindowEnum::Visualizer),
-            )),
+            ))
+            .chain(open),
         )
     }
 
@@ -1122,15 +1139,20 @@ impl AdUiBuilder {
 
             Message::SaveProject => {
                 if let Some(path) = self.save_path.clone() {
-                    match self.save_to_path(&path) {
-                        Ok(()) => {
-                            self.unsaved_changes = false;
-                        }
-                        Err(e) => {
-                            // Starting over now would lose the project.
+                    // Not over what somebody else did in the meantime.
+                    if let Some(files) = follow::Files::read(&path)
+                        && files != self.file.known
+                    {
+                        self.file_changed(files, true);
+                        if self.file.news.is_some() {
                             self.pending_new_project = false;
-                            eprintln!("Save failed: {e}");
+                            return Task::none();
                         }
+                    }
+                    if let Err(e) = self.save_to_path(&path) {
+                        // Starting over now would lose the project.
+                        self.pending_new_project = false;
+                        return Task::done(Message::PersistenceError(format!("Not saved: {e}")));
                     }
                     if self.pending_new_project {
                         return Task::done(Message::NewProjectDiscard);
@@ -1157,7 +1179,6 @@ impl AdUiBuilder {
             Message::ProjectSaveReady(path) => {
                 match self.save_to_path(&path) {
                     Ok(()) => {
-                        self.unsaved_changes = false;
                         let moved = self.database.moves_to(&path);
                         self.save_path = Some(path);
                         let moved =
@@ -1168,7 +1189,8 @@ impl AdUiBuilder {
                         };
                     }
                     Err(e) => {
-                        eprintln!("Save failed: {e}");
+                        self.pending_new_project = false;
+                        return Task::done(Message::PersistenceError(format!("Not saved: {e}")));
                     }
                 }
                 if self.pending_new_project {
@@ -1270,6 +1292,12 @@ impl AdUiBuilder {
             Message::Undo => {
                 if let Some(step) = self.undo_stack.pop() {
                     let mut now = self.undo_step();
+                    if let Some(whole) = &step.whole {
+                        now.whole = self.whole();
+                        let task = self.restore_whole(whole);
+                        self.redo_stack.push(now);
+                        return task;
+                    }
                     now.flows = self
                         .flows
                         .extract_if(.., |flow| step.flows.iter().any(|made| made.id == flow.id))
@@ -1284,6 +1312,12 @@ impl AdUiBuilder {
             Message::Redo => {
                 if let Some(mut step) = self.redo_stack.pop() {
                     let mut now = self.undo_step();
+                    if let Some(whole) = &step.whole {
+                        now.whole = self.whole();
+                        let task = self.restore_whole(whole);
+                        self.undo_stack.push(now);
+                        return task;
+                    }
                     now.flows = step.flows.clone();
                     now.changed = self.swap_flows(&step.changed);
                     self.flows.append(&mut step.flows);
@@ -1420,25 +1454,31 @@ impl AdUiBuilder {
                     self.frame = frame;
                     self.preview_frame = preview_frame;
                     self.database.goes_to(&path);
-                    self.save_path = Some(path);
-                    self.unsaved_changes = false;
 
                     if let Some(config) = loaded_window {
                         self.apply_generated_window_config(config);
                     }
+                    let rows = follow::Files::read(&path).and_then(|files| files.rows);
+                    self.save_path = Some(path);
+                    self.is_as_in(follow::Files { text: json, rows });
 
                     // The loaded project may want a different title bar than
                     // the one on screen.
                     return self.sync_preview_frame();
                 }
                 Err(e) => {
-                    eprintln!("Failed to parse project: {e}");
+                    self.file.news = Some(follow::News::Problem(format!(
+                        "{} does not open.\n{e}",
+                        path.file_name().unwrap_or_default().to_string_lossy()
+                    )));
                 }
             },
 
+            Message::File(message) => return self.update_file(message),
+
             Message::PersistenceError(msg) => {
                 if !msg.ends_with("cancelled") {
-                    eprintln!("Persistence error: {msg}");
+                    self.file.news = Some(follow::News::Problem(msg));
                 }
             }
         }
@@ -1537,8 +1577,11 @@ impl AdUiBuilder {
                     navigation_bar::navigation_bar(&self.selected_view, &self.theme).map(
                         |selection| Message::ViewMessages(ViewMessage::NavigationBar(selection))
                     ),
-                    content,
                 ]
+                .extend(self.file.news.as_ref().map(|news| {
+                    follow::view(news, self.save_path.as_deref()).map(Message::File).boxed()
+                }))
+                .push(content.boxed())
                 .boxed()
             }
             WindowEnum::Visualizer => {
@@ -1636,6 +1679,10 @@ impl AdUiBuilder {
             self.frame.subscription().map(Message::Frame),
             self.preview_frame.subscription().map(Message::Frame),
             self.signals(),
+            match &self.save_path {
+                Some(path) => follow::watch(path).map(Message::File),
+                None => Subscription::none(),
+            },
             match self.run.is_stale() {
                 true => iced::time::every(REFRESH_AFTER).map(|_| Message::RefreshRun),
                 false => Subscription::none(),
@@ -2207,7 +2254,15 @@ impl AdUiBuilder {
             type_system: self.type_system.clone(),
             flows: Vec::new(),
             changed: Vec::new(),
+            whole: None,
         }
+    }
+
+    /// The whole project, for Undo.
+    fn whole(&self) -> Option<(Arc<str>, Option<database::test_db::Starting>)> {
+        let mut data = self.project_data();
+        let starting = data.starting.take();
+        Some((serde_json::to_string(&data).ok()?.into(), starting))
     }
 
     /// Puts flows back as they were, and returns how they are now.
@@ -2384,8 +2439,195 @@ impl AdUiBuilder {
         self.widget_preview_content = text_editor::Content::with_text(&code);
     }
 
-    fn save_to_path(&self, path: &std::path::Path) -> Result<(), String> {
-        persistence::save_project_ref(&self.project_data(), path).map(drop)
+    fn save_to_path(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let text = persistence::save_project_ref(&self.project_data(), path)?;
+        let rows = std::fs::read_to_string(persistence::rows_beside(path)).ok();
+        self.is_as_in(follow::Files { text, rows });
+        Ok(())
+    }
+
+    /// Remembers that the project is now what is in its files.
+    fn is_as_in(&mut self, files: follow::Files) {
+        self.unsaved_changes = false;
+        let then = Some(self.as_files());
+        self.file = follow::State { known: files, then, news: None };
+    }
+
+    /// The project as files, to tell whether two are the same. What is only
+    /// looked at differently, such as the open page, makes no difference.
+    fn as_files(&self) -> follow::Files {
+        let mut flows = self.flows.clone();
+        for flow in &mut flows {
+            (flow.camera, flow.zoom) = (iced::Point::ORIGIN, 1.0);
+        }
+        let mut data = self.project_data();
+        data.flows = &flows;
+        data.selected_view_id = Uuid::nil();
+        let rows = data.starting.as_ref().and_then(|rows| serde_json::to_string(rows).ok());
+        follow::Files { text: project_file::write(&data), rows }
+    }
+
+    fn update_file(&mut self, message: follow::Message) -> Task<Message> {
+        use follow::{Message as File, News};
+
+        match message {
+            File::Changed(path, files) if self.save_path.as_ref() == Some(&path) => {
+                self.file_changed(files, false)
+            }
+            File::Changed(..) => Task::none(),
+            File::Dismiss => {
+                self.file.news = None;
+                Task::none()
+            }
+            File::TakeTheirs => match self.file.news.take() {
+                Some(News::Both(files, _)) => self.take_in(files),
+                _ => Task::none(),
+            },
+            File::KeepMine => {
+                let (Some(News::Both(files, problem)), Some(path)) =
+                    (self.file.news.take(), self.save_path.clone())
+                else {
+                    return Task::none();
+                };
+                let kept = match problem {
+                    Some(_) => std::fs::write(follow::beside_broken(&path), &files.text)
+                        .map_err(|error| error.to_string()),
+                    // Undo gets theirs.
+                    None => persistence::project_of(&files.text, files.rows.as_deref()).map(|data| {
+                        let theirs = Self::from_project_data(data).whole();
+                        self.push_undo();
+                        self.undo_stack.last_mut().expect("just pushed").whole = theirs;
+                    }),
+                };
+                match kept.and_then(|()| self.save_to_path(&path)) {
+                    Ok(()) => Task::none(),
+                    Err(error) => {
+                        Task::done(Message::PersistenceError(format!("Not saved: {error}")))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Goes along with what somebody did to the file, or asks. While saving,
+    /// only asks.
+    fn file_changed(&mut self, files: follow::Files, saving: bool) -> Task<Message> {
+        use follow::News;
+
+        let about_file = matches!(self.file.news, Some(News::Broken(_) | News::Both(..)));
+        if files == self.file.known {
+            // Somebody took back what they did.
+            if about_file {
+                self.file.news = None;
+            }
+            return Task::none();
+        }
+        let problem = persistence::project_of(&files.text, files.rows.as_deref()).err();
+        let changed_here = saving || self.file.then.as_ref() != Some(&self.as_files());
+        match (changed_here, problem) {
+            (false, None) => return self.take_in(files),
+            (false, Some(problem)) => self.file.news = Some(News::Broken(problem)),
+            (true, None) if !self.differs(&files) => self.file.known = files,
+            (true, problem) => self.file.news = Some(News::Both(files, problem)),
+        }
+        Task::none()
+    }
+
+    /// Whether a file has another project in it than the one on screen.
+    fn differs(&self, files: &follow::Files) -> bool {
+        let Ok(data) = persistence::project_of(&files.text, files.rows.as_deref()) else {
+            return true;
+        };
+        Self::from_project_data(data).as_files() != self.as_files()
+    }
+
+    /// Makes the project what is in its file now, as one step to undo.
+    fn take_in(&mut self, files: follow::Files) -> Task<Message> {
+        let data = match persistence::project_of(&files.text, files.rows.as_deref()) {
+            Ok(data) => data,
+            Err(problem) => {
+                self.file.news = Some(follow::News::Broken(problem));
+                return Task::none();
+            }
+        };
+        self.push_undo();
+        let whole = self.whole();
+        self.undo_stack.last_mut().expect("just pushed").whole = whole;
+        let before = self.as_files();
+        let task = self.become_project(data);
+        if self.as_files() == before {
+            // Only written in another way.
+            self.undo_stack.pop();
+        }
+        self.is_as_in(files);
+        task
+    }
+
+    fn restore_whole(
+        &mut self,
+        (json, starting): &(Arc<str>, Option<database::test_db::Starting>),
+    ) -> Task<Message> {
+        match persistence::deserialize_project(json) {
+            Ok(data) => self.become_project(persistence::ProjectData {
+                starting: starting.clone(),
+                ..data
+            }),
+            Err(problem) => Task::done(Message::PersistenceError(problem)),
+        }
+    }
+
+    /// Puts another version of the project in the place of this one. How the
+    /// builder looks, and what goes on in the preview, stays.
+    fn become_project(&mut self, data: persistence::ProjectData) -> Task<Message> {
+        let window = data.window.clone();
+        let mut new = Self::from_project_data(data);
+
+        self.typing = None;
+        self.schema_page.settle();
+        self.focused_row = None;
+        self.hovered_row = None;
+        for (id, view) in &mut new.views {
+            // What was selected stays so, if it is still in the same place.
+            let Some(old) = self.views.get(id) else { continue };
+            view.show_widget_bounds = old.show_widget_bounds;
+            let same = |id: &&WidgetId| {
+                let kind = |view: &AppView| {
+                    let widget = view.hierarchy.get_widget_by_id(**id)?;
+                    Some((widget.widget_type, widget.properties.widget_name.clone()))
+                };
+                kind(view).is_some() && kind(view) == kind(old)
+            };
+            let selected = old.hierarchy.selected_ids().iter().filter(same).copied().collect();
+            view.hierarchy.set_selected_ids(selected);
+        }
+        for flow in &mut new.flows {
+            if let Some(old) = self.flows.iter().find(|old| old.id == flow.id) {
+                (flow.camera, flow.zoom) = (old.camera, old.zoom);
+            }
+        }
+        if !new.views.contains_key(&self.selected_view_id) {
+            self.selected_view_id = new.selected_view_id;
+        }
+        std::mem::swap(&mut self.views, &mut new.views);
+        std::mem::swap(&mut self.flows, &mut new.flows);
+        self.theme = new.theme.clone();
+        self.app_name = std::mem::take(&mut new.app_name);
+        self.type_system = std::mem::take(&mut new.type_system);
+        self.design = new.design.clone();
+        self.schema_layout = std::mem::take(&mut new.schema_layout);
+        self.exported = std::mem::take(&mut new.exported);
+        self.exports_starting = new.exports_starting;
+        self.custom_styles.restore_styles(new.custom_styles.styles().clone());
+        self.database.start_with(new.database.starting());
+        if let Some(window) = window {
+            self.apply_generated_window_config(window);
+        }
+        self.regenerate_code();
+        let frame = self.sync_preview_frame();
+        match self.rows_page.open {
+            true => Task::batch([frame, self.show_rows()]),
+            false => frame,
+        }
     }
 
     fn project_data(&self) -> persistence::ProjectDataRef<'_> {
@@ -2522,6 +2764,7 @@ impl AdUiBuilder {
             save_path: None,
             unsaved_changes: false,
             pending_new_project: false,
+            file: Default::default(),
         };
         builder.regenerate_code();
         builder
@@ -3501,6 +3744,132 @@ mod tests {
         let _ = std::fs::remove_dir_all(folder);
     }
 
+    /// The order screen, opened from a folder of its own.
+    fn order_screen(name: &str) -> (AdUiBuilder, PathBuf) {
+        let folder = std::env::temp_dir().join(format!("adui-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("shop.adui");
+        std::fs::write(&file, include_str!("../examples/order_screen.adui")).unwrap();
+        let mut app = AdUiBuilder::new().0;
+        let text = persistence::load_project(&file).unwrap();
+        settle(&mut app, Message::ProjectLoaded(file.clone(), text));
+        (app, file)
+    }
+
+    /// Somebody else changes the file, and the builder hears of it.
+    fn from_outside(app: &mut AdUiBuilder, file: &std::path::Path, from: &str, to: &str) {
+        let text = std::fs::read_to_string(file).unwrap().replace("\r\n", "\n");
+        assert!(text.contains(from), "{from}");
+        std::fs::write(file, text.replacen(from, to, 1)).unwrap();
+        heard(app, file);
+    }
+
+    fn heard(app: &mut AdUiBuilder, file: &std::path::Path) {
+        let files = follow::Files::read(file).unwrap();
+        settle(app, Message::File(follow::Message::Changed(file.to_path_buf(), files)));
+    }
+
+    #[test]
+    fn a_change_to_the_file_is_followed() {
+        let (mut app, file) = order_screen("followed");
+        heard(&mut app, &file);
+        assert!(app.undo_stack.is_empty() && !app.unsaved_changes);
+
+        // The preview goes on where it was.
+        let view = app.selected_view_id;
+        let project = |app: &AdUiBuilder| serde_json::to_string(&app.project_data()).unwrap();
+        let customer = {
+            let generator = code_gen_version_two::CodeGeneratorV2::new(
+                &app.views, &app.windows, &app.theme, &app.type_system, &app.flows,
+            );
+            let names = &generator.project().unwrap().names[&view];
+            *names.iter().find(|(_, name)| *name == "customer").unwrap().0
+        };
+        app.run.event((view, customer, "on_input"), vec![logic::run::Arg::Text("Ann".into())]);
+        let ann = |app: &AdUiBuilder| {
+            let state = app.run.state();
+            state.iter().flat_map(|(_, fields)| fields).any(|field| {
+                field.name == "customer_value" && field.value == "\"Ann\""
+            })
+        };
+        assert!(ann(&app));
+        let before = project(&app);
+        from_outside(&mut app, &file, "Start over", "Begin again");
+        assert!(project(&app).contains("Begin again") && ann(&app));
+        assert!(app.file.news.is_none() && !app.unsaved_changes);
+        assert_eq!(app.undo_stack.len(), 1);
+        let after = project(&app);
+        settle(&mut app, Message::Undo);
+        assert_eq!(project(&app), before);
+        settle(&mut app, Message::Redo);
+        assert_eq!(project(&app), after);
+
+        // A mistake changes nothing, and says where it is.
+        from_outside(&mut app, &file, "Begin again", "Begin again\n        color: [");
+        let Some(follow::News::Broken(problem)) = &app.file.news else { panic!("{:?}", app.file.news) };
+        assert!(problem.starts_with("line "), "{problem}");
+        assert_eq!(project(&app), after);
+        from_outside(&mut app, &file, "\n        color: [", "");
+        assert!(app.file.news.is_none());
+        assert_eq!(app.undo_stack.len(), 1);
+        drop(app);
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    #[test]
+    fn nobody_loses_what_they_changed() {
+        use follow::{Message as File, News};
+
+        let (mut app, file) = order_screen("both");
+        let on_disk = || std::fs::read_to_string(&file).unwrap();
+        let mine = |app: &mut AdUiBuilder, name: &str| {
+            app.push_undo();
+            app.app_name = name.to_string();
+            app.regenerate_code();
+        };
+        // Only looking at something is no change.
+        app.flows[0].zoom = 0.5;
+        from_outside(&mut app, &file, "Start over", "Begin");
+        assert!(app.file.news.is_none());
+        assert_eq!(app.flows[0].zoom, 0.5);
+
+        mine(&mut app, "Mine");
+        from_outside(&mut app, &file, "Begin", "Theirs");
+        assert!(matches!(app.file.news, Some(News::Both(_, None))));
+        assert_eq!(app.app_name, "Mine");
+        settle(&mut app, Message::File(File::TakeTheirs));
+        assert_ne!(app.app_name, "Mine");
+        assert!(app.file.news.is_none() && !app.unsaved_changes);
+        settle(&mut app, Message::Undo);
+        assert_eq!(app.app_name, "Mine");
+
+        // Saving before the builder heard of it asks too.
+        let theirs = on_disk().replace("Theirs", "Others");
+        std::fs::write(&file, &theirs).unwrap();
+        settle(&mut app, Message::SaveProject);
+        assert_eq!(on_disk(), theirs);
+        assert!(matches!(app.file.news, Some(News::Both(_, None))));
+        settle(&mut app, Message::File(File::KeepMine));
+        assert!(on_disk().contains("Mine") && !app.unsaved_changes);
+        settle(&mut app, Message::Undo);
+        assert!(serde_json::to_string(&app.project_data()).unwrap().contains("Others"));
+        settle(&mut app, Message::Redo);
+        settle(&mut app, Message::SaveProject);
+        assert!(app.file.news.is_none() && on_disk().contains("Mine"));
+
+        // One with a mistake is kept beside it.
+        mine(&mut app, "Mine too");
+        std::fs::write(&file, "app: [").unwrap();
+        heard(&mut app, &file);
+        assert!(matches!(app.file.news, Some(News::Both(_, Some(_)))));
+        settle(&mut app, Message::File(File::KeepMine));
+        assert!(on_disk().contains("Mine too"));
+        assert_eq!(std::fs::read_to_string(follow::beside_broken(&file)).unwrap(), "app: [");
+        drop(app);
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
     #[test]
     fn the_starting_rows_are_in_the_project() {
         use views::rows_page::Message as Rows;
@@ -3543,6 +3912,13 @@ mod tests {
                 rows_message(&mut app, Rows::Pick(1));
                 rows_message(&mut app, Rows::Cell(2, Some("a lot".into())));
                 rows_message(&mut app, Rows::Save);
+            }
+            "rows_both" => {
+                app.file.news = Some(follow::News::Both(Default::default(), None));
+            }
+            "rows_broken" => {
+                let problem = "line 12: There is no type `Strin`. Did you mean `String`?".to_string();
+                app.file.news = Some(follow::News::Broken(problem));
             }
             "rows_link" => {
                 let order = struct_id(&app, "Order").type_id().unwrap().uuid();
@@ -3602,6 +3978,10 @@ mod tests {
                 .map(|msg| Message::ViewMessages(ViewMessage::SchemaPage(views::schema_page::Message::Rows(msg))))
                 .boxed(),
         };
+        let news = app.file.news.as_ref().map(|news| {
+            follow::view(news, Some("shop.adui".as_ref())).map(Message::File).boxed()
+        });
+        let page = iced::widget::Column::new().extend(news).push(page).boxed();
         shoot(&name, [1400.0, 900.0], page, &app);
     }
 
