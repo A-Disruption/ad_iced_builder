@@ -220,3 +220,110 @@ fn what_is_wrong_is_said_with_its_line() {
         );
     }
 }
+#[test]
+#[ignore]
+fn scratch() {
+    let s = widgets::settings(crate::data_structures::types::types::WidgetType::Button);
+    for (k, v) in &s.start { println!("{k} = {v}"); }
+}
+
+/// Every example of a step works, in a project that has what it is about.
+#[test]
+fn the_steps_that_are_shown_work() {
+    let state = "types:
+  Ticket:
+    key: id
+    fields: { id: i64, title: String, open: bool, price: Decimal }
+  Status:
+    variants: [Unpaid, Paid]
+  Order:
+    fields: { customer: String, status: Status }
+pages:
+  Main:
+    state:
+      note: String
+      count: i64
+      chosen: Option<usize>
+      order: Order
+      tickets: Vec<Ticket>
+      items: Vec<Ticket>
+      total: Decimal
+    layout:
+      column:
+      children:
+        - text_input: \"\"
+          name: customer
+        - text_input: \"\"
+          name: title
+        - text_input: \"\"
+          name: name
+        - text_input: \"\"
+          name: count
+  Help:
+    layout:
+      column:
+flows:
+  Add up:
+    when: called
+    do:
+      - stop
+";
+    for (step, _, example) in flows::ABOUT {
+        let mut lines = example.lines().map(|line| format!("      {line}\n")).collect::<String>();
+        // What some of them are about comes from the step before.
+        lines = match step {
+            "add" => format!("      - make: Ticket\n        as: new_ticket\n{lines}"),
+            "change" => {
+                let inside = lines.lines().map(|line| format!("    {line}\n")).collect::<String>();
+                format!("      - for each: tickets\n        as: ticket\n        do:\n{inside}")
+            }
+            "continue at" => {
+                let end = "      - set: { note: \"\" }\n        label: clean up\n";
+                format!("      - if: =count is 1\n        then:\n    {lines}{end}")
+            }
+            _ => lines,
+        };
+        let text = format!("{state}  Test:\n    when: called\n    do:\n{lines}");
+        let read = read(&text).unwrap_or_else(|troubles| panic!("{step}: {troubles:?}\n{}", numbered(&text)));
+        let it = crate::command::Headless::new(read);
+        assert_eq!(it.problems(), [], "{step}\n{}", numbered(&text));
+        assert_eq!(it.read.hints, [], "{step}");
+        assert!(flows::about(step).is_some());
+    }
+}
+
+#[test]
+fn a_broken_formula_is_on_its_line() {
+    let text = include_str!("sample.adui").replace("[add.on_press, title.on_submit]", "add.on_press");
+    let problems = |text: &str| {
+        crate::command::Headless::new(read(text).unwrap_or_else(|troubles| panic!("{troubles:#?}"))).problems()
+    };
+    assert_eq!(problems(&text), []);
+    for (from, to) in [
+        ("{self.note}", "{self.note.lenn()}"),
+        ("=self.urgent + 1", "=self.urgnt + 1"),
+        ("set: { note: Added }", "set: { urgent: Added }"),
+        ("note: String", "note: { type: String, starts: \"5 +\" }"),
+    ] {
+        let line = text.lines().position(|line| line.contains(from)).unwrap() + 1;
+        let found = problems(&text.replacen(from, to, 1));
+        assert!(found.iter().any(|(at, _)| *at == line), "{to} on line {line}: {found:#?}");
+    }
+}
+
+#[test]
+fn everything_can_be_described() {
+    for (word, kind) in widgets::KINDS.iter() {
+        let text = describe::about(word, None).unwrap();
+        assert!(text.starts_with(word.as_str()), "{text}");
+        for (event, _) in describe::events(*kind) {
+            assert!(text.contains(&format!("name.{}", event.name)), "{text}");
+        }
+        // A setting nobody can say anything about is of no help.
+        for line in text.lines().filter(|line| line.starts_with("  ") && line.contains("  # ")) {
+            assert!(!line.trim_end().ends_with('#') && !line.contains("  #  ("), "{word}: {line}");
+        }
+    }
+    let submit = describe::about("text_input", None).unwrap();
+    assert!(submit.contains("name.on_submit, with the setting `on_submit: true`"), "{submit}");
+}

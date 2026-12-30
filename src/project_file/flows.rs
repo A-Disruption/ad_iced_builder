@@ -735,6 +735,96 @@ const STEPS: [&str; 15] = [
     "for each", "clear", "read", "rust",
 ];
 
+/// What the steps are for, with one of each to copy.
+pub const ABOUT: [(&str, &str, &str); 17] = [
+    ("set", "puts values into state", "- set: { note: Saved, order.customer: =customer_value }"),
+    ("if", "goes one way or the other", "- if: =count is more than 5
+  then:
+    - set: { note: Too many }
+    - stop
+  else:
+    - set: { note: \"\" }"),
+    ("if all", "goes on if all of these hold; `if any` if one does", "- if all: [=name_value is not empty, =count is at least 1]
+  then:
+    - set: { note: Good }"),
+    ("match", "goes a way for each variant; what a case leaves out is under `otherwise`", "- match: =order.status
+  cases:
+    Unpaid:
+      - set: { note: Please pay }
+    otherwise:
+      - set: { note: Thank you }"),
+    ("go to", "shows another page; `in: name` for a widget that switches between pages", "- go to: Help"),
+    ("run", "runs another flow, then goes on", "- run: Add up"),
+    ("make", "makes one of your types, to use in the steps after it", "- make: Ticket
+  as: new_ticket
+  with: { title: =title_value, open: \"true\" }"),
+    ("add", "adds to the end of a list", "- add: =new_ticket
+  to: tickets"),
+    ("change", "changes one item of a list, by a field or by its place (`at: =chosen`). With `otherwise` it says what to do if there is none", "- change: tickets
+  where: { id: =ticket.id }
+  set: { open: \"false\" }
+  otherwise:
+    - set: { note: It is gone }
+    - stop"),
+    ("remove", "takes one item out of a list, found in the same ways", "- remove: tickets
+  at: =chosen
+  otherwise:
+    - stop"),
+    ("for each", "does the same for every item; `=ticket` is a copy, and its place is `=ticket_index`", "- for each: tickets
+  as: ticket
+  do:
+    - change: tickets
+      at: =ticket_index
+      set: { open: \"false\" }"),
+    ("clear", "puts state back to nothing", "- clear: note"),
+    ("read", "turns text into a number, day or variant, and says what to do if it is none", "- read: =count_value
+  type: u32
+  as: count
+  otherwise:
+    - set: { note: That is no number }
+    - stop"),
+    ("rust", "any statements of Rust, with `self` as the state of the page. The preview runs them without compiling, and \
+knows most but not all of the standard library: `check` says what it cannot do, such as `sum()` of Decimals", "- rust: |
+    self.total = self.items.iter().fold(rust_decimal::Decimal::ZERO, |sum, item| sum + item.price);"),
+    ("stop", "ends the flow here", "- stop"),
+    ("label", "a name for a step, so that others can go on there", "- set: { note: \"\" }
+  label: clean up"),
+    ("continue at", "goes on at the step with that label, for ways that meet again", "- continue at: clean up"),
+];
+
+pub fn about(step: &str) -> Option<String> {
+    let step = if step == "if any" { "if all" } else { step };
+    let (step, about, example) = ABOUT.iter().find(|(known, ..)| *known == step)?;
+    Some(format!("{step}: {about}\n{example}\n"))
+}
+
+pub fn help() -> String {
+    let compares: Vec<String> = Is::ALL.iter().map(Is::to_string).collect();
+    let mut out = format!(
+        "A flow has `when:`, what sets it off, and `do:`, a list of steps.
+when: save.on_press, a list of such events, start (the application opens), called (another flow runs it), \
+every 5 seconds, or keys ctrl+s
+enabled: false switches it off. A flow for the widgets of a page that is not the main one says `page: Help`.
+
+Values: `=` begins a field (=order.total), what an event brought (=event.text), a name made with `as:`, \
+a variant (=Status::Paid) or Rust (=self.items.len() > 3). Anything else is text, and is turned into a \
+number or a bool where the field is one. Text that begins with = gets a ' before it. Quotes only group: \
+\"=count\" is still the field.
+Fields are written bare where only a field can be: the names in `set`, and the lists in `add`, `change`, \
+`remove` and `for each`. A field of another page is `Page name/field`.
+Conditions: a value, one of ({}), and if it compares, another value.
+A way that ends goes on with the step after the whole group, unless it ends with `stop`.
+
+Steps:
+",
+        compares.join(", ")
+    );
+    for (step, about, example) in ABOUT {
+        out += &format!("\n{step}: {about}\n{example}\n");
+    }
+    out
+}
+
 pub struct ReadFlow {
     pub flow: AppFlow,
     pub lines: Vec<(u64, usize)>,
@@ -944,6 +1034,11 @@ impl Reader<'_, '_> {
             return EventRow { widget: None, event };
         };
         let widget = project.views.get(&view).and_then(|view| view.hierarchy.get_widget_by_id(id));
+        if widget.is_some_and(|widget| widget.properties.widget_name.trim().is_empty()) {
+            let text = format!("Give this widget a `name`: `{name}` can become another one when widgets are added");
+            self.troubles.hint(line, text);
+        }
+        let kind = widget.map(|widget| widget.widget_type);
         let events = widget.map(|widget| {
             crate::logic::parts::events(widget, names, project.types)
                 .into_iter()
@@ -951,11 +1046,14 @@ impl Reader<'_, '_> {
                 .collect::<Vec<_>>()
         });
         if let Some(events) = events.filter(|events| !events.contains(&event)) {
-            let has = match events.is_empty() {
-                true => "nothing. Some events have to be switched on in the widget first".to_string(),
-                false => format!("{}. Others have to be switched on in the widget first", events.join(", ")),
+            let all = kind.map(super::describe::events).unwrap_or_default();
+            let with = all.iter().find(|(known, _)| known.name == event).and_then(|(_, with)| with.as_ref());
+            let text = match with {
+                Some(with) => format!("`{name}` only reports `{event}` with the setting `{with}`"),
+                None if events.is_empty() => format!("`{name}` does not report `{event}`, or anything else"),
+                None => format!("`{name}` does not report `{event}`. It reports: {}", events.join(", ")),
             };
-            self.troubles.note(line, format!("`{name}` does not report `{event}`. It reports: {has}"));
+            self.troubles.note(line, text);
         }
         EventRow { widget: Some((view, id)), event }
     }

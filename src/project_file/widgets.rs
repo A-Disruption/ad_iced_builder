@@ -47,6 +47,8 @@ pub static KINDS: LazyLock<Vec<(String, WidgetType)>> = LazyLock::new(|| {
         .into_iter()
         .filter_map(|name| Some((name.clone(), serde_json::from_value(json!(name)).ok()?)))
         .map(|(name, kind)| (word(&name), kind))
+        // Not what one was called before.
+        .filter(|(word, kind)| *word == word_for(*kind))
         .collect()
 });
 
@@ -78,6 +80,7 @@ pub fn options(error: &str) -> Vec<String> {
 fn prefixes(kind: WidgetType) -> &'static [&'static str] {
     use WidgetType as W;
     match kind {
+        W::Button => &["button_"],
         W::Text => &["text_"],
         W::TextEditor => &["text_editor_"],
         W::TextInput => &["text_input_"],
@@ -155,7 +158,11 @@ pub fn settings(kind: WidgetType) -> Arc<Settings> {
             let start = serde_json::to_value(Properties::for_widget_type(kind)).unwrap_or_default();
             let Json::Object(start) = start else { unreachable!("it is a struct") };
             let (mut words, mut keys) = (BTreeMap::new(), HashMap::new());
-            for key in start.keys().filter(|key| !is_private(key)) {
+            // Those it has a use for choose their words first.
+            let used = |key: &str| super::used::is_used(kind, key);
+            let mut all: Vec<&String> = start.keys().filter(|key| !is_private(key)).collect();
+            all.sort_by_key(|key| !used(key));
+            for key in all {
                 let mut names = Vec::new();
                 names.extend(ALIASES.iter().filter(|(long, _)| long == key).map(|(_, name)| *name));
                 if names.is_empty() {
@@ -164,7 +171,7 @@ pub fn settings(kind: WidgetType) -> Arc<Settings> {
                 let free = |name: &&str| {
                     let is_alias = ALIASES.iter().any(|(long, alias)| alias == name && long != key);
                     let mine = ALIASES.contains(&(key.as_str(), *name));
-                    !start.contains_key(*name)
+                    !(start.contains_key(*name) && used(name))
                         && !keys.contains_key(*name)
                         && !(is_alias && !mine)
                         && (mine || !PARTS.contains(name))
@@ -174,9 +181,10 @@ pub fn settings(kind: WidgetType) -> Arc<Settings> {
                 // The table of the other kind is not this one's.
                 let other = key == "table_referenced_struct" && kind == WidgetType::DataTable
                     || key == "data_table_referenced_struct" && kind != WidgetType::DataTable;
-                let name = names.into_iter().find(free).filter(|_| !other).unwrap_or(key);
-                words.insert(key.clone(), name.to_string());
-                keys.insert(name.to_string(), key.clone());
+                let name = names.into_iter().find(free).filter(|_| !other).unwrap_or(key).to_string();
+                let name = if keys.contains_key(&name) { format!("unused_{name}") } else { name };
+                words.insert(key.clone(), name.clone());
+                keys.insert(name, key.clone());
             }
             Arc::new(Settings { start, words, keys })
         })
@@ -199,6 +207,14 @@ fn number(value: &serde_json::Number) -> String {
 
 fn is_color(value: &Json) -> bool {
     value.as_array().is_some_and(|parts| parts.len() == 4 && parts.iter().all(Json::is_number))
+}
+
+pub fn is_padding_like(value: &Json) -> bool {
+    is_padding(value)
+}
+
+pub fn is_length_like(value: &Json) -> bool {
+    is_length(value)
 }
 
 fn is_padding(value: &Json) -> bool {
@@ -405,7 +421,7 @@ pub fn from_node(node: &Node, like: &Json) -> Json {
 
 // ─── Writing ─────────────────────────────────────────────────────────────────
 
-fn prop_word(prop: Prop, system: DesignSystem) -> &'static str {
+pub fn prop_word(prop: Prop, system: DesignSystem) -> &'static str {
     match prop {
         Prop::Style | Prop::MoonStyle if prop == Prop::style_in(system) => "style",
         Prop::Style | Prop::MoonStyle => "other_style",
@@ -461,7 +477,7 @@ fn names_a_style(kind: WidgetType, system: DesignSystem) -> bool {
         && (kind == WidgetType::Text || system == DesignSystem::Moonveil)
 }
 
-fn value_text(value: &Value) -> String {
+pub fn value_text(value: &Value) -> String {
     match value {
         Value::Own => "own".to_string(),
         Value::Space(step) => step.to_string(),
@@ -865,6 +881,14 @@ impl Reader<'_> {
                         }
                     }
                 }
+            }
+        }
+
+        for key in &written {
+            if !super::used::is_used(kind, key) && now[key] != settings.start[key] {
+                let word = settings.words.get(key).unwrap_or(key);
+                let text = format!("`{word}` does nothing for a {}", word_for(kind));
+                self.troubles.hint(first.line, text);
             }
         }
 

@@ -5,8 +5,10 @@
 //! rows, are at the end under `builder`, with the rest of what only the
 //! editor needs. A name without one there gets an ID that follows from it.
 
+pub mod describe;
 pub mod flows;
 pub mod tree;
+pub mod used;
 pub mod widgets;
 
 #[cfg(test)]
@@ -38,6 +40,8 @@ pub struct Troubles {
     errors: Vec<Trouble>,
     /// What opens all the same, because the editor can leave it like that.
     notes: Vec<Trouble>,
+    /// What may not be as it was meant.
+    hints: Vec<Trouble>,
 }
 
 impl Troubles {
@@ -47,6 +51,10 @@ impl Troubles {
 
     pub fn note(&mut self, line: usize, text: impl Into<String>) {
         self.notes.push(Trouble { line, text: text.into() });
+    }
+
+    pub fn hint(&mut self, line: usize, text: impl Into<String>) {
+        self.hints.push(Trouble { line, text: text.into() });
     }
 
     pub fn is_empty(&self) -> bool {
@@ -181,6 +189,7 @@ impl Ids {
 /// Where in the file the parts of a project are.
 #[derive(Debug, Default)]
 pub struct Lines {
+    pub pages: HashMap<Uuid, usize>,
     pub flows: HashMap<Uuid, usize>,
     pub steps: HashMap<(Uuid, u64), usize>,
     pub widgets: HashMap<(Uuid, WidgetId), usize>,
@@ -194,6 +203,7 @@ pub struct Read {
     pub lines: Lines,
     /// What is wrong with it, though it opens.
     pub notes: Vec<Trouble>,
+    pub hints: Vec<Trouble>,
 }
 
 /// Names of which none is there twice.
@@ -609,11 +619,13 @@ pub fn read(text: &str) -> Result<Read, Vec<Trouble>> {
     let root = tree::parse(text).map_err(|trouble| vec![trouble])?;
     let mut troubles = Troubles::default();
     let mut read = read_root(&root, &mut troubles);
-    let Troubles { mut errors, mut notes } = troubles;
+    let Troubles { mut errors, mut notes, mut hints } = troubles;
     if errors.is_empty() {
         notes.sort();
         notes.dedup();
-        read.notes = notes;
+        hints.sort();
+        hints.dedup();
+        (read.notes, read.hints) = (notes, hints);
         return Ok(read);
     }
     errors.append(&mut notes);
@@ -650,7 +662,7 @@ fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
     let format = builder.get("format").and_then(Node::as_text).and_then(|n| n.parse::<u32>().ok());
     if format.is_some_and(|format| format > FORMAT_VERSION) {
         troubles.add(builder.line, "This project was saved by a newer version of the builder");
-        return Read { data, lines, notes: Vec::new() };
+        return Read { data, lines, notes: Vec::new(), hints: Vec::new() };
     }
     if let Some(theme) = text("theme") {
         use crate::persistence::serde_iced::iced_theme_opt::theme_from_key_str;
@@ -680,6 +692,18 @@ fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
     }
     data.type_system = read_types(root.get("types").unwrap_or(&nothing), &mut ids, troubles);
     let types = &data.type_system;
+    let gone = ids.listed.iter().filter(|(path, id)| {
+        !path.starts_with("page ") && !path.starts_with("flow ") && !ids.taken.contains(*id)
+    });
+    for (path, _) in gone {
+        let name = path.rsplit('.').next().unwrap_or_default();
+        let line = root.get("types").map_or(root.line, |types| types.line);
+        let text = format!(
+            "`{path}` is not there any more. If it was only renamed, give the new one `was: {name}`, \
+             or what is saved in it is lost"
+        );
+        troubles.hint(line, text);
+    }
 
     // Names first: anything may refer to any page or flow.
     let was = |node: &Node, what: &str| {
@@ -720,6 +744,7 @@ fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
     }
     for (order, (entry, (id, name))) in page_nodes.iter().zip(&pages).enumerate() {
         let node = &entry.value;
+        lines.pages.insert(*id, entry.line);
         unknown(node, &["main", "component", "state", "layout", "was"], "A page", troubles);
         let mut view = AppView::with_id(*id, name.clone(), order);
         view.is_main = mains.first().map_or(order == 0, |main| *main == name);
@@ -798,7 +823,7 @@ fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
         }
     }
     data.design = Some(design);
-    Read { data, lines, notes: Vec::new() }
+    Read { data, lines, notes: Vec::new(), hints: Vec::new() }
 }
 
 /// A page is a container with a layout in it. Whatever else it begins with is

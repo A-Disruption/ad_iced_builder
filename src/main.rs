@@ -17,6 +17,7 @@ mod export;
 mod icon;
 mod icon_lucide;
 mod logic;
+mod command;
 mod persistence;
 mod project_file;
 mod schema;
@@ -34,7 +35,10 @@ use views::theme_and_stylefn_builder;
 use views::theme_and_stylefn_builder::CustomThemes;
 use views::*;
 
-fn main() {
+fn main() -> std::process::ExitCode {
+    if let Some(code) = command::run() {
+        return code;
+    }
     let app = iced::daemon(AdUiBuilder::new, AdUiBuilder::update, AdUiBuilder::view)
         .title(AdUiBuilder::title)
         .theme(AdUiBuilder::theme)
@@ -43,7 +47,8 @@ fn main() {
     // One font per icon family, so the pickers can draw all of them.
     let ended = app.fonts(icon::FONTS.iter().copied()).run();
     database::test_db::finish();
-    ended.unwrap()
+    ended.unwrap();
+    std::process::ExitCode::SUCCESS
 }
 
 /// How many edits Ctrl+Z can walk back through.

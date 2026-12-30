@@ -202,6 +202,12 @@ pub fn codepoint_of(icon: Icon) -> u32 {
     icon.codepoint.chars().next().map_or(0xFFFD, u32::from)
 }
 
+/// The names of all families.
+pub fn families() -> impl Iterator<Item = &'static str> {
+    let names = icon_lucide::ALL_ICONS.iter().map(|icon| icon.family);
+    names.collect::<std::collections::BTreeSet<_>>().into_iter()
+}
+
 /// Every icon in one family, in the order the index lists them.
 pub fn in_family(family: &str) -> impl Iterator<Item = &'static Icon> + Clone {
     icon_lucide::ALL_ICONS

@@ -1350,12 +1350,18 @@ fn draw_preview(app: &Compared, path: &Path) -> Vec<Vec<String>> {
     let styles = CustomThemes::new(&theme);
     let mut run = app.run();
     let database = TestDatabase::default();
-    let file = crate::database::test_db::beside(path);
+    // Another check may be drawing the same one right now.
+    let name = path.file_name().unwrap().to_string_lossy();
+    let kept = path.with_file_name(format!("{name}-{}", std::process::id()));
+    let file = crate::database::test_db::beside(&kept);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    for left in [file.clone(), file.with_extension("db-wal"), file.with_extension("db-shm")] {
-        let _ = std::fs::remove_file(left);
-    }
-    database.goes_to(path);
+    let clean = || {
+        for left in [file.clone(), file.with_extension("db-wal"), file.with_extension("db-shm")] {
+            let _ = std::fs::remove_file(left);
+        }
+    };
+    clean();
+    database.goes_to(&kept);
     database.start_with(app.starting.clone());
     pump(&mut run, &database);
     run.page = Some(app.main);
@@ -1426,6 +1432,15 @@ fn draw_preview(app: &Compared, path: &Path) -> Vec<Vec<String>> {
         }
         states.push(state);
         messages = show(&run, Some(index), pressed(index + 1));
+    }
+    drop(database);
+    // It closes on a thread of its own.
+    for _ in 0..50 {
+        clean();
+        if !file.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
     states
 }

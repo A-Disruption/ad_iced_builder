@@ -1,0 +1,179 @@
+//! The builder without its window: what an AI, or anyone in a terminal, uses
+//! to find out about a project and to try it.
+
+use crate::code_gen_version_two::CodeGeneratorV2;
+use crate::logic::Run;
+use crate::logic::script::Origin;
+use crate::project_file::{self, Read, describe};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::ExitCode;
+
+const HELP: &str = "ad_iced_builder                      opens the builder
+ad_iced_builder check <project>      says what is wrong with a project, line by line
+ad_iced_builder describe [word]      says what there is to write in one
+";
+
+/// Does what the words after the program's name ask for. `None` if there are
+/// none, and the window should open.
+pub fn run() -> Option<ExitCode> {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let (command, rest) = words.split_first()?;
+    let result = match *command {
+        "check" => one_project(rest).and_then(check),
+        "describe" => describe_words(rest),
+        "help" | "--help" | "-h" => Ok((HELP.to_string(), true)),
+        other => Err(format!("There is no command `{other}`.\n\n{HELP}")),
+    };
+    Some(match result {
+        Ok((text, good)) => {
+            print!("{text}");
+            if good { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+        }
+        Err(text) => {
+            eprintln!("{text}");
+            ExitCode::from(2)
+        }
+    })
+}
+
+type Said = Result<(String, bool), String>;
+
+fn one_project<'a>(rest: &'a [&'a str]) -> Result<&'a Path, String> {
+    match rest {
+        [path] => Ok(Path::new(path)),
+        _ => Err("This needs the path of one project, such as `check shop.adui`".to_string()),
+    }
+}
+
+/// Reads a project's file, or says what is wrong with it.
+fn read(path: &Path) -> Result<Result<Read, String>, String> {
+    let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if text.trim_start().starts_with('{') {
+        return Err(format!(
+            "{} is in the format of before. Open it in the builder and save it once.",
+            path.display()
+        ));
+    }
+    Ok(project_file::read(&text).map_err(|troubles| {
+        let lines = troubles.iter().map(|it| said(path, it.line, &it.text));
+        let count = troubles.len();
+        let lines: String = lines.collect();
+        format!("{lines}{}. Nothing else is checked until the file can be read.\n", problems(count))
+    }))
+}
+
+fn said(path: &Path, line: usize, text: &str) -> String {
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    match line {
+        0 => format!("{file}: {text}\n"),
+        line => format!("{file}:{line}: {text}\n"),
+    }
+}
+
+fn problems(count: usize) -> String {
+    match count {
+        1 => "1 problem".to_string(),
+        count => format!("{count} problems"),
+    }
+}
+
+/// A project in use, without a window.
+pub struct Headless {
+    pub run: Run,
+    pub read: Read,
+}
+
+impl Headless {
+    pub fn new(mut read: Read) -> Self {
+        let data = &mut read.data;
+        let design = data.design.get_or_insert_default().clone();
+        for view in data.views.values_mut() {
+            view.hierarchy.refresh_looks(&design);
+        }
+        let mut run = Run::with_database();
+        run.follow(&data.views);
+        for view in run.views.values_mut() {
+            view.hierarchy.refresh_looks(&design);
+        }
+        let (windows, theme) = (BTreeMap::new(), iced::Theme::Dark);
+        run.refresh(&mut CodeGeneratorV2::new(
+            &data.views,
+            &windows,
+            &theme,
+            &data.type_system,
+            &data.flows,
+        ));
+        Self { run, read }
+    }
+
+    /// The line something is on, or 0.
+    fn line(&self, origin: &Origin) -> usize {
+        let lines = &self.read.lines;
+        let page = |view| lines.pages.get(view).copied();
+        let found = match origin {
+            Origin::Flow { flow, node } => {
+                lines.steps.get(&(*flow, *node)).or(lines.flows.get(flow)).copied()
+            }
+            Origin::Field { view, name } => {
+                lines.state.get(&(*view, name.clone())).copied().or(page(view))
+            }
+            Origin::Shown { view, code } => {
+                let code = code.trim();
+                let text = lines.texts.iter().find(|(page, text, _)| page == view && text.contains(code));
+                text.map(|(.., line)| *line).or(page(view))
+            }
+        };
+        found.unwrap_or_default()
+    }
+
+    /// Everything that is wrong, in the order of the file.
+    pub fn problems(&self) -> Vec<(usize, String)> {
+        let notes = self.read.notes.iter().map(|note| (note.line, note.text.clone()));
+        let broken = self.run.problems().map(|problem| {
+            let line = problem.origin.as_ref().map_or(0, |origin| self.line(origin));
+            (line, problem.text.clone())
+        });
+        let mut all: Vec<_> = notes.chain(broken).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+}
+
+fn check(path: &Path) -> Said {
+    let read = match read(path)? {
+        Ok(read) => read,
+        Err(text) => return Ok((text, false)),
+    };
+    let it = Headless::new(read);
+    let all = it.problems();
+    let mut out: String = all.iter().map(|(line, text)| said(path, *line, text)).collect();
+    for hint in &it.read.hints {
+        out += &said(path, hint.line, &format!("hint: {}", hint.text));
+    }
+    out += &match all.len() {
+        0 => {
+            let data = &it.read.data;
+            format!("No problems. Pages: {}, flows: {}\n", data.views.len(), data.flows.len())
+        }
+        count => format!("{}\n", problems(count)),
+    };
+    Ok((out, all.is_empty()))
+}
+
+fn describe_words(rest: &[&str]) -> Said {
+    let Some((word, more)) = rest.split_first() else { return Ok((describe::overview(), true)) };
+    let project = |path: &str| -> Result<Read, String> { read(Path::new(path))?.map_err(|text| text) };
+    let text = match (*word, more) {
+        (path, []) if path.ends_with(".adui") => describe::project(&project(path)?),
+        ("design" | "roles", [path]) => {
+            describe::design(&project(path)?.data.design.unwrap_or_default())
+        }
+        ("icons", [part]) => describe::icons(part),
+        // `for each` without quotes.
+        _ => describe::about(&rest.join(" "), None)?,
+    };
+    Ok((text, true))
+}
