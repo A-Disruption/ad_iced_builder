@@ -3,7 +3,7 @@
 
 use super::store::{Change, Db, Row, Worker};
 use super::updates::updates;
-use super::{Schema, quoted};
+use super::{Schema, quoted, text_literal};
 use iced::Task;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -61,6 +61,17 @@ pub struct Shown {
     /// names.
     pub names: Vec<(Uuid, Vec<(String, String)>)>,
     counts: Vec<(Uuid, usize)>,
+    /// What the project no longer has.
+    pub left: Vec<Left>,
+}
+
+/// A table, or a column of one, that the project no longer has but that still
+/// has something in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Left {
+    pub table: String,
+    pub column: Option<String>,
+    pub count: usize,
 }
 
 impl Shown {
@@ -211,8 +222,9 @@ impl TestDatabase {
         self.with(schema, move |db, schema| {
             let mut shown = Shown::default();
             for table in &schema.tables {
-                shown.counts.push((table.id, count(db, &table.name)?));
+                shown.counts.push((table.id, count(db, &table.name, "")?));
             }
+            shown.left = left(db)?;
             if let Some(table) = table.and_then(|id| schema.table(id)) {
                 // The last row of the last page may be gone.
                 let page = page.min(shown.count(Some(table.id)).saturating_sub(1) / PAGE);
@@ -232,6 +244,30 @@ impl TestDatabase {
 
     pub fn change(&self, schema: Schema, changes: Vec<Change>) -> Task<Result<(), String>> {
         self.with(schema, move |db, _| db.save(&changes))
+    }
+
+    /// Deletes something the project no longer has.
+    pub fn delete_left(&self, schema: Schema, gone: Left) -> Task<Result<(), String>> {
+        self.with(schema, move |db, _| {
+            let mut now = tables_in(db)?;
+            let known = "This is not there any more, or in use again".to_string();
+            let at = now.tables.iter().position(|table| table.name == gone.table);
+            let at = at.ok_or(known.clone())?;
+            let sql = match &gone.column {
+                None if now.tables[at].gone => {
+                    now.tables.remove(at);
+                    format!("DROP TABLE {}", quoted(&gone.table))
+                }
+                None => return Err(known),
+                Some(name) => {
+                    let columns = &mut now.tables[at].columns;
+                    let its = columns.iter().position(|column| column.gone && column.name == *name);
+                    columns.remove(its.ok_or(known)?);
+                    format!("ALTER TABLE {} DROP COLUMN {}", quoted(&gone.table), quoted(name))
+                }
+            };
+            change_tables(db, &sql, &now)
+        })
     }
 
     /// Goes back to what a new file starts with.
@@ -318,17 +354,50 @@ fn follow(db: &mut Db, schema: &Schema, starting: Option<&Starting>) -> Result<(
     if now == before {
         return Ok(());
     }
+    change_tables(db, &sql, &now)
+}
+
+/// What is left of tables and columns the project no longer has. Empty ones
+/// are nobody's concern.
+fn left(db: &mut Db) -> Result<Vec<Left>, String> {
+    let mut all = Vec::new();
+    for table in tables_in(db)?.tables {
+        if table.gone {
+            let count = count(db, &table.name, "")?;
+            all.push(Left { table: table.name, column: None, count });
+            continue;
+        }
+        for column in table.columns.iter().filter(|column| column.gone) {
+            let count = count(
+                db,
+                &table.name,
+                &format!(
+                    "WHERE CAST({} AS TEXT) <> {}",
+                    quoted(&column.name),
+                    text_literal(&column.kind.blank())
+                ),
+            )?;
+            let name = Some(column.name.clone());
+            all.push(Left { table: table.name.clone(), column: name, count });
+        }
+    }
+    all.retain(|left| left.count > 0);
+    Ok(all)
+}
+
+/// Changes the tables, and notes what they are now.
+fn change_tables(db: &mut Db, sql: &str, now: &Schema) -> Result<(), String> {
     let step = db.connection()?.transaction().map_err(|error| error.to_string())?;
-    let text = serde_json::to_string(&now).map_err(|error| error.to_string())?;
-    step.execute_batch(&sql)
+    let text = serde_json::to_string(now).map_err(|error| error.to_string())?;
+    step.execute_batch(sql)
         .and_then(|()| step.execute("DELETE FROM _builder", []))
         .and_then(|_| step.execute("INSERT INTO _builder VALUES (?1)", [text]))
         .and_then(|_| step.commit())
         .map_err(|error| format!("The tables could not be changed: {error}"))
 }
 
-/// How many rows a table has.
-pub fn count(db: &mut Db, table: &str) -> Result<usize, String> {
-    let rows = db.rows(&format!("SELECT count(*) FROM {}", quoted(table)))?;
+/// How many rows a table has, or how many of some kind.
+fn count(db: &mut Db, table: &str, which: &str) -> Result<usize, String> {
+    let rows = db.rows(&format!("SELECT count(*) FROM {} {which}", quoted(table)))?;
     Ok(rows.first().and_then(|row| row.text(0).parse().ok()).unwrap_or(0))
 }

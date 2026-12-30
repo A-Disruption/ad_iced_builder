@@ -1,7 +1,7 @@
 //! What is in the test database, a table at a time.
 
 use crate::database::store::{Change, read_as};
-use crate::database::test_db::{PAGE, Shown};
+use crate::database::test_db::{Left, PAGE, Shown};
 use crate::database::{Column, Kind, Schema, Table};
 use crate::icon;
 use iced::Widget as _;
@@ -44,6 +44,8 @@ struct Draft {
 pub enum Ask {
     Reset,
     Delete,
+    /// One of the things the project no longer has.
+    Left(usize),
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +61,7 @@ pub enum Message {
     /// Asks before something that cannot be taken back.
     Ask(Option<Ask>),
     Delete,
+    DeleteLeft(usize),
     Reset,
     /// Has a new test database, and the exported application, start with the
     /// rows there are now, or with none.
@@ -71,6 +74,7 @@ pub enum Message {
 pub enum Action {
     Show,
     Change(Vec<Change>),
+    DeleteLeft(Left),
     Reset,
     StartWith(bool),
     OpenFile,
@@ -79,6 +83,15 @@ pub enum Action {
 impl State {
     pub fn table(&self) -> Option<&Table> {
         self.schema.table(self.table?)
+    }
+
+    #[cfg(test)]
+    pub fn left(&self) -> Vec<String> {
+        let name = |left: &Left| match &left.column {
+            Some(column) => format!("{}.{column}: {}", left.table, left.count),
+            None => format!("{}: {}", left.table, left.count),
+        };
+        self.shown.left.iter().map(name).collect()
     }
 
     #[cfg(test)]
@@ -206,6 +219,10 @@ impl State {
                 let one = |sql| Change { sql, values: vec![Some(key.clone())] };
                 return Some(Action::Change(all.map(one).collect()));
             }
+            Message::DeleteLeft(at) => {
+                let left = self.shown.left.get(at).cloned();
+                return left.map(Action::DeleteLeft);
+            }
             Message::Reset => {
                 self.draft = None;
                 return Some(Action::Reset);
@@ -324,12 +341,30 @@ pub fn view<'a>(state: &'a State, has_starting: bool) -> Element<'a, Message> {
         let style = if *bad { text::danger } else { text::secondary };
         content = content.push(container(text(note).size(12).style(style)).padding([4, 12]).boxed());
     }
+    if let Some(Ask::Left(at)) = state.asking
+        && let Some(left) = state.shown.left.get(at)
+    {
+        let what = match &left.column {
+            Some(column) => format!(
+                "Delete column {column} of {} with its {}? If the field comes back, it will be empty.",
+                left.table,
+                many(left.count, "value")
+            ),
+            None => format!(
+                "Delete table {} with its {}? If the struct comes back, it will have none.",
+                left.table,
+                many(left.count, "row")
+            ),
+        };
+        content = content.push(asks(what, "Delete", Message::DeleteLeft(at)));
+    }
     let Some(table) = state.table() else {
         let words = "No struct is kept in the database yet. Pick one under Tables and tick \
                      \"Keep in the database\", or copy in a database you have.";
-        return content
-            .push(container(text(words).size(13).style(text::secondary)).center(Fill).boxed())
-            .boxed();
+        let words = container(text(words).size(13).style(text::secondary)).center(Fill);
+        let left = (!state.shown.left.is_empty())
+            .then(|| container(column![].extend(left_behind(state)).spacing(2)).width(200).padding(8).boxed());
+        return content.push(row![].extend(left).push(words.boxed()).boxed()).boxed();
     };
 
     let tables = state.schema.tables.iter().map(|other| {
@@ -346,7 +381,8 @@ pub fn view<'a>(state: &'a State, has_starting: bool) -> Element<'a, Message> {
         .on_press(Message::Table(other.id))
         .boxed()
     });
-    let tables = crate::controls::scroll_y(column(tables).spacing(2).padding(8));
+    let tables = column(tables).extend(left_behind(state)).spacing(2).padding(8);
+    let tables = crate::controls::scroll_y(tables);
 
     let draft = state.draft.iter().flat_map(|draft| {
         [rule::vertical(1).boxed(), editor(state, table, draft)]
@@ -359,7 +395,41 @@ pub fn view<'a>(state: &'a State, has_starting: bool) -> Element<'a, Message> {
     content.push(rule::horizontal(1).boxed()).push(halves.extend(draft).boxed()).boxed()
 }
 
-fn asks<'a>(what: &'a str, label: &'a str, yes: Message) -> Element<'a, Message> {
+fn many(count: usize, what: &str) -> String {
+    match count {
+        1 => format!("1 {what}"),
+        _ => format!("{count} {what}s"),
+    }
+}
+
+/// What the project no longer has, but the test database does.
+fn left_behind<'a>(state: &'a State) -> Vec<Element<'a, Message>> {
+    if state.shown.left.is_empty() {
+        return Vec::new();
+    }
+    let head = container(text("No longer used").size(12).style(text::secondary)).padding([8, 10]);
+    let all = state.shown.left.iter().enumerate().map(|(at, left)| {
+        let name = match &left.column {
+            Some(column) => format!("{}.{column}", left.table),
+            None => left.table.clone(),
+        };
+        row![
+            text(name).size(13).style(text::secondary).width(Fill),
+            text(left.count).size(12).style(text::secondary),
+            button(icon::x().size(12))
+                .style(button::text)
+                .padding(4)
+                .on_press(Message::Ask(Some(Ask::Left(at)))),
+        ]
+        .spacing(6)
+        .padding([0, 10])
+        .align_y(Alignment::Center)
+        .boxed()
+    });
+    std::iter::once(head.boxed()).chain(all).collect()
+}
+
+fn asks<'a>(what: impl text::IntoFragment<'a>, label: &'a str, yes: Message) -> Element<'a, Message> {
     container(
         row![
             text(what).size(13).width(Fill),

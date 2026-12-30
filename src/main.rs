@@ -442,6 +442,9 @@ impl AdUiBuilder {
             None => Task::none(),
             Some(Action::Show) => self.show_rows(),
             Some(Action::Change(changes)) => self.database.change(schema, changes).map(changed),
+            Some(Action::DeleteLeft(left)) => {
+                self.database.delete_left(schema, left).map(changed)
+            }
             Some(Action::Reset) => self.database.reset(schema).map(changed),
             Some(Action::StartWith(true)) => self
                 .database
@@ -3282,6 +3285,46 @@ mod tests {
     }
 
     #[test]
+    fn a_renamed_field_keeps_its_rows_and_a_removed_one_can_come_back() {
+        use schema::Edit;
+        use views::rows_page::Message as Rows;
+
+        let mut app = kept_orders_app();
+        for message in [Rows::New, Rows::Cell(1, Some("Ann".into())), Rows::Save] {
+            rows_message(&mut app, message);
+        }
+        let order = struct_id(&app, "Order");
+        let id = order.type_id().unwrap().uuid();
+        let customer = app.type_system.structs[&id].fields[1].id;
+        let edit = |app: &mut AdUiBuilder, edit| {
+            let edit = views::schema_page::Message::Edit(edit);
+            settle(app, Message::ViewMessages(ViewMessage::SchemaPage(edit)));
+            rows_message(app, Rows::Open(true));
+        };
+        let view = app.selected_view_id;
+        let list = |app: &AdUiBuilder| app.run.value(view, "orders").unwrap().to_string();
+        edit(&mut app, Edit::RenameRow(order, schema::RowId::Field(customer), "buyer".into()));
+        assert!(list(&app).contains("buyer: \"Ann\""), "{}", list(&app));
+
+        edit(&mut app, Edit::RemoveRow(order, schema::RowId::Field(customer)));
+        assert!(!list(&app).contains("Ann"));
+        assert_eq!(app.rows_page.left(), ["orders.buyer: 1"]);
+        settle(&mut app, Message::Undo);
+        rows_message(&mut app, Rows::Open(true));
+        assert!(list(&app).contains("buyer: \"Ann\""));
+        assert!(app.rows_page.left().is_empty());
+
+        edit(&mut app, Edit::RemoveRow(order, schema::RowId::Field(customer)));
+        rows_message(&mut app, Rows::DeleteLeft(0));
+        assert_eq!(app.rows_page.note, None);
+        assert!(app.rows_page.left().is_empty());
+        edit(&mut app, Edit::Keep(id, false));
+        assert_eq!(app.rows_page.left(), ["orders: 1"]);
+        rows_message(&mut app, Rows::DeleteLeft(0));
+        assert!(app.rows_page.left().is_empty() && app.rows_page.note.is_none());
+    }
+
+    #[test]
     fn the_starting_rows_are_in_the_project() {
         use views::rows_page::Message as Rows;
 
@@ -3345,6 +3388,16 @@ mod tests {
                 rows_message(&mut app, Rows::Cell(at, Some(key)));
                 rows_message(&mut app, Rows::Save);
                 rows_message(&mut app, Rows::Pick(1));
+            }
+            "rows_left" => {
+                let order = struct_id(&app, "Order");
+                let id = order.type_id().unwrap().uuid();
+                let total = app.type_system.structs[&id].fields[2].id;
+                let remove = schema::Edit::RemoveRow(order, schema::RowId::Field(total));
+                let remove = views::schema_page::Message::Edit(remove);
+                settle(&mut app, Message::ViewMessages(ViewMessage::SchemaPage(remove)));
+                rows_message(&mut app, Rows::Open(true));
+                rows_message(&mut app, Rows::Ask(Some(views::rows_page::Ask::Left(0))));
             }
             "rows_reset" => {
                 rows_message(&mut app, Rows::Ask(Some(views::rows_page::Ask::Reset)));
