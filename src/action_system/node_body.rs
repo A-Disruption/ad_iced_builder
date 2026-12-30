@@ -8,12 +8,12 @@ use super::editor::{Message, Pin};
 use crate::data_structures::widget_hierarchy::ListOfItems;
 use super::flow::{
     FieldSource,
-    AppFlow, Change, Destination, EventRow, FieldRef, Is, Keys, Node, NodeKind, TRIGGER, Test,
+    AppFlow, Change, Destination, EventRow, FieldRef, Is, ItemChange, Keys, Which, Node, NodeKind, TRIGGER, Test,
     Trigger, Value,
 };
 use crate::data_structures::types::types::WidgetId;
-use crate::enum_builder::{FieldType, TypeSystem};
-use crate::logic::flows::{brought, covers_all};
+use crate::enum_builder::{FieldDef, FieldType, TypeSystem};
+use crate::logic::flows::{Local, at_hand, covers_all};
 use crate::logic::parts;
 use crate::logic::project::{Found, Project};
 use iced::Widget as _;
@@ -74,8 +74,8 @@ pub struct Choices {
     pub called: Vec<Choice<Uuid>>,
     /// How a formula in each flow writes each field.
     pub written: HashMap<Uuid, Vec<(FieldRef, String)>>,
-    /// What each flow's events bring along.
-    pub brought: HashMap<Uuid, Vec<(String, Option<FieldType>)>>,
+    /// What the values of each node can use by name.
+    pub at_hand: HashMap<(Uuid, u64), Vec<Local>>,
 }
 
 impl Choices {
@@ -132,16 +132,9 @@ impl Choices {
             if flow.trigger == Trigger::Called {
                 choices.called.push(choice(&flow.name, flow.id));
             }
-            let brings = brought(project, flow)
-                .into_iter()
-                .map(|carried| {
-                    let ty = FieldType::choices(types)
-                        .into_iter()
-                        .find(|ty| ty.rust_type(types) == carried.ty);
-                    (carried.name.to_string(), ty)
-                })
-                .collect();
-            choices.brought.insert(flow.id, brings);
+            for node in &flow.nodes {
+                choices.at_hand.insert((flow.id, node.id), at_hand(project, flow, node));
+            }
         }
         choices
     }
@@ -191,11 +184,11 @@ impl Choices {
         self.fields.iter().find(|(other, _)| other.value == *field).map(|(_, found)| found.clone())
     }
 
-    fn type_of_value(&self, flow: Uuid, value: &Value) -> Option<FieldType> {
+    fn type_of_value(&self, node: (Uuid, u64), value: &Value) -> Option<FieldType> {
         match value {
             Value::Field(field) => self.type_of(field).cloned(),
             Value::Event(name) => {
-                self.brought.get(&flow)?.iter().find(|(other, _)| other == name)?.1.clone()
+                self.at_hand.get(&node)?.iter().find(|(other, _)| other == name)?.1.clone()
             }
             Value::Variant(id) => self
                 .types
@@ -205,6 +198,23 @@ impl Choices {
                 .map(|def| FieldType::CustomEnum(def.id)),
             Value::Typed(_) | Value::Formula(_) => None,
         }
+    }
+
+    /// What is in a list.
+    fn item_of(&self, list: Option<&FieldRef>) -> Option<FieldType> {
+        match self.type_of(list?)? {
+            FieldType::Vec(item) => Some((**item).clone()),
+            _ => None,
+        }
+    }
+
+    /// The fields of a struct.
+    fn fields_in(&self, ty: Option<&FieldType>) -> &[FieldDef] {
+        let def = match ty {
+            Some(FieldType::CustomStruct(id)) => self.types.get_struct(*id),
+            _ => None,
+        };
+        def.map_or(&[], |def| &def.fields)
     }
 
     fn variants(&self, ty: Option<&FieldType>) -> Option<Vec<Choice<Uuid>>> {
@@ -296,7 +306,7 @@ fn field_picker<'a>(
 fn value_editor<'a>(
     value: &'a Value,
     wanted: Option<FieldType>,
-    flow: Uuid,
+    node: (Uuid, u64),
     choices: &'a Choices,
     on: impl Fn(Value) -> Message + Clone + 'a,
 ) -> Element<'a, Message> {
@@ -311,18 +321,18 @@ fn value_editor<'a>(
         .iter()
         .find(|(_, found)| wanted.is_none() || found.ty == wanted)
         .or(choices.fields.first());
-    let brought = choices.brought.get(&flow).map_or(&[][..], Vec::as_slice);
+    let brought = choices.at_hand.get(&node).map_or(&[][..], Vec::as_slice);
 
     let mut sources = vec![choice("Value", plain)];
     sources.extend(field.map(|(field, _)| choice("Field", Value::Field(field.value.clone()))));
     sources.extend(
-        brought.first().map(|(name, _)| choice("From event", Value::Event(name.clone()))),
+        brought.first().map(|(name, _)| choice("By name", Value::Event(name.clone()))),
     );
     // A formula goes on from what is there.
     let begun = match value {
         Value::Field(field) => choices
             .written
-            .get(&flow)
+            .get(&node.0)
             .and_then(|written| written.iter().find(|(other, _)| other == field))
             .map(|(_, code)| code.clone()),
         Value::Event(name) => Some(name.clone()),
@@ -355,6 +365,7 @@ fn value_editor<'a>(
                 Some(FieldType::Date) => "2026-01-31",
                 Some(FieldType::DateTime) => "2026-01-31 14:30",
                 Some(FieldType::String) => "Text",
+                Some(FieldType::CustomStruct(_) | FieldType::Vec(_)) => "Choose where it is from",
                 None => "Value",
                 Some(_) => "0",
             };
@@ -406,6 +417,7 @@ fn more<T: Clone + Default>(all: &[T]) -> Vec<T> {
 /// Everything under a node's title.
 pub fn body<'a>(node: &'a Node, flow: &'a AppFlow, choices: &'a Choices) -> Element<'a, Message> {
     let id = node.id;
+    let here = (flow.id, id);
     let edited = move |kind| Message::Edited(id, kind);
     let on = Some(Pin::Way(0));
     let rows: Body<'a> = match &node.kind {
@@ -427,7 +439,7 @@ pub fn body<'a>(node: &'a Node, flow: &'a AppFlow, choices: &'a Choices) -> Elem
                 let gone = small_button("\u{2715}", edited(NodeKind::Set(without(changes, at))));
                 rows.push(line(None, row![field, gone].align_y(Alignment::Center), None));
                 let value =
-                    value_editor(&change.value, wanted.cloned(), flow.id, choices, move |value| {
+                    value_editor(&change.value, wanted.cloned(), here, choices, move |value| {
                         edited(NodeKind::Set(with(changes, at, |change| change.value = value)))
                     });
                 rows.push(line(None, value, None));
@@ -446,11 +458,11 @@ pub fn body<'a>(node: &'a Node, flow: &'a AppFlow, choices: &'a Choices) -> Elem
                     let flip = NodeKind::If { tests: tests.clone(), any: !any };
                     rows.push(line(None, small_button(word, edited(flip)), None));
                 }
-                let left_type = choices.type_of_value(flow.id, &test.left);
+                let left_type = choices.type_of_value(here, &test.left);
                 let left = value_editor(
                     &test.left,
-                    choices.type_of_value(flow.id, &test.right),
-                    flow.id,
+                    choices.type_of_value(here, &test.right),
+                    here,
                     choices,
                     move |left| kind(with(tests, at, |test| test.left = left)),
                 );
@@ -472,7 +484,7 @@ pub fn body<'a>(node: &'a Node, flow: &'a AppFlow, choices: &'a Choices) -> Elem
                         Some(FieldType::Vec(item)) if test.is == Is::Containing => Some(*item),
                         ty => ty,
                     };
-                    let right = value_editor(&test.right, wanted, flow.id, choices, move |right| {
+                    let right = value_editor(&test.right, wanted, here, choices, move |right| {
                         kind(with(tests, at, |test| test.right = right))
                     });
                     rows.push(line(None, right, None));
@@ -484,8 +496,8 @@ pub fn body<'a>(node: &'a Node, flow: &'a AppFlow, choices: &'a Choices) -> Elem
             rows
         }
         NodeKind::Match { on, arms } => {
-            let subject = value_editor(on, None, flow.id, choices, move |on| {
-                let ty = choices.type_of_value(flow.id, &on);
+            let subject = value_editor(on, None, here, choices, move |on| {
+                let ty = choices.type_of_value(here, &on);
                 // Every variant gets a way of its own.
                 match choices.variants(ty.as_ref()).filter(|_| ty != None) {
                     Some(variants) => Message::Rearmed(
@@ -499,7 +511,7 @@ pub fn body<'a>(node: &'a Node, flow: &'a AppFlow, choices: &'a Choices) -> Elem
                 }
             });
             let mut rows = vec![line(Some(Pin::In), subject, None)];
-            let ty = choices.type_of_value(flow.id, on);
+            let ty = choices.type_of_value(here, on);
             let variants = choices.variants(ty.as_ref());
             for (at, arm) in arms.iter().enumerate() {
                 let less = NodeKind::Match { on: on.clone(), arms: without(arms, at) };
@@ -561,8 +573,263 @@ pub fn body<'a>(node: &'a Node, flow: &'a AppFlow, choices: &'a Choices) -> Elem
             });
             vec![line(Some(Pin::In), picker, on)]
         }
+        NodeKind::Make { of, name, fields } => {
+            let make = move |of, name, fields| edited(NodeKind::Make { of, name, fields });
+            let options: Vec<_> =
+                choices.types.all_structs().iter().map(|def| choice(&def.name, def.id)).collect();
+            let selected = of.map(|of| {
+                let known = options.iter().find(|option| option.value == of);
+                known.cloned().unwrap_or_else(|| choice("(gone)", of))
+            });
+            let picker = pick(selected, options, "Choose a struct", move |of| {
+                let def = choices.types.get_struct(of);
+                // What tells one from another is new in each.
+                let ids = def.into_iter().flat_map(|def| &def.fields);
+                let ids = ids.filter(|field| field.field_type == FieldType::Uuid).map(|field| {
+                    let value = Value::Formula("uuid::Uuid::new_v4()".to_string());
+                    ItemChange { field: Some(field.id), value }
+                });
+                let name = def.map_or(name.clone(), |def| {
+                    use crate::code_gen_version_two::builder::to_snake_case;
+                    format!("new_{}", to_snake_case(&def.name))
+                });
+                make(Some(of), name, ids.collect())
+            });
+            let called = typed("new_item", name, move |name| make(*of, name, fields.clone()));
+            let mut rows = vec![
+                line(Some(Pin::In), picker, on),
+                line(None, named("called", called.boxed()), None),
+            ];
+            let ty = of.map(FieldType::CustomStruct);
+            rows.extend(item_changes(fields, ty, false, here, choices, move |fields| {
+                make(*of, name.clone(), fields)
+            }));
+            rows
+        }
+        NodeKind::AddItem { list, value } => {
+            let picker = list_picker(list.as_ref(), choices, move |list| {
+                let value = value_for(choices.item_of(Some(&list)).as_ref(), here, choices);
+                edited(NodeKind::AddItem { list: Some(list), value })
+            });
+            let item = choices.item_of(list.as_ref());
+            let value = value_editor(value, item, here, choices, move |value| {
+                edited(NodeKind::AddItem { list: list.clone(), value })
+            });
+            vec![line(Some(Pin::In), picker, on), line(None, value, None)]
+        }
+        NodeKind::ChangeItem { list, which, changes } => {
+            let kind = move |list, which, changes| {
+                edited(NodeKind::ChangeItem { list, which, changes })
+            };
+            let item = choices.item_of(list.as_ref());
+            let old = item.clone();
+            let picker = list_picker(list.as_ref(), choices, move |list| {
+                match choices.item_of(Some(&list)) == old {
+                    true => kind(Some(list), which.clone(), changes.clone()),
+                    false => kind(Some(list), Which::default(), vec![ItemChange::default()]),
+                }
+            });
+            let mut rows = vec![line(Some(Pin::In), picker, None)];
+            rows.extend(which_rows(which, item.clone(), here, choices, move |which| {
+                kind(list.clone(), which, changes.clone())
+            }));
+            rows.extend(item_changes(changes, item, true, here, choices, move |changes| {
+                kind(list.clone(), which.clone(), changes)
+            }));
+            rows.push(way("then", Pin::Way(0)));
+            rows.push(way("if it is not there", Pin::Way(1)));
+            rows
+        }
+        NodeKind::RemoveItem { list, which } => {
+            let item = choices.item_of(list.as_ref());
+            let old = item.clone();
+            let picker = list_picker(list.as_ref(), choices, move |list| {
+                let same = choices.item_of(Some(&list)) == old;
+                let which = if same { which.clone() } else { Which::default() };
+                edited(NodeKind::RemoveItem { list: Some(list), which })
+            });
+            let mut rows = vec![line(Some(Pin::In), picker, None)];
+            rows.extend(which_rows(which, item, here, choices, move |which| {
+                edited(NodeKind::RemoveItem { list: list.clone(), which })
+            }));
+            rows.push(way("then", Pin::Way(0)));
+            rows.push(way("if it is not there", Pin::Way(1)));
+            rows
+        }
+        NodeKind::ForEach { list, name } => {
+            let picker = list_picker(list.as_ref(), choices, move |list| {
+                edited(NodeKind::ForEach { list: Some(list), name: name.clone() })
+            });
+            let called = typed("item", name, move |name| {
+                edited(NodeKind::ForEach { list: list.clone(), name })
+            });
+            vec![
+                line(Some(Pin::In), picker, None),
+                line(None, named("called", called.boxed()), None),
+                way("with each", Pin::Way(0)),
+                way("afterwards", Pin::Way(1)),
+            ]
+        }
+        NodeKind::Clear(field) => {
+            let picker = field_picker(field.as_ref(), choices, move |field| {
+                edited(NodeKind::Clear(Some(field)))
+            });
+            vec![line(Some(Pin::In), picker, on)]
+        }
+        NodeKind::Read { from, to, name } => {
+            let kind = move |from, to, name| edited(NodeKind::Read { from, to, name });
+            let text = value_editor(from, Some(FieldType::String), here, choices, move |from| {
+                kind(from, to.clone(), name.clone())
+            });
+            let options: Vec<_> = FieldType::PRIMITIVES
+                .into_iter()
+                .filter(|ty| {
+                    !matches!(ty, FieldType::String | FieldType::Bool | FieldType::Uuid)
+                })
+                .map(|ty| choice(ty.label(&choices.types), ty))
+                .collect();
+            let selected = options.iter().find(|option| option.value == *to).cloned();
+            let ty = pick(selected, options, "Choose", move |to| {
+                kind(from.clone(), to, name.clone())
+            });
+            let called =
+                typed("number", name, move |name| kind(from.clone(), to.clone(), name));
+            vec![
+                line(Some(Pin::In), text, None),
+                line(None, named("as", ty), None),
+                line(None, named("called", called.boxed()), None),
+                way("then", Pin::Way(0)),
+                way("if it cannot be read", Pin::Way(1)),
+            ]
+        }
     };
     column(rows).spacing(4).boxed()
+}
+
+/// A control with a word in front of it.
+fn named<'a>(name: &'a str, control: Element<'a, Message>) -> Element<'a, Message> {
+    row![container(label(name)).width(Length::Fixed(44.0)), control]
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .boxed()
+}
+
+/// The fields that are lists, to pick one of.
+fn list_picker<'a>(
+    selected: Option<&FieldRef>,
+    choices: &'a Choices,
+    on: impl Fn(FieldRef) -> Message + 'a,
+) -> Element<'a, Message> {
+    let is_list = |found: &Found| matches!(found.ty, Some(FieldType::Vec(_)));
+    let options: Vec<_> = choices
+        .fields
+        .iter()
+        .filter(|(_, found)| is_list(found))
+        .map(|(field, _)| field.clone())
+        .collect();
+    let selected = selected.map(|field| {
+        let known = options.iter().find(|option| option.value == *field);
+        known.cloned().unwrap_or_else(|| choice("(gone)", field.clone()))
+    });
+    pick(selected, options, "Choose a list", on)
+}
+
+/// The likeliest value of a type.
+fn value_for(ty: Option<&FieldType>, node: (Uuid, u64), choices: &Choices) -> Value {
+    if let Some(variants) = choices.variants(ty) {
+        return variants.first().map_or(Value::default(), |v| Value::Variant(v.value));
+    }
+    match ty {
+        Some(FieldType::CustomStruct(_)) => {
+            let names = choices.at_hand.get(&node).map_or(&[][..], Vec::as_slice);
+            let name = names.iter().rev().find(|(_, other)| other.as_ref() == ty);
+            let field = || choices.fields.iter().find(|(_, found)| found.ty.as_ref() == ty);
+            name.map(|(name, _)| Value::Event(name.clone()))
+                .or_else(|| field().map(|(field, _)| Value::Field(field.value.clone())))
+                .unwrap_or_default()
+        }
+        _ => Value::default(),
+    }
+}
+
+/// The fields of a struct that get new values, each with a value.
+fn item_changes<'a>(
+    changes: &'a [ItemChange],
+    item: Option<FieldType>,
+    or_all: bool,
+    node: (Uuid, u64),
+    choices: &'a Choices,
+    on: impl Fn(Vec<ItemChange>) -> Message + Clone + 'a,
+) -> Body<'a> {
+    let mut options: Vec<Choice<Option<Uuid>>> = Vec::new();
+    if or_all {
+        options.push(choice("all of it", None));
+    }
+    let fields = choices.fields_in(item.as_ref());
+    options.extend(fields.iter().map(|field| choice(&field.name, Some(field.id))));
+    let type_of = move |id: Option<Uuid>| match id {
+        None => item.clone().filter(|_| or_all),
+        Some(id) => {
+            fields.iter().find(|field| field.id == id).map(|field| field.field_type.clone())
+        }
+    };
+
+    let mut rows = Vec::new();
+    for (at, change) in changes.iter().enumerate() {
+        let known = options.iter().find(|option| option.value == change.field).cloned();
+        let selected = known.or_else(|| change.field.map(|id| choice("(gone)", Some(id))));
+        let (set, types) = (on.clone(), type_of.clone());
+        let field = pick(selected, options.clone(), "Choose a field", move |field| {
+            let value = value_for(types(field).as_ref(), node, choices);
+            set(with(changes, at, |change| *change = ItemChange { field, value }))
+        });
+        let gone = small_button("\u{2715}", on(without(changes, at)));
+        rows.push(line(None, row![field, gone].align_y(Alignment::Center), None));
+        let set = on.clone();
+        let value = value_editor(&change.value, type_of(change.field), node, choices, move |value| {
+            set(with(changes, at, |change| change.value = value))
+        });
+        rows.push(line(None, value, None));
+    }
+    rows.push(line(None, small_button("+ Field", on(more(changes))), None));
+    rows
+}
+
+/// Which item of a list is meant.
+fn which_rows<'a>(
+    which: &'a Which,
+    item: Option<FieldType>,
+    node: (Uuid, u64),
+    choices: &'a Choices,
+    on: impl Fn(Which) -> Message + Clone + 'a,
+) -> Body<'a> {
+    let fields = choices.fields_in(item.as_ref());
+    // At a place, or by a field, or by all of it.
+    let mut options = vec![choice("the one at place", None)];
+    options.extend(
+        fields.iter().map(|field| choice(format!("the one whose {} is", field.name), Some(Some(field.id)))),
+    );
+    options.push(choice("the one that is", Some(None)));
+    let (by, value, wanted) = match which {
+        Which::At(value) => (None, value, Some(FieldType::Usize)),
+        Which::With(None, value) => (Some(None), value, item),
+        Which::With(Some(id), value) => {
+            let field = fields.iter().find(|field| field.id == *id);
+            (Some(Some(*id)), value, field.map(|field| field.field_type.clone()))
+        }
+    };
+    let known = options.iter().find(|option| option.value == by).cloned();
+    let make = |by, value| match by {
+        None => Which::At(value),
+        Some(field) => Which::With(field, value),
+    };
+    let set = on.clone();
+    let how = pick(known.or(Some(choice("(gone)", by))), options, "Choose", move |by| {
+        let field = by.flatten().and_then(|id| fields.iter().find(|field| field.id == id));
+        set(make(by, value_for(field.map(|field| &field.field_type), node, choices)))
+    });
+    let value = value_editor(value, wanted, node, choices, move |value| on(make(by, value)));
+    vec![line(None, how, None), line(None, value, None)]
 }
 
 /// A value to begin with for a field.
@@ -684,7 +951,13 @@ pub fn ways(flow: &AppFlow, id: u64, choices: &Choices) -> usize {
         return flow.trigger.ways();
     }
     match flow.node(id).map(|node| &node.kind) {
-        Some(NodeKind::If { .. }) => 2,
+        Some(
+            NodeKind::If { .. }
+            | NodeKind::ChangeItem { .. }
+            | NodeKind::RemoveItem { .. }
+            | NodeKind::ForEach { .. }
+            | NodeKind::Read { .. },
+        ) => 2,
         Some(NodeKind::Match { on, arms }) => {
             let all = covers_all(&choices.types, on, arms, |field| choices.find(field));
             arms.len() + usize::from(!all)

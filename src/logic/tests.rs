@@ -2,7 +2,7 @@ use super::parts;
 use super::run::{Arg, Run};
 use super::script::Origin;
 use crate::action_system::custom_state::CustomStateField;
-use crate::action_system::flow::{
+use crate::action_system::flow::{ItemChange, 
     AppFlow, Change, Destination, EventRow, FieldRef, FieldSource, Is, NodeKind, TRIGGER, Test,
     Trigger, Value,
 };
@@ -488,4 +488,59 @@ fn a_text_shows_what_is_in_the_state() {
     props(&mut views, &|text| {
         assert_eq!(text, "{self.who} has {self.count * 2} {{x}} {self.gone}");
     });
+}
+
+#[test]
+fn a_name_is_only_there_after_what_makes_it() {
+    let (types, order, _) = order_types();
+    let FieldType::CustomStruct(order_id) = order else { unreachable!() };
+    let ids = types.get_struct(order_id).unwrap().fields[0].id;
+    let (id, mut views) = page(&[
+        ("orders", FieldType::Vec(Box::new(order)), "Vec::new()"),
+        ("n", FieldType::I32, "0"),
+    ]);
+    let (orders, n) = (own(&views, id, "orders"), own(&views, id, "n"));
+    let named = |name: &str| Value::Event(name.to_string());
+    let value = formula("uuid::Uuid::new_v4()");
+    let fields = vec![ItemChange { field: Some(ids), value }];
+    let make = NodeKind::Make { of: Some(order_id), name: "new_order".to_string(), fields };
+    let (button, good) = pressed(&mut views, id, |flow| {
+        let made = flow.then(TRIGGER, 0, make.clone());
+        let list = Some(orders.clone());
+        flow.then(made, 0, NodeKind::AddItem { list, value: named("new_order") });
+    });
+    // The way for what cannot be read does not have the number.
+    let (_, bad) = pressed(&mut views, id, |flow| {
+        let read = NodeKind::Read {
+            from: Value::Typed("4".to_string()),
+            to: FieldType::I32,
+            name: "read".to_string(),
+        };
+        let read = flow.then(TRIGGER, 0, read);
+        flow.then(read, 0, set(&n, named("read")));
+        flow.then(read, 1, set(&n, named("read")));
+        flow.then(read, 0, NodeKind::Clear(None));
+    });
+    let (_, taken) = pressed(&mut views, id, |flow| {
+        let mut make = make.clone();
+        let NodeKind::Make { name, .. } = &mut make else { unreachable!() };
+        *name = "self".to_string();
+        flow.then(TRIGGER, 0, make);
+    });
+    let mut run = Run::default();
+    refresh_with(&mut run, &views, &types, &[good, bad, taken]);
+    assert_eq!(
+        problems(&run),
+        [
+            "Choose a field to clear",
+            "There is no \"read\" here",
+            "'self' is a word Rust keeps for itself",
+        ]
+    );
+
+    run.event((id, button, "on_press"), Vec::new());
+    run.event((id, button, "on_press"), Vec::new());
+    let made = run.value(id, "orders").unwrap();
+    assert_eq!(made.matches("Order {").count(), 2, "{made}");
+    assert_eq!(made.matches("00000000-0000").count(), 0, "{made}");
 }

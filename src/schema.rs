@@ -66,13 +66,16 @@ pub fn uses(
             .map(|def| def.fields.iter().map(|field| field.id.to_string()).collect()),
     }
     .unwrap_or_default();
+    let itself = match target {
+        TypeId::Enum(id) | TypeId::Struct(id) => id.to_string(),
+    };
     for flow in flows {
         let json = serde_json::to_string(flow).unwrap_or_default();
         let named = types.name(target).is_some_and(|name| {
             let mut nodes = flow.nodes.clone();
             nodes.iter_mut().flat_map(formulas_mut).any(|code| mentions(code, name))
         });
-        if named || inside.iter().any(|id| json.contains(id)) {
+        if named || json.contains(&itself) || inside.iter().any(|id| json.contains(id)) {
             found.push(format!("Flow: {}", flow.name));
         }
     }

@@ -63,6 +63,7 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("hosted_moonveil", hosted_project()),
         ("actions", actions_app().files()),
         ("shown", shown_app().files()),
+        ("lists", lists_app().files()),
         ("order_pages", order_pages(DesignSystem::Iced, true).files()),
         ("fields_iced", order_pages(DesignSystem::Iced, false).files()),
         ("fields_moonveil", order_pages(DesignSystem::Moonveil, false).files()),
@@ -1137,6 +1138,234 @@ fn widgets_show_the_state_in_the_preview() {
     assert!(has(3, "at = None"));
 }
 
+/// The one that works with lists, too.
+pub(crate) fn lists_project() -> (BTreeMap<uuid::Uuid, AppView>, Vec<AppFlow>, TypeSystem) {
+    let app = lists_app();
+    (app.views, app.flows, app.types)
+}
+
+/// Every node that makes something, reads a text or works with a list.
+fn lists_app() -> Compared {
+    use crate::action_system::flow::{ItemChange, Which, Wire};
+    use crate::data_structures::properties::messages::{PropertyChange, apply_property_change};
+    use crate::templates::{builtin, insert_page};
+
+    let (types, order, _) = order_types();
+    let FieldType::CustomStruct(order_id) = order else { unreachable!() };
+    let FieldType::Vec(item) = &types.get_struct(order_id).unwrap().fields.last().unwrap().field_type
+    else {
+        unreachable!()
+    };
+    let item = (**item).clone();
+    let FieldType::CustomStruct(item_id) = item else { unreachable!() };
+    let inside: Vec<_> =
+        types.get_struct(item_id).unwrap().fields.iter().map(|field| field.id).collect();
+    let (name, price) = (inside[0], inside[1]);
+
+    let mut views = BTreeMap::new();
+    let mut main = uuid::Uuid::nil();
+    let presses = [
+        "Add", "Add", "Read", "Raise", "Raise all", "Sum", "Replace", "Drop", "Drop", "Raise",
+        "Number", "Empty", "Replace", "Sum",
+    ];
+    let mut names: Vec<&str> = Vec::new();
+    for press in presses {
+        if !names.contains(&press) {
+            names.push(press);
+        }
+    }
+    let page = builtin::page(names.iter().map(|name| builtin::button(*name).named(*name)));
+    insert_page(&mut views, &mut main, "Lists", page.widget());
+
+    let view = views.get_mut(&main).unwrap();
+    let mut own = std::collections::HashMap::new();
+    for (name, ty, initial) in [
+        ("stock", FieldType::Vec(Box::new(item.clone())), ""),
+        ("draft", item, ""),
+        ("price", FieldType::String, "String::from(\" 2.50 \")"),
+        ("sum", FieldType::Decimal, "rust_decimal::Decimal::ONE"),
+        ("said", FieldType::String, ""),
+        ("on", FieldType::Option(Box::new(FieldType::Date)), ""),
+        ("at", FieldType::DateTime, ""),
+        ("n", FieldType::F64, "7.0"),
+        ("place", FieldType::Option(Box::new(FieldType::Usize)), "Some(0)"),
+    ] {
+        let mut field = CustomStateField::new(name.to_string());
+        field.field_type = ty;
+        if !initial.is_empty() {
+            field.default_expr = initial.to_string();
+        }
+        let source = FieldSource::Own(field.id);
+        own.insert(name, FieldRef { view: main, source, path: Vec::new() });
+        view.custom_state.push(field);
+    }
+    let column = view.hierarchy.root().children[0].id;
+    let text = add(view, column, WidgetType::Text);
+    let text = view.hierarchy.get_widget_by_id_mut(text).unwrap();
+    text.properties.text_content = "{self.said}, {self.sum}".to_string();
+    let table = add(view, column, WidgetType::Table);
+    let table = view.hierarchy.get_widget_by_id_mut(table).unwrap();
+    let bound = PropertyChange::RowsFrom("self.stock".to_string(), item_id);
+    apply_property_change(&mut table.properties, bound, &types);
+
+    let field = |name: &str| Some(own[name].clone());
+    let typed = |text: &str| From::Typed(text.to_string());
+    let named = |name: &str| From::Event(name.to_string());
+    let formula = |code: &str| From::Formula(code.to_string());
+    let set = |name: &str, value| NodeKind::Set(vec![Change { field: field(name), value }]);
+    let change = |field, value| ItemChange { field: Some(field), value };
+    let read = |from, to, name: &str| NodeKind::Read { from, to, name: name.to_string() };
+    let each = || NodeKind::ForEach { list: field("stock"), name: "item".to_string() };
+    let pen = || Which::With(Some(name), typed("Pen"));
+
+    let mut flows = Vec::new();
+    for press in names {
+        let button = view
+            .hierarchy
+            .root()
+            .children[0]
+            .children
+            .iter()
+            .find(|widget| widget.properties.widget_name == press)
+            .unwrap()
+            .id;
+        let row = EventRow { widget: Some((main, button)), event: "on_press".to_string() };
+        let mut flow = AppFlow::new(press, Trigger::Events(vec![row]));
+        match press {
+            // What cannot be read the second time meets the rest again.
+            "Add" => {
+                let number = From::Field(own["price"].clone());
+                let price_read = flow.then(TRIGGER, 0, read(number, FieldType::Decimal, "cost"));
+                let make = NodeKind::Make {
+                    of: Some(item_id),
+                    name: "new_item".to_string(),
+                    fields: vec![change(name, typed("Pen")), change(price, named("cost"))],
+                };
+                let made = flow.then(price_read, 0, make);
+                let add = NodeKind::AddItem { list: field("stock"), value: named("new_item") };
+                let added = flow.then(made, 0, add);
+                let ink = formula("Item { name: \"Ink\".to_string(), ..new_item }");
+                let more =
+                    flow.then(added, 0, NodeKind::AddItem { list: field("stock"), value: ink });
+                let clear = flow.then(more, 0, NodeKind::Clear(field("price")));
+                let wrong = flow.then(price_read, 1, set("said", typed("not a price")));
+                let count = flow.then(clear, 0, set("place", formula("Some(self.stock.len())")));
+                flow.connect(Wire { from: wrong, way: 0, to: count });
+            }
+            "Read" => {
+                let date = flow.then(TRIGGER, 0, read(typed("2026-01-31"), FieldType::Date, "day"));
+                let date = flow.then(date, 0, set("on", named("day")));
+                let text = formula("\"2026-02-01 08:30\".to_string()");
+                let time = flow.then(date, 0, read(text, FieldType::DateTime, "moment"));
+                flow.then(time, 0, set("at", named("moment")));
+            }
+            "Raise" => {
+                let list = field("stock");
+                let raise = change(price, formula("old.price + rust_decimal::Decimal::ONE"));
+                let kind = NodeKind::ChangeItem { list, which: pen(), changes: vec![raise] };
+                let raised = flow.then(TRIGGER, 0, kind);
+                flow.then(raised, 0, set("said", typed("raised")));
+                flow.then(raised, 1, set("said", typed("no pen")));
+            }
+            "Raise all" => {
+                let loops = flow.then(TRIGGER, 0, each());
+                let twice = formula("item.price + item.price");
+                let kind = NodeKind::ChangeItem {
+                    list: field("stock"),
+                    which: Which::At(named("item_index")),
+                    changes: vec![change(price, twice)],
+                };
+                flow.then(loops, 0, kind);
+                flow.then(loops, 1, set("said", typed("doubled")));
+            }
+            "Sum" => {
+                let clear = flow.then(TRIGGER, 0, NodeKind::Clear(field("sum")));
+                let loops = flow.then(clear, 0, each());
+                let is_pen =
+                    Test { left: named("item.name"), is: Is::Equal, right: typed("Pen") };
+                let test = flow.then(loops, 0, NodeKind::If { tests: vec![is_pen], any: false });
+                flow.then(test, 0, set("sum", formula("self.sum + item.price")));
+                flow.then(loops, 1, set("said", formula("format!(\"{} items\", self.stock.len())")));
+            }
+            "Replace" => {
+                let all = ItemChange { field: None, value: From::Field(own["draft"].clone()) };
+                let kind = NodeKind::ChangeItem {
+                    list: field("stock"),
+                    which: Which::At(typed("1")),
+                    changes: vec![all],
+                };
+                let replaced = flow.then(TRIGGER, 0, kind);
+                flow.then(replaced, 1, set("said", typed("nothing to replace")));
+            }
+            "Drop" => {
+                let kind = NodeKind::RemoveItem { list: field("stock"), which: pen() };
+                let gone = flow.then(TRIGGER, 0, kind);
+                let place = Which::At(From::Field(own["place"].clone()));
+                let kind = NodeKind::RemoveItem { list: field("stock"), which: place };
+                let other = flow.then(gone, 1, kind);
+                flow.then(other, 1, set("said", typed("nothing to drop")));
+            }
+            "Number" => {
+                let number = flow.then(TRIGGER, 0, read(typed("nan"), FieldType::F64, "number_read"));
+                flow.then(number, 0, set("n", named("number_read")));
+                flow.then(number, 1, set("n", typed("-1")));
+            }
+            "Empty" => {
+                flow.then(TRIGGER, 0, NodeKind::Clear(field("stock")));
+            }
+            other => unreachable!("{other}"),
+        }
+        flows.push(flow);
+    }
+
+    let design = Design::default();
+    views.get_mut(&main).unwrap().hierarchy.refresh_looks(&design);
+    Compared {
+        design,
+        views,
+        main,
+        flows,
+        types,
+        size: [700.0, 900.0],
+        presses: presses.map(String::from).to_vec(),
+    }
+}
+
+#[test]
+fn lists_change_as_the_flow_says() {
+    let app = lists_app();
+    let states = draw_preview(&app, &build_dir().join("pictures/lists"));
+    let pen = |price: &str| format!("Item {{ name: \"Pen\", price: {price}, parts: [] }}");
+    let ink = |price: &str| format!("Item {{ name: \"Ink\", price: {price}, parts: [] }}");
+    let stock = |items: &[String]| format!("Lists.stock = [{}]", items.join(", "));
+    let blank = "Item { name: \"\", price: 0, parts: [] }".to_string();
+    for (at, wanted) in [
+        (0, stock(&[pen("2.50"), ink("2.50")])),
+        (0, "Lists.price = ".to_string()),
+        (0, "Lists.place = Some(2)".to_string()),
+        (1, "Lists.said = not a price".to_string()),
+        (1, stock(&[pen("2.50"), ink("2.50")])),
+        (2, "Lists.on = Some(2026-01-31)".to_string()),
+        (2, "Lists.at = 2026-02-01T08:30:00".to_string()),
+        (3, stock(&[pen("3.50"), ink("2.50")])),
+        (4, stock(&[pen("7.00"), ink("5.00")])),
+        (4, "Lists.said = doubled".to_string()),
+        (5, "Lists.sum = 7.00".to_string()),
+        (5, "Lists.said = 2 items".to_string()),
+        (6, stock(&[pen("7.00"), blank.clone()])),
+        (7, stock(&[blank.clone()])),
+        (8, stock(&[blank])),
+        (8, "Lists.said = nothing to drop".to_string()),
+        (9, "Lists.said = no pen".to_string()),
+        (10, "Lists.n = -1.0".to_string()),
+        (11, stock(&[])),
+        (12, "Lists.said = nothing to replace".to_string()),
+        (13, "Lists.sum = 0".to_string()),
+    ] {
+        assert!(states[at].contains(&wanted), "{at}: {wanted}\n{:#?}", states[at]);
+    }
+}
+
 /// The project with every kind of node, for a picture of its flows.
 pub(crate) fn actions_project() -> (BTreeMap<uuid::Uuid, AppView>, Vec<AppFlow>, TypeSystem) {
     let app = actions_app();
@@ -1610,7 +1839,7 @@ fn generated_projects_compile() {
     took("projects written");
     let pictures = dir.join("pictures");
     let _ = std::fs::remove_dir_all(&pictures);
-    let compared: [(&str, fn() -> Compared); 8] = [
+    let compared: [(&str, fn() -> Compared); 9] = [
         ("roles_iced", || roles_app(DesignSystem::Iced)),
         ("roles_moonveil", || roles_app(DesignSystem::Moonveil)),
         ("fields_iced", || order_pages(DesignSystem::Iced, false)),
@@ -1619,6 +1848,7 @@ fn generated_projects_compile() {
         ("templates_moonveil", || templates_app(DesignSystem::Moonveil)),
         ("actions", actions_app),
         ("shown", shown_app),
+        ("lists", lists_app),
     ];
     std::thread::scope(|scope| {
         for (name, app) in compared {

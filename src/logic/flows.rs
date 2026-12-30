@@ -8,13 +8,13 @@
 use super::parts::{self, Carried, mentions};
 use super::project::{Found, Project};
 use super::script::Origin;
-use crate::action_system::flow::{
+use crate::action_system::flow::{Which, 
     AppFlow, Destination, FieldRef, FieldSource, Is, Node, NodeKind, TRIGGER, Test, Trigger, Value,
 };
 use crate::code_gen_version_two::builder::{sanitize_name, to_pascal_case};
 use crate::code_gen_version_two::types::enum_variant_constructor;
 use crate::data_structures::types::types::WidgetId;
-use crate::enum_builder::FieldType;
+use crate::enum_builder::{FieldType, TypeSystem};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
@@ -273,6 +273,79 @@ fn ways_in(flow: &AppFlow) -> Vec<(Option<u64>, Vec<crate::action_system::flow::
     ways
 }
 
+/// Something a value can use by its name, with its type where that is known.
+pub type Local = (String, Option<FieldType>);
+
+/// Names a flow's method uses for itself.
+const KEPT: [&str; 5] = ["at", "old", "other", "number", "run"];
+
+fn local(carried: &Carried, types: &TypeSystem) -> Local {
+    let ty = FieldType::choices(types).into_iter().find(|ty| ty.rust_type(types) == carried.ty);
+    (carried.name.to_string(), ty)
+}
+
+/// The fields inside the structs among some names, and the names.
+fn with_fields(locals: Vec<Local>, types: &TypeSystem) -> Vec<Local> {
+    let inside = |(name, ty): Local| {
+        let fields = match &ty {
+            Some(FieldType::CustomStruct(id)) => types.get_struct(*id).map(|def| &def.fields[..]),
+            _ => None,
+        };
+        let fields = fields.unwrap_or_default().iter();
+        let fields = fields
+            .map(|field| (format!("{name}.{}", field.name), Some(field.field_type.clone())))
+            .collect::<Vec<_>>();
+        std::iter::once((name, ty)).chain(fields)
+    };
+    locals.into_iter().flat_map(inside).collect()
+}
+
+/// What a node has for those after one of its ways out.
+fn leaves(project: &Project<'_>, node: &Node, way: usize) -> Vec<Local> {
+    match (&node.kind, way) {
+        (NodeKind::Make { of: Some(id), name, .. }, _) => {
+            vec![(name.clone(), Some(FieldType::CustomStruct(*id)))]
+        }
+        (NodeKind::ForEach { list, name }, 0) => {
+            let ty = list.as_ref().and_then(|list| project.find(list)?.ty);
+            let item = match ty {
+                Some(FieldType::Vec(item)) => Some(*item),
+                _ => None,
+            };
+            vec![(name.clone(), item), (format!("{name}_index"), Some(FieldType::Usize))]
+        }
+        (NodeKind::Read { to, name, .. }, 0) => vec![(name.clone(), Some(to.clone()))],
+        _ => Vec::new(),
+    }
+}
+
+/// The names the values of a node can use, for the editor to offer: what the
+/// event brings, and what the nodes before it leave.
+pub fn at_hand(project: &Project<'_>, flow: &AppFlow, node: &Node) -> Vec<Local> {
+    let mut all: Vec<Local> =
+        brought(project, flow).iter().map(|carried| local(carried, project.types)).collect();
+    let mut seen = BTreeSet::from([node.id]);
+    let mut left = vec![node.id];
+    while let Some(at) = left.pop() {
+        for wire in flow.wires.iter().filter(|wire| wire.to == at) {
+            let Some(before) = flow.node(wire.from) else { continue };
+            for local in leaves(project, before, wire.way) {
+                all.retain(|(name, _)| *name != local.0);
+                all.push(local);
+            }
+            if seen.insert(before.id) {
+                left.push(before.id);
+            }
+        }
+    }
+    if let NodeKind::ChangeItem { list: Some(list), .. } = &node.kind
+        && let Some(FieldType::Vec(item)) = project.find(list).and_then(|found| found.ty)
+    {
+        all.push(("old".to_string(), Some(*item)));
+    }
+    with_fields(all, project.types)
+}
+
 struct Writer<'p> {
     project: &'p Project<'p>,
     flow: &'p AppFlow,
@@ -282,6 +355,10 @@ struct Writer<'p> {
     /// The view the flow is about, which is what `self` in a formula means.
     home: Uuid,
     carried: Vec<Carried>,
+    /// What there is to use by name here.
+    locals: Vec<Local>,
+    /// The lines that make something, with its name.
+    made: Vec<(usize, String)>,
     lines: Vec<Line>,
     notes: Vec<Note>,
     /// The nodes on the way here.
@@ -316,13 +393,17 @@ impl<'p> Writer<'p> {
             });
         }
 
+        let carried = carried.unwrap_or_default();
+        let locals = carried.iter().map(|carried| local(carried, project.types)).collect();
         let mut writer = Self {
             project,
             flow,
             called,
             owner: home,
             home,
-            carried: carried.unwrap_or_default(),
+            carried,
+            locals,
+            made: Vec::new(),
             lines: Vec::new(),
             notes: Vec::new(),
             trail: Vec::new(),
@@ -366,6 +447,7 @@ impl<'p> Writer<'p> {
     /// Writes what happens from a node on, up to where ways meet again.
     fn follow(&mut self, mut next: Option<u64>, stop: Option<u64>, depth: usize) {
         let trail = self.trail.len();
+        let (locals, made) = (self.locals.len(), self.made.len());
         while let Some(id) = next.filter(|id| Some(*id) != stop) {
             if self.lines.len() > MOST_LINES {
                 break;
@@ -383,6 +465,282 @@ impl<'p> Writer<'p> {
             next = self.node(node, depth);
         }
         self.trail.truncate(trail);
+        self.locals.truncate(locals);
+        // Rust warns about what is made and not used.
+        for (line, name) in self.made.split_off(made) {
+            if !self.uses(line + 1, &name) {
+                let text = &mut self.lines[line].text;
+                *text = text.replacen("let ", "let _", 1);
+            }
+        }
+    }
+
+    /// Whether the lines from one on say a name.
+    fn uses(&self, from: usize, name: &str) -> bool {
+        self.lines[from..].iter().any(|line| mentions(&line.text, name))
+    }
+
+    /// Something there is to use, by its name.
+    fn known(&self, name: &str) -> Option<Option<FieldType>> {
+        let (base, inside) = name.split_once('.').map_or((name, None), |(a, b)| (a, Some(b)));
+        let (_, ty) = self.locals.iter().rev().find(|(other, _)| other == base)?;
+        let Some(inside) = inside else {
+            return Some(ty.clone());
+        };
+        let Some(FieldType::CustomStruct(id)) = ty else {
+            return None;
+        };
+        let fields = &self.project.types.get_struct(*id)?.fields;
+        Some(Some(fields.iter().find(|field| field.name == inside)?.field_type.clone()))
+    }
+
+    /// Checks a name the user gives something.
+    fn named<'n>(&self, name: &'n str) -> Result<&'n str, String> {
+        crate::enum_builder::validate_field_name(name)?;
+        match KEPT.contains(&name) {
+            true => Err(format!("Flows use the name {name} themselves")),
+            false => Ok(name),
+        }
+    }
+
+    /// Rust for a list, and what is in it.
+    fn list(&self, list: &Option<FieldRef>) -> Result<(String, FieldType), String> {
+        let (found, place) = self.field(list.as_ref().ok_or("Choose a list")?)?;
+        match found.ty {
+            Some(FieldType::Vec(item)) => Ok((place, *item)),
+            _ => Err(format!("{} is not a list", found.name)),
+        }
+    }
+
+    /// Rust for the place of an item, if it is there.
+    fn which(&self, which: &Which, list: &str, item: &FieldType) -> Result<String, String> {
+        match which {
+            Which::At(value) => {
+                let optional = FieldType::Option(Box::new(FieldType::Usize));
+                let ty = self.type_of(value);
+                let place = match (value, &ty) {
+                    (Value::Typed(text), _) if text.trim().is_empty() => {
+                        return Err("Enter a place in the list, from 0".to_string());
+                    }
+                    (Value::Formula(_), _) => format!("Some({})", self.value(value, None)?),
+                    (_, Some(ty)) if *ty == optional => self.place(value, None)?,
+                    (_, Some(ty)) if !is_whole(ty) => {
+                        return Err("A place in a list is a whole number".to_string());
+                    }
+                    _ => self.value(value, Some(&optional))?,
+                };
+                Ok(format!("{place}.filter(|at| *at < {list}.len())"))
+            }
+            Which::With(field, value) => {
+                let (subject, ty) = match field {
+                    None => ("*other".to_string(), item.clone()),
+                    Some(id) => {
+                        let field = self.inside(item, *id)?;
+                        (format!("other.{}", field.0), field.1)
+                    }
+                };
+                let test = match value {
+                    Value::Variant(id) => {
+                        let pattern = self.variant(*id).ok_or("The variant it uses is gone")?.1;
+                        format!("matches!({subject}, {pattern})")
+                    }
+                    Value::Typed(text) if ty == FieldType::String => format!("{subject} == {text:?}"),
+                    Value::Field(_) | Value::Event(_) if self.type_of(value) == Some(ty.clone()) => {
+                        format!("{subject} == {}", self.place(value, None)?)
+                    }
+                    _ => format!("{subject} == {}", self.value(value, Some(&ty))?),
+                };
+                Ok(format!("{list}.iter().position(|other| {test})"))
+            }
+        }
+    }
+
+    /// A field of a struct, by its ID.
+    fn inside(&self, ty: &FieldType, field: Uuid) -> Result<(String, FieldType), String> {
+        let FieldType::CustomStruct(id) = ty else {
+            return Err("A field it uses is gone".to_string());
+        };
+        let def = self.project.types.get_struct(*id).ok_or("The struct it uses is gone")?;
+        let field = def.fields.iter().find(|other| other.id == field);
+        let field = field.ok_or("A field it uses is gone")?;
+        Ok((field.name.clone(), field.field_type.clone()))
+    }
+
+    /// Writes a node that goes on one way if there is something, and another
+    /// if not. The opening is told what to call it.
+    fn two_ways(
+        &mut self,
+        node: &Node,
+        opening: impl Fn(&str) -> String,
+        inside: Vec<String>,
+        depth: usize,
+    ) -> Option<u64> {
+        let id = node.id;
+        let join = self.join(id, 2);
+        let empty = |way: Option<u64>| way.is_none() || way == join;
+        let (yes, no) = (self.flow.next(id, 0), self.flow.next(id, 1));
+
+        let first = self.lines.len();
+        self.line(depth, "");
+        for line in inside {
+            self.line(depth + 1, line);
+        }
+        let before = self.locals.len();
+        let brings = leaves(self.project, node, 0);
+        let name = brings.first().map_or("at".to_string(), |(name, _)| name.clone());
+        self.locals.extend(brings);
+        if !empty(yes) {
+            self.follow(yes, join, depth + 1);
+            self.at = id;
+        }
+        self.locals.truncate(before);
+        let name = if self.uses(first + 1, &name) { name.as_str() } else { "_" };
+        self.lines[first].text.push_str(&opening(name));
+
+        if !empty(no) {
+            self.line(depth, "} else {");
+            self.follow(no, join, depth + 1);
+            self.at = id;
+        }
+        self.line(depth, "}");
+        join
+    }
+
+    /// Writes one of the nodes that make things and work with lists.
+    fn item_node(&mut self, node: &Node, depth: usize) -> Result<Option<u64>, String> {
+        let flow = self.flow;
+        let id = node.id;
+        let types = self.project.types;
+        match &node.kind {
+            NodeKind::Make { of, name, fields } => {
+                let of = of.ok_or("Choose what to make")?;
+                let def = types.get_struct(of).ok_or("The struct it makes is gone")?;
+                let name = self.named(name)?;
+                let ty = FieldType::CustomStruct(of);
+                let mut parts = Vec::new();
+                for change in fields {
+                    let field = change.field.ok_or("Choose a field to fill in")?;
+                    let (field, wanted) = self.inside(&ty, field)?;
+                    parts.push(format!("{field}: {}", self.value(&change.value, Some(&wanted))?));
+                }
+                let made = match (parts.is_empty(), parts.len() < def.fields.len()) {
+                    (true, _) => format!("{}::new()", def.name),
+                    (_, true) => format!("{0} {{ {1}, ..{0}::new() }}", def.name, parts.join(", ")),
+                    (_, false) => format!("{} {{ {} }}", def.name, parts.join(", ")),
+                };
+                self.made.push((self.lines.len(), name.to_string()));
+                self.line(depth, format!("let {name} = {made};"));
+                self.locals.extend(leaves(self.project, node, 0));
+                Ok(flow.next(id, 0))
+            }
+            NodeKind::AddItem { list, value } => {
+                let (list, item) = self.list(list)?;
+                let value = self.value(value, Some(&item))?;
+                self.line(depth, format!("{list}.push({value});"));
+                Ok(flow.next(id, 0))
+            }
+            NodeKind::ChangeItem { list, which, changes } => {
+                let (list, item) = self.list(list)?;
+                let which = self.which(which, &list, &item)?;
+                if changes.is_empty() {
+                    return Err("Choose what to change".to_string());
+                }
+                self.locals.push(("old".to_string(), Some(item.clone())));
+                let written = changes.iter().map(|change| {
+                    let (place, ty) = match change.field {
+                        None => (format!("{list}[at]"), item.clone()),
+                        Some(field) => {
+                            let (field, ty) = self.inside(&item, field)?;
+                            (format!("{list}[at].{field}"), ty)
+                        }
+                    };
+                    Ok(format!("{place} = {};", self.value(&change.value, Some(&ty))?))
+                });
+                let written: Result<Vec<_>, String> = written.collect();
+                self.locals.pop();
+                let mut written = written?;
+                if written.iter().any(|line| mentions(line, "old")) {
+                    written.insert(0, format!("let old = {list}[at].clone();"));
+                }
+                let opening = |at: &str| format!("if let Some({at}) = {which} {{");
+                Ok(self.two_ways(node, opening, written, depth))
+            }
+            NodeKind::RemoveItem { list, which } => {
+                let (list, item) = self.list(list)?;
+                let which = self.which(which, &list, &item)?;
+                let removed = vec![format!("{list}.remove(at);")];
+                let opening = |at: &str| format!("if let Some({at}) = {which} {{");
+                Ok(self.two_ways(node, opening, removed, depth))
+            }
+            NodeKind::ForEach { list, name } => {
+                let (list, _) = self.list(list)?;
+                let name = self.named(name)?;
+                let after = flow.next(id, 1);
+                let start = flow.next(id, 0).filter(|start| Some(*start) != after);
+                if start.is_none() {
+                    return Ok(after);
+                }
+                let opening = self.lines.len();
+                self.line(depth, "");
+                let before = self.locals.len();
+                self.locals.extend(leaves(self.project, node, 0));
+                self.follow(start, after, depth + 1);
+                self.locals.truncate(before);
+                self.at = id;
+                self.line(depth, "}");
+
+                // The list may change on the way, so it is a copy that counts.
+                let index = format!("{name}_index");
+                let item = match self.uses(opening + 1, name) {
+                    true => name.to_string(),
+                    false => format!("_{name}"),
+                };
+                let text = match self.uses(opening + 1, &index) {
+                    true => format!("for ({index}, {item}) in {list}.clone().into_iter().enumerate() {{"),
+                    false => format!("for {item} in {list}.clone() {{"),
+                };
+                self.lines[opening].text.push_str(&text);
+                Ok(after)
+            }
+            NodeKind::Clear(field) => {
+                let field = field.as_ref().ok_or("Choose a field to clear")?;
+                let (found, place) = self.field(field)?;
+                let ty = found.ty.ok_or(format!("{} cannot be cleared", found.name))?;
+                for (text, export_only) in assigned(field, &place, &ty.default_value(types)) {
+                    self.push(depth, text, export_only);
+                }
+                Ok(flow.next(id, 0))
+            }
+            NodeKind::Read { from, to, name } => {
+                let name = self.named(name)?;
+                let text = match (from, self.type_of(from)) {
+                    (Value::Typed(text), _) => format!("{text:?}"),
+                    (_, None | Some(FieldType::String)) => self.place(from, None)?,
+                    (_, Some(FieldType::Option(inner))) if *inner == FieldType::String => {
+                        format!("{}.as_deref().unwrap_or_default()", self.place(from, None)?)
+                    }
+                    _ => return Err("Only a text can be read".to_string()),
+                };
+                let ty = to.rust_type(types);
+                let (some, read) = match to {
+                    FieldType::DateTime => (
+                        "Ok",
+                        format!("{ty}::parse_from_str({text}.trim(), \"%Y-%m-%d %H:%M\")"),
+                    ),
+                    // "nan" is a number to Rust.
+                    FieldType::F32 | FieldType::F64 => (
+                        "Some",
+                        format!(
+                            "{text}.trim().parse::<{ty}>().ok().filter(|number| number.is_finite())"
+                        ),
+                    ),
+                    _ => ("Ok", format!("{text}.trim().parse::<{ty}>()")),
+                };
+                let opening = |name: &str| format!("if let {some}({name}) = {read} {{");
+                Ok(self.two_ways(node, opening, Vec::new(), depth))
+            }
+            _ => unreachable!("node() writes the others"),
+        }
     }
 
     /// Writes one node, and returns the one that follows.
@@ -390,6 +748,19 @@ impl<'p> Writer<'p> {
         let flow = self.flow;
         let id = node.id;
         match &node.kind {
+            NodeKind::Make { .. }
+            | NodeKind::AddItem { .. }
+            | NodeKind::ChangeItem { .. }
+            | NodeKind::RemoveItem { .. }
+            | NodeKind::ForEach { .. }
+            | NodeKind::Clear(_)
+            | NodeKind::Read { .. } => match self.item_node(node, depth) {
+                Ok(next) => next,
+                Err(problem) => {
+                    self.note(id, problem);
+                    None
+                }
+            },
             NodeKind::Set(changes) => {
                 for change in changes {
                     let Some(field) = &change.field else {
@@ -516,7 +887,9 @@ impl<'p> Writer<'p> {
                     continue;
                 }
                 let Some(node) = self.flow.node(at) else { return false };
-                for way in 0..self.ways(node) {
+                // What is done with each item always comes back.
+                let first = usize::from(matches!(node.kind, NodeKind::ForEach { .. }));
+                for way in first..self.ways(node) {
                     match self.flow.next(at, way) {
                         Some(next) => left.push(next),
                         None => return false,
@@ -565,20 +938,7 @@ impl<'p> Writer<'p> {
             return Err(format!("{} takes a formula", found.name));
         }
         let value = self.value(value, found.ty.as_ref())?;
-        let mut lines = vec![(format!("{place} = {value};"), false)];
-        // The editor keeps its text with its cursor.
-        if let FieldSource::Widget(_, suffix) = &field.source
-            && suffix == "_text"
-            && let Some(name) = place.strip_suffix("_text")
-        {
-            lines.push((
-                format!(
-                    "{name}_content = iced::widget::text_editor::Content::with_text(&{place});"
-                ),
-                true,
-            ));
-        }
-        Ok(lines)
+        Ok(assigned(field, &place, &value))
     }
 
     /// The type of a value, where it has one of its own.
@@ -593,12 +953,7 @@ impl<'p> Writer<'p> {
                 .find(|def| def.variants.iter().any(|variant| variant.id == *id))
                 .map(|def| FieldType::CustomEnum(def.id)),
             Value::Field(field) => self.project.find(field)?.ty,
-            Value::Event(name) => {
-                let carried = self.carried.iter().find(|carried| carried.name == name)?;
-                FieldType::choices(self.project.types)
-                    .into_iter()
-                    .find(|ty| ty.rust_type(self.project.types) == carried.ty)
-            }
+            Value::Event(name) => self.known(name)?,
         }
     }
 
@@ -622,9 +977,9 @@ impl<'p> Writer<'p> {
             Value::Typed(text) => literal(text, like, self.project),
             Value::Variant(_) => self.value(value, like),
             Value::Field(field) => Ok(self.field(field)?.1),
-            Value::Event(name) => match self.carried.iter().any(|carried| carried.name == name) {
+            Value::Event(name) => match self.known(name).is_some() {
                 true => Ok(name.clone()),
-                false => Err(format!("The event does not bring \"{name}\"")),
+                false => Err(format!("There is no \"{name}\" here")),
             },
             Value::Formula(code) => match code.trim() {
                 "" => Err("The formula is empty".to_string()),
@@ -853,6 +1208,10 @@ pub fn ways_out(project: &Project<'_>, node: &Node) -> usize {
         NodeKind::Match { on, arms } => {
             arms.len() + usize::from(!covers_all(project.types, on, arms, |field| project.find(field)))
         }
+        NodeKind::ChangeItem { .. }
+        | NodeKind::RemoveItem { .. }
+        | NodeKind::ForEach { .. }
+        | NodeKind::Read { .. } => 2,
         _ => 1,
     }
 }
@@ -904,16 +1263,40 @@ pub fn brought(project: &Project<'_>, flow: &AppFlow) -> Vec<Carried> {
     all
 }
 
-/// Every value on a node.
-fn values_of(node: &Node) -> Vec<&Value> {
-    match &node.kind {
-        NodeKind::Set(changes) => changes.iter().map(|change| &change.value).collect(),
-        NodeKind::If { tests, .. } => {
-            tests.iter().flat_map(|test| [&test.left, &test.right]).collect()
+/// Every value on a node, to look at or to change.
+macro_rules! values {
+    ($kind:expr, $iter:ident $(, $mut:tt)?) => {
+        match $kind {
+            NodeKind::Set(changes) => {
+                changes.$iter().map(|change| & $($mut)? change.value).collect()
+            }
+            NodeKind::If { tests, .. } => tests
+                .$iter()
+                .flat_map(|test| [& $($mut)? test.left, & $($mut)? test.right])
+                .collect(),
+            NodeKind::Match { on, .. } => vec![on],
+            NodeKind::Make { fields, .. } => {
+                fields.$iter().map(|change| & $($mut)? change.value).collect()
+            }
+            NodeKind::AddItem { value, .. } => vec![value],
+            NodeKind::ChangeItem { which: Which::At(value) | Which::With(_, value), changes, .. } => {
+                let changes = changes.$iter().map(|change| & $($mut)? change.value);
+                std::iter::once(value).chain(changes).collect()
+            }
+            NodeKind::RemoveItem { which: Which::At(value) | Which::With(_, value), .. } => {
+                vec![value]
+            }
+            NodeKind::Read { from, .. } => vec![from],
+            NodeKind::GoTo(_)
+            | NodeKind::Run(_)
+            | NodeKind::ForEach { .. }
+            | NodeKind::Clear(_) => Vec::new(),
         }
-        NodeKind::Match { on, .. } => vec![on],
-        NodeKind::GoTo(_) | NodeKind::Run(_) => Vec::new(),
-    }
+    };
+}
+
+fn values_of(node: &Node) -> Vec<&Value> {
+    values!(&node.kind, iter)
 }
 
 /// Every field a node uses.
@@ -925,22 +1308,23 @@ pub fn fields_of(node: &Node) -> Vec<&FieldRef> {
             _ => None,
         })
         .collect();
-    if let NodeKind::Set(changes) = &node.kind {
-        fields.extend(changes.iter().filter_map(|change| change.field.as_ref()));
+    match &node.kind {
+        NodeKind::Set(changes) => {
+            fields.extend(changes.iter().filter_map(|change| change.field.as_ref()));
+        }
+        NodeKind::AddItem { list, .. }
+        | NodeKind::ChangeItem { list, .. }
+        | NodeKind::RemoveItem { list, .. }
+        | NodeKind::ForEach { list, .. }
+        | NodeKind::Clear(list) => fields.extend(list),
+        _ => {}
     }
     fields
 }
 
 /// Every formula in a flow, to change what it says.
 pub fn formulas_mut(node: &mut Node) -> Vec<&mut String> {
-    let values: Vec<&mut Value> = match &mut node.kind {
-        NodeKind::Set(changes) => changes.iter_mut().map(|change| &mut change.value).collect(),
-        NodeKind::If { tests, .. } => {
-            tests.iter_mut().flat_map(|test| [&mut test.left, &mut test.right]).collect()
-        }
-        NodeKind::Match { on, .. } => vec![on],
-        NodeKind::GoTo(_) | NodeKind::Run(_) => Vec::new(),
-    };
+    let values: Vec<&mut Value> = values!(&mut node.kind, iter_mut, mut);
     values
         .into_iter()
         .filter_map(|value| match value {
@@ -948,6 +1332,28 @@ pub fn formulas_mut(node: &mut Node) -> Vec<&mut String> {
             _ => None,
         })
         .collect()
+}
+
+/// The statements that give a field a value, with whether the preview has no
+/// use for them.
+fn assigned(field: &FieldRef, place: &str, value: &str) -> Vec<(String, bool)> {
+    let mut lines = vec![(format!("{place} = {value};"), false)];
+    // The editor keeps its text with its cursor.
+    if let FieldSource::Widget(_, suffix) = &field.source
+        && suffix == "_text"
+        && let Some(name) = place.strip_suffix("_text")
+    {
+        lines.push((
+            format!("{name}_content = iced::widget::text_editor::Content::with_text(&{place});"),
+            true,
+        ));
+    }
+    lines
+}
+
+fn is_whole(ty: &FieldType) -> bool {
+    use FieldType as T;
+    matches!(ty, T::I32 | T::I64 | T::U32 | T::U64 | T::Usize)
 }
 
 /// Turns a value of one type into another, where there is no doubt how.
@@ -958,8 +1364,8 @@ fn converted(
     project: &Project<'_>,
 ) -> String {
     use FieldType as T;
-    let whole = |ty: &T| matches!(ty, T::I32 | T::I64 | T::U32 | T::U64 | T::Usize);
-    let number = |ty: &T| whole(ty) || matches!(ty, T::F32 | T::F64);
+    let whole = is_whole;
+    let number = |ty: &T| is_whole(ty) || matches!(ty, T::F32 | T::F64);
     let taken = match have.is_some_and(|ty| is_copied(&ty.rust_type(project.types))) {
         true => place.to_string(),
         false => format!("{place}.clone()"),

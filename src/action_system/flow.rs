@@ -4,6 +4,7 @@
 //! name. Wires say what comes next and nothing else; the values a node works
 //! with are chosen on the node.
 
+use crate::enum_builder::FieldType;
 use crate::data_structures::types::types::WidgetId;
 use iced::Point;
 use serde::{Deserialize, Serialize};
@@ -84,6 +85,41 @@ pub enum NodeKind {
     GoTo(Option<Destination>),
     /// Runs another flow, then goes on.
     Run(Option<Uuid>),
+    /// Makes a struct for the nodes after it to use by its name.
+    Make { of: Option<Uuid>, name: String, fields: Vec<ItemChange> },
+    AddItem { list: Option<FieldRef>, value: Value },
+    /// Goes on one way if the item was there, and another if it was not. So
+    /// does the next.
+    ChangeItem { list: Option<FieldRef>, which: Which, changes: Vec<ItemChange> },
+    RemoveItem { list: Option<FieldRef>, which: Which },
+    /// Goes one way with each item, and the other afterwards.
+    ForEach { list: Option<FieldRef>, name: String },
+    Clear(Option<FieldRef>),
+    /// Reads a number or a date in a text, and goes another way if it has
+    /// none.
+    Read { from: Value, to: FieldType, name: String },
+}
+
+/// A new value for a field of a struct, or for all of it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ItemChange {
+    pub field: Option<Uuid>,
+    pub value: Value,
+}
+
+/// Which item of a list is meant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Which {
+    /// The one at this place, counted from 0.
+    At(Value),
+    /// The first one whose field, or all of which, is this.
+    With(Option<Uuid>, Value),
+}
+
+impl Default for Which {
+    fn default() -> Self {
+        Self::At(Value::default())
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -252,7 +288,38 @@ impl NodeKind {
             Self::Match { on: Value::default(), arms: Vec::new() },
             Self::GoTo(None),
             Self::Run(None),
+            Self::Make { of: None, name: "new_item".to_string(), fields: Vec::new() },
+            Self::AddItem { list: None, value: Value::default() },
+            Self::ChangeItem {
+                list: None,
+                which: Which::default(),
+                changes: vec![ItemChange::default()],
+            },
+            Self::RemoveItem { list: None, which: Which::default() },
+            Self::ForEach { list: None, name: "item".to_string() },
+            Self::Clear(None),
+            Self::Read {
+                from: Value::default(),
+                to: FieldType::Decimal,
+                name: "number".to_string(),
+            },
         ]
+    }
+
+    /// About how tall it is drawn.
+    fn height(&self) -> f32 {
+        let rows = match self {
+            Self::Set(changes) => 2 + 2 * changes.len(),
+            Self::If { tests, .. } => 3 + 4 * tests.len(),
+            Self::Match { arms, .. } => 3 + arms.len(),
+            Self::GoTo(_) | Self::Run(_) | Self::Clear(_) => 1,
+            Self::Make { fields, .. } => 3 + 2 * fields.len(),
+            Self::AddItem { .. } => 2,
+            Self::ChangeItem { changes, .. } => 6 + 2 * changes.len(),
+            Self::RemoveItem { .. } | Self::Read { .. } => 5,
+            Self::ForEach { .. } => 4,
+        };
+        40.0 + 26.0 * rows as f32
     }
 
     pub fn label(&self) -> &'static str {
@@ -262,6 +329,13 @@ impl NodeKind {
             Self::Match { .. } => "Match",
             Self::GoTo(_) => "Go to page",
             Self::Run(_) => "Run flow",
+            Self::Make { .. } => "Make",
+            Self::AddItem { .. } => "Add to list",
+            Self::ChangeItem { .. } => "Change item",
+            Self::RemoveItem { .. } => "Remove item",
+            Self::ForEach { .. } => "For each",
+            Self::Clear(_) => "Clear",
+            Self::Read { .. } => "Read text",
         }
     }
 
@@ -272,6 +346,13 @@ impl NodeKind {
             Self::Match { .. } => "A way on for each value",
             Self::GoTo(_) => "Show another page",
             Self::Run(_) => "Do what another flow does",
+            Self::Make { .. } => "Fill in a new struct",
+            Self::AddItem { .. } => "Put something at the end of a list",
+            Self::ChangeItem { .. } => "Give an item of a list new values",
+            Self::RemoveItem { .. } => "Take an item out of a list",
+            Self::ForEach { .. } => "Do something with every item of a list",
+            Self::Clear(_) => "Empty a list, a text or another field",
+            Self::Read { .. } => "Find the number or date in a text",
         }
     }
 }
@@ -351,8 +432,12 @@ impl AppFlow {
     /// Adds a node after a way out of another, beside it.
     pub fn then(&mut self, from: u64, way: usize, kind: NodeKind) -> u64 {
         let beside = self.node(from).map_or(self.trigger_position, |node| node.position);
-        let down = way as f32 * 180.0;
-        let id = self.add(kind, Point::new(beside.x + 380.0, beside.y + down));
+        // Below what follows the ways before it.
+        let above = (0..way).filter_map(|way| self.node(self.next(from, way)?));
+        let y = above
+            .map(|node| node.position.y + node.kind.height() + 30.0)
+            .fold(beside.y + way as f32 * 60.0, f32::max);
+        let id = self.add(kind, Point::new(beside.x + 380.0, y));
         self.connect(Wire { from, way, to: id });
         id
     }

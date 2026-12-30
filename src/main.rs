@@ -2629,7 +2629,12 @@ mod tests {
 
         let name = std::env::var("PICTURE").unwrap_or_else(|_| "Sort".to_string());
         let (mut app, _) = AdUiBuilder::new();
-        (app.views, app.flows, app.type_system) = code_gen_version_two::actions_project();
+        let actions = code_gen_version_two::actions_project();
+        (app.views, app.flows, app.type_system) = match actions.1.iter().any(|flow| flow.name == name)
+        {
+            false if name != "Broken" => code_gen_version_two::lists_project(),
+            _ => actions,
+        };
         app.selected_view_id = app.views.values().find(|view| view.is_main).unwrap().id;
         app.regenerate_code();
         if name == "Broken" {
