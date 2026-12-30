@@ -27,7 +27,7 @@ use crate::icon;
 use crate::controls::scroll_y;
 use crate::views::theme_and_stylefn_builder::CustomThemes;
 use crate::design_system::Design;
-use crate::views::{add_widgets, design_controls, widget_tree};
+use crate::views::{add_widgets, design_controls, template_picker, widget_tree};
 
 /// What the inspector reports.
 ///
@@ -44,6 +44,8 @@ pub enum Message {
     Batch(add_widgets::Message),
     /// What the selection follows, or decides for itself.
     Design(design_controls::Message),
+    /// Saving the selected widget as a template.
+    Template(template_picker::Message),
     /// One of the panel's dividers was dragged.
     SplitMoved(Divider, f32),
 }
@@ -101,6 +103,7 @@ pub fn view<'a>(
     view_id: Uuid,
     splits: Splits,
     design: &'a Design,
+    template_state: &'a template_picker::State,
 ) -> Element<'a, Message> {
     let selected = hierarchy.selected_ids();
     let design_section = design_controls::view(
@@ -142,6 +145,7 @@ pub fn view<'a>(
                 text(widget.widget_type.label())
                     .size(12)
                     .style(text::secondary),
+                template_picker::save(template_state).map(Message::Template),
             ]
             .align_y(Alignment::Center)
             .spacing(8);

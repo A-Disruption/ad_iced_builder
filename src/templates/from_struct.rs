@@ -191,7 +191,7 @@ pub fn insert(
         return false;
     };
     let (name, node) = page(def, shape, types);
-    insert_page(views, selected, &name, &node);
+    insert_page(views, selected, &name, node.widget());
 
     let slot = if shape == Shape::List { Slot::Rows } else { Slot::Fields };
     let mut path = node.path_to(slot).expect("the page has the slot");

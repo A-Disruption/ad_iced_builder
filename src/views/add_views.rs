@@ -124,13 +124,13 @@ pub fn view<'a>(
     picker: &'a crate::views::widget_picker::PickerState,
     hovered: Option<crate::data_structures::types::types::WidgetId>,
     templates: &'a [crate::templates::Template],
-    adding: bool,
+    template_state: &'a template_picker::State,
 ) -> Element<'a, Message> {
     let header = row![
         space::horizontal(),
         text("Views").size(18),
         space::horizontal(),
-        template_picker::view(templates, type_system, adding).map(Message::Template),
+        template_picker::view(templates, type_system, template_state).map(Message::Template),
     ]
     .align_y(Alignment::Center)
     .padding(padding::right(10));

@@ -1,6 +1,6 @@
 //! The templates that come with the builder.
 
-use super::{Node, Place, Slot, Template, TemplateId};
+use super::{Content, Node, Place, Slot, Template, TemplateId};
 use crate::data_structures::types::types::WidgetType;
 use crate::design_system::{Across, Prop, SpaceStep, Value};
 
@@ -76,9 +76,11 @@ pub fn shell() -> Node {
         ])])
 }
 
-pub fn list() -> Node {
-    let line = |name: &str, detail: &str| row([text(name), gap(), text(detail)]).fill_width();
+fn line(name: &str, detail: &str) -> Node {
+    row([text(name), gap(), text(detail)]).fill_width()
+}
 
+pub fn list() -> Node {
     page([
         row([title("Items"), gap(), button("New").lead().named("new item")]).fill_width(),
         Node::new(WidgetType::TextInput).text("Search").named("search"),
@@ -119,11 +121,11 @@ pub fn detail() -> Node {
     ])
 }
 
-pub fn form() -> Node {
-    let input = |placeholder: &str, name: &str| {
-        Node::new(WidgetType::TextInput).text(placeholder).named(name)
-    };
+fn input(placeholder: &str, name: &str) -> Node {
+    Node::new(WidgetType::TextInput).text(placeholder).named(name)
+}
 
+pub fn form() -> Node {
     page([
         title("Settings"),
         scrolling(section(
@@ -161,6 +163,68 @@ fn dialog() -> Node {
     ])
 }
 
+fn dashboard() -> Node {
+    let number = |what: &str, value: &str| section("card", [text(what), title(value)]);
+
+    page([
+        title("Overview"),
+        row([
+            number("Open", "12"),
+            number("Done this week", "48"),
+            number("Waiting", "3"),
+        ])
+        .fill_width(),
+        section("card", [
+            title("What's new"),
+            line("First thing that happened", "Today"),
+            rule(),
+            line("Second thing that happened", "Yesterday"),
+        ]),
+    ])
+}
+
+fn login() -> Node {
+    page([Node::new(WidgetType::Container).centered().children([section(
+        "dialog",
+        [
+            title("Welcome back"),
+            labelled("Email", input("you@example.com", "email")),
+            labelled("Password", input("Password", "password").secret()),
+            Node::new(WidgetType::Checkbox)
+                .text("Keep me signed in")
+                .named("remember"),
+            button("Sign in").lead().named("sign in"),
+        ],
+    )])])
+}
+
+fn side_panel() -> Node {
+    let choice = |label: &str| Node::new(WidgetType::Checkbox).text(label).named(label);
+
+    section("sidebar", [
+        title("Filters"),
+        choice("Open"),
+        choice("Done"),
+        choice("Waiting"),
+        rule(),
+        button("Clear").named("clear filters"),
+    ])
+}
+
+fn empty_state() -> Node {
+    let mut card = section("card", []);
+    card.children = vec![
+        column([
+            title("Nothing here yet"),
+            text("What you add will show up here."),
+            button("Add the first one").lead().named("add first"),
+        ])
+        .fill_width()
+        .decide(Prop::Align, Value::Across(Across::Center)),
+    ];
+    card
+}
+
 /// What a shell shows in a project with no pages yet.
 pub fn sample_pages() -> [(&'static str, Node); 3] {
     [("Items", list()), ("Details", detail()), ("Settings", form())]
@@ -177,7 +241,11 @@ pub fn all() -> Vec<Template> {
         ("List", "A title, a search box and rows", Place::Page, list()),
         ("Detail", "One thing and everything about it", Place::Page, detail()),
         ("Form", "Fields to fill in, with Save and Cancel", Place::Page, form()),
+        ("Dashboard", "Numbers at a glance, and what is new", Place::Page, dashboard()),
+        ("Login", "A name, a password and a way in", Place::Page, login()),
         ("Dialog", "A question with two answers", Place::Section, dialog()),
+        ("Side panel", "Choices down the side, like filters", Place::Section, side_panel()),
+        ("Empty state", "What to show when there is nothing yet", Place::Section, empty_state()),
     ]
     .into_iter()
     .map(|(name, about, place, node)| Template {
@@ -185,7 +253,7 @@ pub fn all() -> Vec<Template> {
         name: name.to_string(),
         about: about.to_string(),
         place,
-        node,
+        content: Content::Built(node),
     })
     .collect()
 }

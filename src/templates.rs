@@ -10,6 +10,7 @@
 
 pub mod builtin;
 pub mod from_struct;
+pub mod own;
 
 use iced::{Length, Point};
 use std::collections::{BTreeMap, HashSet};
@@ -20,8 +21,10 @@ use crate::action_system::flow_model::PortDef;
 use crate::action_system::graph::ActionNodeData;
 use crate::action_system::node_kinds::{ActionNodeKind, NavigateTarget};
 use crate::code_gen_version_two::builder::to_snake_case;
+use crate::data_structures::types::type_implementations::ContainerSizingMode;
 use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
-use crate::design_system::{Prop, RoleId, Value};
+use crate::design_system::{Design, Prop, RoleId, Value};
+use crate::enum_builder::TypeSystem;
 
 /// A place in a template that takes other content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +52,10 @@ pub struct Node {
     overrides: BTreeMap<Prop, Value>,
     /// Makes a widget keep to its content, where its kind would fill.
     fit_height: bool,
+    /// Puts what a container holds in the middle of the space there is.
+    centered: bool,
+    /// Hides what is typed.
+    secret: bool,
     /// What a pick list offers.
     options: Vec<String>,
     /// The struct a data table shows, and its columns.
@@ -69,6 +76,8 @@ impl Node {
             fill_height: false,
             overrides: BTreeMap::new(),
             fit_height: false,
+            centered: false,
+            secret: false,
             options: Vec::new(),
             rows_of: None,
             children: Vec::new(),
@@ -114,6 +123,16 @@ impl Node {
 
     pub fn fit_height(mut self) -> Self {
         self.fit_height = true;
+        self
+    }
+
+    pub fn centered(mut self) -> Self {
+        self.centered = true;
+        self
+    }
+
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
         self
     }
 
@@ -196,6 +215,11 @@ impl Node {
         if self.fit_height {
             props.height = Length::Fit;
         }
+        if self.centered {
+            props.container_sizing_mode = ContainerSizingMode::Center;
+            props.container_center_length = Length::Fill;
+        }
+        props.is_secure = self.secret;
         if self.kind == WidgetType::PickList && !self.options.is_empty() {
             props.picklist_options = self.options.clone();
         }
@@ -226,13 +250,50 @@ pub enum Place {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateId(pub String);
 
+/// What a template turns into.
+#[derive(Debug, Clone)]
+pub enum Content {
+    /// One that comes with the builder.
+    Built(Node),
+    /// One the user saved: what the widget is, and the widget as it is in a
+    /// project file.
+    Saved(WidgetType, serde_json::Value),
+}
+
 #[derive(Debug, Clone)]
 pub struct Template {
     pub id: TemplateId,
     pub name: String,
     pub about: String,
     pub place: Place,
-    pub node: Node,
+    pub content: Content,
+}
+
+impl Template {
+    pub fn kind(&self) -> WidgetType {
+        match &self.content {
+            Content::Built(node) => node.kind,
+            Content::Saved(kind, _) => *kind,
+        }
+    }
+
+    /// Whether the user made it, and so can remove it.
+    pub fn is_own(&self) -> bool {
+        matches!(self.content, Content::Saved(..))
+    }
+
+    /// The widget, ready to go into a project with these types and roles.
+    pub fn widget(&self, types: &TypeSystem, design: &Design) -> Result<Widget, String> {
+        match &self.content {
+            Content::Built(node) => Ok(node.widget()),
+            Content::Saved(_, json) => {
+                let mut widget: Widget = serde_json::from_value(json.clone())
+                    .map_err(|error| format!("{} can't be read: {error}", self.name))?;
+                own::settle_in(&mut widget, types, design);
+                Ok(widget)
+            }
+        }
+    }
 }
 
 /// Whether nothing has been put in a view yet.
@@ -244,8 +305,7 @@ pub fn is_blank(view: &AppView) -> bool {
 ///
 /// A page is a container with one child, and so is a view's root, so the root
 /// becomes the page rather than holding another container.
-fn put(view: &mut AppView, page: &Node) {
-    let page = page.widget();
+fn put(view: &mut AppView, page: Widget) {
     let root = view.hierarchy.root_mut();
     root.design = page.design;
     root.properties = page.properties;
@@ -264,7 +324,7 @@ pub fn insert_page(
     views: &mut BTreeMap<Uuid, AppView>,
     selected: &mut Uuid,
     name: &str,
-    page: &Node,
+    page: Widget,
 ) {
     if !views.get(selected).is_some_and(is_blank) {
         *selected = add_view(views, name);
@@ -349,7 +409,7 @@ pub fn insert_shell(
     if pages.is_empty() {
         for (name, page) in builtin::sample_pages() {
             let id = add_view(views, name);
-            put(views.get_mut(&id).expect("just added"), &page.titled(name));
+            put(views.get_mut(&id).expect("just added"), page.titled(name).widget());
             pages.push(id);
         }
     }
@@ -362,7 +422,7 @@ pub fn insert_shell(
         })
         .collect();
     let view = views.get_mut(&frame).expect("found or made above");
-    put(view, &shell.clone().with(Slot::Nav, &buttons));
+    put(view, shell.clone().with(Slot::Nav, &buttons).widget());
     *selected = frame;
 
     // The buttons and the page switcher have their IDs now.
@@ -447,8 +507,10 @@ fn switch_pages(
 }
 
 /// A page with one section on it, for a section chosen without a place to go.
-pub fn page_with(section: &Node) -> Node {
-    builtin::page([section.clone()])
+pub fn page_with(section: Widget) -> Widget {
+    let mut page = builtin::page([]).widget();
+    page.children[0].children.push(section);
+    page
 }
 
 #[cfg(test)]
@@ -469,12 +531,13 @@ mod tests {
     #[test]
     fn every_template_is_a_tree_a_person_could_have_built() {
         for template in builtin::all() {
-            let node = match template.place {
-                Place::Section => page_with(&template.node),
-                _ => template.node.clone(),
+            let widget = template.widget(&TypeSystem::new(), &Design::default()).unwrap();
+            let page = match template.place {
+                Place::Section => page_with(widget),
+                _ => widget,
             };
             let mut view = AppView::new("Test".to_string(), 0);
-            put(&mut view, &node);
+            put(&mut view, page);
             check(&view.hierarchy, view.hierarchy.root());
         }
     }
@@ -498,7 +561,8 @@ mod tests {
         }
 
         for template in builtin::all() {
-            walk(&template.node, &template.name);
+            let Content::Built(node) = &template.content else { unreachable!() };
+            walk(node, &template.name);
         }
     }
 
@@ -506,11 +570,11 @@ mod tests {
     fn a_shell_goes_around_the_pages_there_are() {
         let mut views = BTreeMap::new();
         let mut selected = add_view(&mut views, "Main View");
-        let list = builtin::list();
+        let list = || builtin::list().widget();
 
-        insert_page(&mut views, &mut selected, "List", &list);
+        insert_page(&mut views, &mut selected, "List", list());
         let first = selected;
-        insert_page(&mut views, &mut selected, "List", &list);
+        insert_page(&mut views, &mut selected, "List", list());
         let second = selected;
         assert_eq!(views[&first].name, "List");
         assert_eq!(views[&second].name, "List 2");

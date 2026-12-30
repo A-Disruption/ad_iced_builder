@@ -579,14 +579,13 @@ fn templates_app(system: DesignSystem) -> Compared {
     let mut views = BTreeMap::new();
     let mut main = uuid::Uuid::nil();
     for template in builtin::all() {
-        match template.place {
-            Place::Shell => {}
-            Place::Page => insert_page(&mut views, &mut main, &template.name, &template.node),
-            Place::Section => {
-                let page = page_with(&template.node);
-                insert_page(&mut views, &mut main, &template.name, &page);
-            }
-        }
+        let widget = template.widget(&TypeSystem::new(), &design).unwrap();
+        let page = match template.place {
+            Place::Shell => continue,
+            Place::Page => widget,
+            Place::Section => page_with(widget),
+        };
+        insert_page(&mut views, &mut main, &template.name, page);
     }
     in_shell(design, views, TypeSystem::new())
 }

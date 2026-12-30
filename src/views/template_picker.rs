@@ -1,6 +1,6 @@
 //! The `+` above the views: a new view, blank or from a template.
 
-use iced::widget::{button, column, container, row, rule, scrollable, text};
+use iced::widget::{button, column, container, row, rule, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Widget as _, padding};
 
 use uuid::Uuid;
@@ -12,8 +12,31 @@ use crate::enum_builder::TypeSystem;
 use crate::templates::from_struct::Shape;
 use crate::templates::{Place, Template, TemplateId};
 
+pub const SAVE_INPUT_ID: &str = "template-name";
 const WIDTH: f32 = 300.0;
 const MAX_HEIGHT: f32 = 460.0;
+
+#[derive(Debug, Default)]
+pub struct State {
+    open: bool,
+    /// The user's template that would go for good on the next press.
+    removing: Option<TemplateId>,
+    /// What the selected widget would be saved as, while that is being asked.
+    pub saving: Option<String>,
+    /// Why the user's templates could not be read or saved.
+    pub problem: Option<String>,
+}
+
+impl State {
+    pub fn toggle(&mut self, open: bool) {
+        self.open = open;
+        self.removing = None;
+    }
+
+    pub fn ask_to_remove(&mut self, id: TemplateId) {
+        self.removing = Some(id);
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -25,19 +48,26 @@ pub enum Message {
     Picked(TemplateId),
     /// A page made from a struct.
     FromStruct(Uuid, Shape),
+    /// Asks before removing one of the user's templates.
+    AskToRemove(TemplateId),
+    Remove(TemplateId),
+    /// Opens or closes the question what to save the selected widget as.
+    SaveToggled(bool),
+    SaveAs(String),
+    Save,
 }
 
 pub fn view<'a>(
     templates: &'a [Template],
     types: &'a TypeSystem,
-    is_open: bool,
+    state: &'a State,
 ) -> Element<'a, Message> {
     let trigger = button(icon::plus())
         .style(button::text)
         .on_press(Message::TriggerPressed);
 
-    popover(trigger, content(templates, types))
-        .open(is_open)
+    popover(trigger, content(templates, types, state))
+        .open(state.open)
         .side(Side::Bottom)
         .align(Align::End)
         .min_width(WIDTH)
@@ -47,35 +77,14 @@ pub fn view<'a>(
         .boxed()
 }
 
-fn content<'a>(templates: &'a [Template], types: &'a TypeSystem) -> Element<'a, Message> {
+fn content<'a>(templates: &'a [Template], types: &'a TypeSystem, state: &'a State) -> Element<'a, Message> {
     let mut list = column![
         entry("Blank", "An empty view", Message::Blank),
         rule::horizontal(1).boxed(),
     ]
     .spacing(2);
 
-    for (heading, places) in [
-        ("Pages", &[Place::Shell, Place::Page][..]),
-        ("Sections, on a page of their own", &[Place::Section]),
-    ] {
-        let mut entries = templates
-            .iter()
-            .filter(|template| places.contains(&template.place))
-            .peekable();
-        if entries.peek().is_none() {
-            continue;
-        }
-
-        list = list.push(title(heading));
-        list = list.extend(entries.map(|template| {
-            entry(
-                &template.name,
-                &template.about,
-                Message::Picked(template.id.clone()),
-            )
-        }));
-    }
-
+    // What belongs to this user comes before what everyone has.
     let mut structs: Vec<_> = types.structs.values().collect();
     structs.sort_by(|a, b| a.name.cmp(&b.name));
     if !structs.is_empty() {
@@ -95,9 +104,104 @@ fn content<'a>(templates: &'a [Template], types: &'a TypeSystem) -> Element<'a, 
             .boxed()
     }));
 
+    let mut own = templates.iter().filter(|template| template.is_own()).peekable();
+    if own.peek().is_some() {
+        list = list.push(title("Your templates"));
+    }
+    list = list.extend(own.map(|template| {
+        let id = template.id.clone();
+        let remove = if state.removing.as_ref() == Some(&id) {
+            button(text("Remove for good").size(11))
+                .style(button::danger)
+                .padding([3, 6])
+                .on_press(Message::Remove(id))
+        } else {
+            button(icon::trash_2().size(13))
+                .style(button::text)
+                .padding(4)
+                .on_press(Message::AskToRemove(id))
+        };
+        row![
+            entry(&template.name, &template.about, Message::Picked(template.id.clone())),
+            remove.boxed(),
+        ]
+        .align_y(Alignment::Center)
+        .boxed()
+    }));
+    if let Some(problem) = &state.problem {
+        list = list.push(text(problem).size(11).style(text::danger).boxed());
+    }
+
+    for (heading, places) in [
+        ("Pages", &[Place::Shell, Place::Page][..]),
+        ("Sections, on a page of their own", &[Place::Section]),
+    ] {
+        let mut entries = templates
+            .iter()
+            .filter(|template| !template.is_own() && places.contains(&template.place))
+            .peekable();
+        if entries.peek().is_none() {
+            continue;
+        }
+
+        list = list.push(title(heading));
+        list = list.extend(entries.map(|template| {
+            entry(
+                &template.name,
+                &template.about,
+                Message::Picked(template.id.clone()),
+            )
+        }));
+    }
+
     // Short enough for most windows; the rest can scroll.
-    container(scrollable(list))
+    container(scrollable(list).spacing(4))
         .height(Length::Fit.max(MAX_HEIGHT))
+        .boxed()
+}
+
+/// The button that saves the selected widget as a template.
+pub fn save<'a>(state: &'a State) -> Element<'a, Message> {
+    let trigger = button(icon::layout_template().size(14))
+        .style(button::text)
+        .padding(4)
+        .on_press(Message::TriggerPressed);
+
+    let name = state.saving.as_deref().unwrap_or_default();
+    let can_save = !name.trim().is_empty();
+    let mut question = column![
+        text("Save as a template").size(13).boxed(),
+        text("With everything in it, for any project.")
+            .size(11)
+            .style(text::secondary)
+            .boxed(),
+        row![
+            text_input("Name", name)
+                .id(SAVE_INPUT_ID)
+                .on_input(Message::SaveAs)
+                .on_submit_maybe(can_save.then_some(Message::Save))
+                .size(13)
+                .padding(5),
+            button(text("Save").size(13))
+                .padding([5, 10])
+                .on_press_maybe(can_save.then_some(Message::Save)),
+        ]
+        .spacing(4)
+        .boxed(),
+    ]
+    .spacing(6);
+    if let Some(problem) = &state.problem {
+        question = question.push(text(problem).size(11).style(text::danger).boxed());
+    }
+
+    popover(trigger, question)
+        .open(state.saving.is_some())
+        .side(Side::Bottom)
+        .align(Align::End)
+        .min_width(260.0)
+        .max_width(260.0)
+        .dismiss_on_outside_press(true)
+        .on_toggle(Message::SaveToggled)
         .boxed()
 }
 

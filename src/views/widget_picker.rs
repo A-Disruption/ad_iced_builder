@@ -85,20 +85,22 @@ pub enum Pick {
 
 impl PickerState {
     pub fn new(templates: &[Template]) -> Self {
-        let sections = templates
+        let mut state = Self::default();
+        state.offer(templates);
+        state
+    }
+
+    /// Says which templates there are.
+    pub fn offer(&mut self, templates: &[Template]) {
+        self.sections = templates
             .iter()
             .filter(|template| template.place == Place::Section)
             .map(|template| Section {
                 id: template.id.clone(),
                 name: template.name.clone(),
-                kind: template.node.kind,
+                kind: template.kind(),
             })
             .collect();
-
-        Self {
-            sections,
-            ..Self::default()
-        }
     }
 
     pub fn is_open_for(&self, id: WidgetId) -> bool {
