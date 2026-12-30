@@ -5,11 +5,15 @@
 //! iced's theme, so it asks Moonveil for the finished appearance; a generated
 //! project runs on Moonveil's own theme and only names the variant.
 
-use iced::widget::{button, container, text};
+use iced::widget::{button, checkbox, container, pick_list, rule, text, text_input};
 use moonveil::token::Intent;
 use moonveil::widget::button::Variant as ButtonVariant;
+use moonveil::widget::checkbox::Variant as CheckboxVariant;
 use moonveil::widget::container::Variant as ContainerVariant;
+use moonveil::widget::pick_list::Variant as PickListVariant;
+use moonveil::widget::rule::Variant as RuleVariant;
 use moonveil::widget::text::Variant as TextVariant;
+use moonveil::widget::text_input::Variant as InputVariant;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -59,6 +63,34 @@ table!(BUTTONS: ButtonVariant {
     "Ghost" => ButtonVariant::Ghost,
 });
 
+table!(INPUTS: InputVariant {
+    "Standard" => InputVariant::Standard,
+    "Subtle" => InputVariant::Subtle,
+    "Code" => InputVariant::Code,
+    "Invalid" => InputVariant::Invalid,
+});
+
+table!(PICK_LISTS: PickListVariant {
+    "Standard" => PickListVariant::Standard,
+    "Subtle" => PickListVariant::Subtle,
+    "Invalid" => PickListVariant::Invalid,
+});
+
+table!(CHECKBOXES: CheckboxVariant {
+    "Standard" => CheckboxVariant::Standard,
+    "Invalid" => CheckboxVariant::Invalid,
+});
+
+table!(RULES: RuleVariant {
+    "Subtle" => RuleVariant::Subtle,
+    "Standard" => RuleVariant::Standard,
+    "Strong" => RuleVariant::Strong,
+    "Accent" => RuleVariant::Semantic(Intent::Accent),
+    "Success" => RuleVariant::Semantic(Intent::Success),
+    "Warning" => RuleVariant::Semantic(Intent::Warning),
+    "Danger" => RuleVariant::Semantic(Intent::Danger),
+});
+
 /// The one style that is a variant plus a border and shadow.
 const FLOATING: &str = "Raised, floating";
 
@@ -80,6 +112,10 @@ pub fn style_names(kind: WidgetType) -> Vec<String> {
         WidgetType::Container => names(CONTAINERS),
         WidgetType::Text => names(TEXTS),
         WidgetType::Button => names(BUTTONS),
+        WidgetType::TextInput => names(INPUTS),
+        WidgetType::PickList => names(PICK_LISTS),
+        WidgetType::Checkbox => names(CHECKBOXES),
+        WidgetType::Rule => names(RULES),
         _ => Vec::new(),
     }
 }
@@ -108,12 +144,55 @@ pub fn button_style(
     moonveil::widget::button::appearance(theme, status, variant)
 }
 
+pub fn text_input_style(
+    theme: &moonveil::Theme,
+    status: text_input::Status,
+    name: Option<&str>,
+) -> text_input::Style {
+    let variant = find(INPUTS, name).map_or(InputVariant::default(), |(variant, _)| variant);
+    moonveil::widget::text_input::appearance(theme, status, variant)
+}
+
+pub fn pick_list_style(
+    theme: &moonveil::Theme,
+    status: pick_list::Status,
+    name: Option<&str>,
+) -> pick_list::Style {
+    let variant = find(PICK_LISTS, name).map_or(PickListVariant::default(), |(variant, _)| variant);
+    moonveil::widget::pick_list::appearance(theme, status, variant)
+}
+
+/// The list that opens under a pick list.
+pub fn menu_style(theme: &moonveil::Theme) -> iced::overlay::menu::Style {
+    use moonveil::widget::overlay::menu;
+
+    menu::appearance(theme, menu::Variant::Standard)
+}
+
+pub fn checkbox_style(
+    theme: &moonveil::Theme,
+    status: checkbox::Status,
+    name: Option<&str>,
+) -> checkbox::Style {
+    let variant = find(CHECKBOXES, name).map_or(CheckboxVariant::default(), |(variant, _)| variant);
+    moonveil::widget::checkbox::appearance(theme, status, variant)
+}
+
+pub fn rule_style(theme: &moonveil::Theme, name: Option<&str>) -> rule::Style {
+    let variant = find(RULES, name).map_or(RuleVariant::default(), |(variant, _)| variant);
+    moonveil::widget::rule::appearance(theme, variant)
+}
+
 /// What a generated project passes to `.class(..)`, or nothing for a default.
 pub fn class_code(kind: WidgetType, name: Option<&str>) -> Option<String> {
     let (module, code) = match kind {
         WidgetType::Container => ("container", find(CONTAINERS, name)?.1),
         WidgetType::Text => ("text", find(TEXTS, name)?.1),
         WidgetType::Button => ("button", find(BUTTONS, name)?.1),
+        WidgetType::TextInput => ("text_input", find(INPUTS, name)?.1),
+        WidgetType::PickList => ("pick_list", find(PICK_LISTS, name)?.1),
+        WidgetType::Checkbox => ("checkbox", find(CHECKBOXES, name)?.1),
+        WidgetType::Rule => ("rule", find(RULES, name)?.1),
         _ => return None,
     };
 
@@ -384,16 +463,12 @@ mod tests {
     /// drawn as the default one.
     #[test]
     fn every_style_the_presets_name_exists() {
-        use crate::design_system::{RoleKey as K, Value, presets};
+        use crate::design_system::{Value, presets};
 
         for role in presets::moonveil().roles {
             for (key, value) in role.values {
                 let Value::Style(name) = value else { continue };
-                let kind = match key {
-                    K::Surface => WidgetType::Container,
-                    K::TitleStyle | K::TextStyle => WidgetType::Text,
-                    _ => WidgetType::Button,
-                };
+                let (kind, _) = key.target();
 
                 assert!(
                     class_code(kind, Some(&name)).is_some(),

@@ -2051,6 +2051,12 @@ fn handle_event(
 }
 
 #[cfg(test)]
+fn saved_before_the_schema_page() -> AdUiBuilder {
+    let json = include_str!("persistence/saves/before_schema.adui");
+    AdUiBuilder::from_project_data(persistence::deserialize_project(json).unwrap())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::data_structures::properties::messages::PropertyChange;
@@ -2067,6 +2073,46 @@ mod tests {
 
         let _ = app.update(Message::Undo);
         assert_eq!(app.design, before);
+    }
+
+    /// Written by the builder as it was before types and state shared one
+    /// language, and before roles reached fields.
+    #[test]
+    fn a_project_saved_before_the_schema_page_still_loads() {
+        use enum_builder::FieldType;
+
+        let app = saved_before_the_schema_page();
+        let types = &app.type_system;
+        let order = types.get_struct_by_name("Order").unwrap();
+        let status = types.enums.values().find(|def| def.name == "Status").unwrap();
+        let view = &app.views[&app.selected_view_id];
+
+        let state: Vec<_> = view
+            .custom_state
+            .iter()
+            .map(|field| (field.name.as_str(), field.field_type.clone()))
+            .collect();
+        assert_eq!(
+            state,
+            [
+                ("search", FieldType::String),
+                ("page_size", FieldType::Usize),
+                (
+                    "filter",
+                    FieldType::Option(Box::new(FieldType::CustomEnum(status.id)))
+                ),
+                ("orders", FieldType::Vec(Box::new(FieldType::CustomStruct(order.id)))),
+            ]
+        );
+
+        let card = &view.hierarchy.root().children[0].children[0].children[0];
+        let looks = view.hierarchy.looks();
+        let [plain, typed, table] = [1, 2, 7].map(|index| looks.look(&card.children[index]));
+
+        // What was set by hand stays, and so does everything nobody touched.
+        assert_eq!((typed.text_size, typed.padding), (20.0, iced::Padding::new(9.0)));
+        assert_eq!((plain.text_size, plain.padding), (16.0, iced::Padding::new(5.0)));
+        assert_eq!(table.padding, iced::Padding::from([6.0, 14.0]));
     }
 
     /// Everything a user set by hand in a project from before roles has to

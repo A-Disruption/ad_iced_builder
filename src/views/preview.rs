@@ -192,6 +192,20 @@ fn resolve_button_style(
     })
 }
 
+/// The style a widget is drawn in: its section's or its own, or the alternate
+/// one while its condition holds.
+fn style_in_use(
+    look: &crate::design_system::resolve::Look,
+    widget: &Widget,
+    current_view_id: Option<Uuid>,
+    all_views: &BTreeMap<Uuid, AppView>,
+) -> Option<String> {
+    should_use_alternate_style(widget, current_view_id, all_views)
+        .then(|| widget.properties.active_style_name.clone())
+        .flatten()
+        .or_else(|| look.style.clone())
+}
+
 fn resolve_checkbox_style(
     custom_themes: &CustomThemes,
     theme: &Theme,
@@ -2096,7 +2110,7 @@ fn build_text_editor_preview<'a>(
 }
 
 fn build_text_input_preview<'a>(
-    _hierarchy: &'a WidgetHierarchy,
+    hierarchy: &'a WidgetHierarchy,
     widget: &'a Widget,
     _theme: &'a Theme,
     custom_themes: &'a CustomThemes,
@@ -2106,6 +2120,8 @@ fn build_text_input_preview<'a>(
     _type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
+    let look = hierarchy.look(widget);
+    let moon = hierarchy.looks().moon();
 
     // Create text_input with placeholder and value
     let mut input = text_input(&props.text_input_placeholder, &props.text_input_value);
@@ -2129,13 +2145,13 @@ fn build_text_input_preview<'a>(
     }
 
     // Apply size (font size)
-    input = input.size(props.text_input_size);
+    input = input.size(look.text_size);
 
     // Apply internal padding
-    input = input.padding(props.text_input_padding);
+    input = input.padding(look.padding);
 
     // Apply layout properties
-    input = input.width(props.width);
+    input = input.width(look.width);
 
     // Apply font if not default
     if props.text_input_font != FontType::Default {
@@ -2152,15 +2168,22 @@ fn build_text_input_preview<'a>(
         input = input.align_x(props.text_input_alignment);
     }
 
-
-    let style = props
-        .custom_style_name
+    let style = look
+        .style
         .as_deref()
+        .filter(|_| moon.is_none())
         .and_then(|name| custom_style_definition(custom_themes, ThemePaneEnum::TextInput, name));
 
     if let Some(definition) = style.clone() {
         input =
             input.style(move |theme: &Theme, status| definition.to_text_input_style(theme, status));
+    }
+
+    if let Some(moon) = moon {
+        let name = look.style.clone();
+        input = input.style(move |_: &Theme, status| {
+            moonveil::text_input_style(moon, status, name.as_deref())
+        });
     }
 
     with_input_icon(
@@ -2176,7 +2199,7 @@ fn build_text_input_preview<'a>(
 }
 
 fn build_checkbox_preview<'a>(
-    _hierarchy: &'a WidgetHierarchy,
+    hierarchy: &'a WidgetHierarchy,
     widget: &'a Widget,
     _theme: &'a Theme,
     custom_themes: &'a CustomThemes,
@@ -2186,17 +2209,23 @@ fn build_checkbox_preview<'a>(
     _type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
+    let look = hierarchy.look(widget);
+    let moon = hierarchy.looks().moon();
     let mut cb = checkbox(props.checkbox_checked)
         .label(&props.checkbox_label)
         .size(props.checkbox_size)
         .spacing(props.checkbox_spacing)
+        .text_size(look.text_size)
         .width(props.width)
         .on_toggle(move |_| {
             Message::CheckboxToggled(widget.id, !props.checkbox_checked, current_view_id)
         });
 
-    if let Some(style_name) = selected_widget_style_name(widget, current_view_id, all_views) {
-        let style_name = style_name.to_string();
+    if let Some(moon) = moon {
+        cb = cb.style(move |_: &Theme, status| {
+            moonveil::checkbox_style(moon, status, look.style.as_deref())
+        });
+    } else if let Some(style_name) = style_in_use(&look, widget, current_view_id, all_views) {
         cb = cb.style(move |theme: &Theme, status| {
             resolve_checkbox_style(custom_themes, theme, status, &style_name)
                 .unwrap_or_else(|| checkbox::primary(theme, status))
@@ -2379,7 +2408,7 @@ fn build_toggler_preview<'a>(
 }
 
 fn build_pick_list_preview<'a>(
-    _hierarchy: &'a WidgetHierarchy,
+    hierarchy: &'a WidgetHierarchy,
     widget: &'a Widget,
     _theme: &'a Theme,
     custom_themes: &'a CustomThemes,
@@ -2389,6 +2418,8 @@ fn build_pick_list_preview<'a>(
     _type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
+    let look = hierarchy.look(widget);
+    let moon = hierarchy.looks().moon();
     let mut content = pick_list(
         props.picklist_selected.clone(),
         props.picklist_options.clone(),
@@ -2396,10 +2427,20 @@ fn build_pick_list_preview<'a>(
     )
     .on_select(move |selected| Message::PickListSelected(widget.id, selected, current_view_id))
     .placeholder(&props.picklist_placeholder)
-    .width(props.width);
+    .text_size(look.text_size)
+    .padding(look.padding)
+    .width(look.width);
 
-    if let Some(style_name) = selected_widget_style_name(widget, current_view_id, all_views) {
-        let style_name = style_name.to_string();
+    if let Some(moon) = moon {
+        return content
+            .style(move |_: &Theme, status| {
+                moonveil::pick_list_style(moon, status, look.style.as_deref())
+            })
+            .menu_style(move |_: &Theme| moonveil::menu_style(moon))
+            .boxed();
+    }
+
+    if let Some(style_name) = style_in_use(&look, widget, current_view_id, all_views) {
         content = content.style(move |theme: &Theme, status| {
             resolve_pick_list_style(custom_themes, theme, status, &style_name)
                 .unwrap_or_else(|| pick_list::default(theme, status))
@@ -2492,7 +2533,7 @@ fn build_space_preview<'a>(
 }
 
 fn build_rule_preview<'a>(
-    _hierarchy: &'a WidgetHierarchy,
+    hierarchy: &'a WidgetHierarchy,
     widget: &'a Widget,
     theme: &'a Theme,
     custom_themes: &'a CustomThemes,
@@ -2502,18 +2543,26 @@ fn build_rule_preview<'a>(
     _type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
+    let look = hierarchy.look(widget);
+    let moon = hierarchy.looks().moon();
     let mut r = match props.orientation {
-        Orientation::Horizontal => rule::horizontal(props.rule_thickness),
-        Orientation::Vertical => rule::vertical(props.rule_thickness),
+        Orientation::Horizontal => rule::horizontal(look.thickness),
+        Orientation::Vertical => rule::vertical(look.thickness),
     };
-    if let Some(style_name) = &props.custom_style_name {
-        if let Some(style_map) = custom_themes.styles().get(&ThemePaneEnum::Rule) {
-            if let Some(style_definition) = style_map.get(style_name) {
-                let style = style_definition.to_rule_style(theme);
-                r = r.style(move |_theme| style);
-            }
+
+    if let Some(moon) = moon {
+        r = r.style(move |_: &Theme| moonveil::rule_style(moon, look.style.as_deref()));
+    } else if let Some(style_name) = look.style.as_deref() {
+        if let Some(definition) =
+            custom_style_definition(custom_themes, ThemePaneEnum::Rule, style_name)
+        {
+            let style = definition.to_rule_style(theme);
+            r = r.style(move |_: &Theme| style);
+        } else if style_name == "Weak" {
+            r = r.style(rule::weak);
         }
     }
+
     r.boxed()
 }
 
@@ -4083,7 +4132,7 @@ fn build_pin_preview<'a>(
 /// there is nothing to store it in. What the preview is for is the *shape*:
 /// the header tree, the column widths, and where the frozen boundary falls.
 fn build_data_table_preview<'a>(
-    _hierarchy: &'a WidgetHierarchy,
+    hierarchy: &'a WidgetHierarchy,
     widget: &'a Widget,
     _theme: &'a Theme,
     _custom_themes: &'a CustomThemes,
@@ -4093,6 +4142,7 @@ fn build_data_table_preview<'a>(
     type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
+    let look = hierarchy.look(widget);
 
     let Some(struct_def) = props
         .data_table_referenced_struct
@@ -4140,12 +4190,9 @@ fn build_data_table_preview<'a>(
         })
         .collect();
 
-    let mut table = advanced_table::data_table(data_table_header(props))
+    let mut table = advanced_table::data_table(data_table_header(props, look.text_size))
         .spacing(props.data_table_spacing)
-        .padding(iced::Padding::from([
-            props.data_table_padding_y,
-            props.data_table_padding_x,
-        ]))
+        .padding(look.padding)
         .overflow(props.data_table_overflow.into())
         .min_row_height(props.data_table_min_row_height)
         .scrollbar_width(props.data_table_scrollbar_width)
@@ -4170,7 +4217,7 @@ fn build_data_table_preview<'a>(
     }
 
     for row in &sample {
-        table.push(row.iter().map(|cell| text(cell.clone()).boxed()));
+        table.push(row.iter().map(|cell| text(cell.clone()).size(look.text_size).boxed()));
     }
 
     container(table).boxed()
@@ -4183,6 +4230,7 @@ fn build_data_table_preview<'a>(
 /// so a run is just a stretch of equal group indices.
 fn data_table_header<'a>(
     props: &'a crate::data_structures::properties::properties::Properties,
+    text_size: f32,
 ) -> Vec<advanced_table::HeaderNode<'a, Message, Theme, iced::Renderer>> {
     let bold = props.data_table_bold_headers;
 
@@ -4191,13 +4239,14 @@ fn data_table_header<'a>(
 
         if bold {
             text(label)
+                .size(text_size)
                 .font(Font {
                     weight: font::Weight::Bold,
                     ..Font::DEFAULT
                 })
                 .boxed()
         } else {
-            text(label).boxed()
+            text(label).size(text_size).boxed()
         }
     };
 

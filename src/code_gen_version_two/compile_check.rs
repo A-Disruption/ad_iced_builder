@@ -50,6 +50,7 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("styled", styled_project()),
         ("flows", flows_project()),
         ("orders", orders_project()),
+        ("old_save", old_project()),
         ("roles_iced", roles_project(DesignSystem::Iced)),
         ("roles_moonveil", roles_project(DesignSystem::Moonveil)),
         ("hosted_moonveil", hosted_project()),
@@ -374,6 +375,13 @@ pub(crate) fn order_types() -> (TypeSystem, FieldType, FieldType) {
 }
 
 /// State and both tables over the order screen's types.
+/// A file from an older builder, through loading and out the other side.
+fn old_project() -> Files {
+    let app = crate::saved_before_the_schema_page();
+
+    generate(app.views, &app.type_system, &app.custom_styles)
+}
+
 fn orders_project() -> Files {
     let (types, order, status) = order_types();
     let FieldType::CustomStruct(order_id) = order else {
@@ -452,6 +460,22 @@ pub(crate) fn roles_view(design: &Design) -> AppView {
             widget.design.overrides.insert(Prop::PadY, Value::Px(9.0));
         });
         add(&mut view, labelled, WidgetType::Text);
+
+        // The fields a form is made of, and a line between.
+        let fields = add(&mut view, inner, WidgetType::Column);
+        add(&mut view, fields, WidgetType::TextInput);
+        let choice = add(&mut view, fields, WidgetType::PickList);
+        set(&mut view, choice, |widget| {
+            widget.properties.picklist_options = vec!["First".into(), "Second".into()];
+        });
+        let checked = add(&mut view, fields, WidgetType::Checkbox);
+        set(&mut view, checked, |widget| widget.properties.checkbox_checked = true);
+        add(&mut view, fields, WidgetType::Rule);
+        let icon = add(&mut view, fields, WidgetType::TextInput);
+        set(&mut view, icon, |widget| {
+            widget.properties.text_input_icon_enabled = true;
+            widget.design.overrides.insert(Prop::Width, Value::Px(200.0));
+        });
     }
 
     view.hierarchy.refresh_looks(design);
@@ -504,7 +528,7 @@ fn hosted_project() -> Files {
 }
 
 /// The size both sides are drawn at when they are compared.
-const PICTURE: [f32; 2] = [900.0, 1000.0];
+const PICTURE: [f32; 2] = [900.0, 1700.0];
 
 /// Draws the project the way the builder's preview does, to `path`.
 fn draw_preview(system: DesignSystem, path: &Path) {

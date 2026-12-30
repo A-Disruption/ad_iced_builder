@@ -138,6 +138,7 @@ pub enum Prop {
     Align,
     TextSize,
     Weight,
+    Thickness,
 }
 
 impl Prop {
@@ -164,6 +165,17 @@ impl Prop {
                 Self::TextSize,
                 Self::Width,
             ],
+            WidgetType::TextInput | WidgetType::PickList => vec![
+                style,
+                Self::PadY,
+                Self::PadX,
+                Self::TextSize,
+                Self::Width,
+            ],
+            WidgetType::Checkbox => vec![style, Self::TextSize],
+            WidgetType::Rule => vec![style, Self::Thickness],
+            // Drawn by a widget with one look of its own in both systems.
+            WidgetType::DataTable => vec![Self::PadY, Self::PadX, Self::TextSize],
             _ => Vec::new(),
         }
     }
@@ -189,6 +201,7 @@ impl fmt::Display for Prop {
             Self::Align => "Align children",
             Self::TextSize => "Text size",
             Self::Weight => "Weight",
+            Self::Thickness => "Thickness",
         })
     }
 }
@@ -219,11 +232,25 @@ pub enum RoleKey {
     ButtonPadX,
     ButtonTextSize,
     ButtonWidth,
+    InputStyle,
+    PickListStyle,
+    CheckboxStyle,
+    /// These four are shared, so that a form's fields line up. A checkbox has
+    /// a use for only the text size.
+    FieldPadY,
+    FieldPadX,
+    FieldTextSize,
+    FieldWidth,
+    RuleStyle,
+    RuleThickness,
+    CellPadY,
+    CellPadX,
+    CellTextSize,
 }
 
 impl RoleKey {
     /// Every line of a role, under the heading the Design page puts it in.
-    pub const SECTIONS: [(&'static str, &'static [Self]); 4] = [
+    pub const SECTIONS: [(&'static str, &'static [Self]); 7] = [
         (
             "The section",
             &[
@@ -253,11 +280,30 @@ impl RoleKey {
                 Self::ButtonWidth,
             ],
         ),
+        (
+            "Fields",
+            &[
+                Self::InputStyle,
+                Self::PickListStyle,
+                Self::CheckboxStyle,
+                Self::FieldPadY,
+                Self::FieldPadX,
+                Self::FieldTextSize,
+                Self::FieldWidth,
+            ],
+        ),
+        ("Dividers", &[Self::RuleStyle, Self::RuleThickness]),
+        (
+            "Data tables",
+            &[Self::CellPadY, Self::CellPadX, Self::CellTextSize],
+        ),
     ];
 
     /// The property this line decides, and the kind of widget it is on.
     pub fn target(self) -> (WidgetType, Prop) {
-        use WidgetType::{Button, Container, Row, Text};
+        use WidgetType::{
+            Button, Checkbox, Container, DataTable, PickList, Row, Rule, Text, TextInput,
+        };
 
         match self {
             Self::Surface => (Container, Prop::Style),
@@ -276,6 +322,18 @@ impl RoleKey {
             Self::ButtonPadX => (Button, Prop::PadX),
             Self::ButtonTextSize => (Button, Prop::TextSize),
             Self::ButtonWidth => (Button, Prop::Width),
+            Self::InputStyle => (TextInput, Prop::Style),
+            Self::PickListStyle => (PickList, Prop::Style),
+            Self::CheckboxStyle => (Checkbox, Prop::Style),
+            Self::FieldPadY => (TextInput, Prop::PadY),
+            Self::FieldPadX => (TextInput, Prop::PadX),
+            Self::FieldTextSize => (TextInput, Prop::TextSize),
+            Self::FieldWidth => (TextInput, Prop::Width),
+            Self::RuleStyle => (Rule, Prop::Style),
+            Self::RuleThickness => (Rule, Prop::Thickness),
+            Self::CellPadY => (DataTable, Prop::PadY),
+            Self::CellPadX => (DataTable, Prop::PadX),
+            Self::CellTextSize => (DataTable, Prop::TextSize),
         }
     }
 }
@@ -285,6 +343,9 @@ impl fmt::Display for RoleKey {
         match self {
             Self::MainButton => f.write_str("Main button"),
             Self::Button => f.write_str("Other buttons"),
+            Self::InputStyle => f.write_str("Text input"),
+            Self::PickListStyle => f.write_str("Pick list"),
+            Self::CheckboxStyle => f.write_str("Checkbox"),
             _ => self.target().1.fmt(f),
         }
     }
@@ -458,6 +519,7 @@ fn own_value(widget: &Widget, prop: Prop) -> Option<String> {
         Prop::Spacing => format!("{}", props.spacing),
         Prop::Align => format!("{:?}", props.align_items),
         Prop::TextSize => format!("{}", props.text_size),
+        Prop::Thickness => format!("{}", props.rule_thickness),
     })
 }
 
@@ -475,6 +537,50 @@ pub fn own_values(widget: &Widget) -> BTreeMap<Prop, String> {
 /// user, so it becomes an override: giving its section a role later must not
 /// throw it away.
 pub fn adopt(widget: &mut Widget) {
+    keep_own(widget);
+    widget.children.iter_mut().for_each(adopt);
+}
+
+/// Takes in a tree saved before roles reached fields, dividers and tables.
+///
+/// Moves the values that had a home of their own to where every widget keeps
+/// them, then does for these widgets what [`adopt`] does for a whole tree.
+pub fn upgrade(widget: &mut Widget) {
+    use iced::Padding;
+    use WidgetType::{Checkbox, DataTable, PickList, Rule, TextInput};
+
+    let kind = widget.widget_type;
+    let props = &mut widget.properties;
+    let size = props.old_text_input_size.take();
+    let padding = props.old_text_input_padding.take();
+    let cell_y = props.old_data_table_padding_y.take();
+    let cell_x = props.old_data_table_padding_x.take();
+
+    // Every widget was saved with it, whether it was a text input or not.
+    if let Some(size) = size {
+        match kind {
+            TextInput => {
+                props.text_size = size;
+                props.padding = Padding::new(padding.unwrap_or(5.0));
+            }
+            DataTable => {
+                props.padding =
+                    Padding::from([cell_y.unwrap_or(6.0), cell_x.unwrap_or(10.0)]);
+                props.padding_mode =
+                    crate::data_structures::types::type_implementations::PaddingMode::Symmetric;
+            }
+            _ => {}
+        }
+
+        if matches!(kind, TextInput | PickList | Checkbox | Rule | DataTable) {
+            keep_own(widget);
+        }
+    }
+
+    widget.children.iter_mut().for_each(upgrade);
+}
+
+fn keep_own(widget: &mut Widget) {
     let untouched = own_values(&Widget::new(widget.widget_type, widget.id));
 
     for (prop, value) in own_values(widget) {
@@ -482,6 +588,4 @@ pub fn adopt(widget: &mut Widget) {
             widget.design.overrides.insert(prop, Value::Own);
         }
     }
-
-    widget.children.iter_mut().for_each(adopt);
 }

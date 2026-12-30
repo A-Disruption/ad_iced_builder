@@ -122,8 +122,12 @@ pub struct Properties {
     // TextInput properties
     pub text_input_value: String,
     pub text_input_placeholder: String,
-    pub text_input_size: f32,
-    pub text_input_padding: f32,
+    /// Where a text input kept its size and padding before a section could
+    /// decide them. Read from old saves only; see [`Self::upgrade`].
+    #[serde(rename = "text_input_size", default, skip_serializing)]
+    pub old_text_input_size: Option<f32>,
+    #[serde(rename = "text_input_padding", default, skip_serializing)]
+    pub old_text_input_padding: Option<f32>,
     pub is_secure: bool,
     pub text_input_on_submit: bool,
     pub text_input_on_paste: bool,
@@ -570,10 +574,11 @@ pub struct Properties {
     pub data_table_groups: Vec<DataTableGroup>,
     #[serde(default)]
     pub data_table_spacing: f32,
-    #[serde(default = "default_data_table_padding_y")]
-    pub data_table_padding_y: f32,
-    #[serde(default = "default_data_table_padding_x")]
-    pub data_table_padding_x: f32,
+    /// The same, for a data table's cells.
+    #[serde(rename = "data_table_padding_y", default, skip_serializing)]
+    pub old_data_table_padding_y: Option<f32>,
+    #[serde(rename = "data_table_padding_x", default, skip_serializing)]
+    pub old_data_table_padding_x: Option<f32>,
     #[serde(default)]
     pub data_table_overflow: DataTableOverflow,
     /// Measures every row rather than a sample. Exact, and O(rows).
@@ -858,8 +863,8 @@ impl Default for Properties {
             text_content: "Sample Text".to_string(),
             text_input_value: String::new(),
             text_input_placeholder: "Enter text...".to_string(),
-            text_input_size: 16.0, // should be None
-            text_input_padding: 5.0,
+            old_text_input_size: None,
+            old_text_input_padding: None,
             is_secure: false,
             text_input_on_submit: false,
             text_input_on_paste: false,
@@ -1115,8 +1120,8 @@ impl Default for Properties {
             data_table_columns: Vec::new(),
             data_table_groups: Vec::new(),
             data_table_spacing: 0.0,
-            data_table_padding_y: default_data_table_padding_y(),
-            data_table_padding_x: default_data_table_padding_x(),
+            old_data_table_padding_y: None,
+            old_data_table_padding_x: None,
             data_table_overflow: DataTableOverflow::Scroll,
             data_table_measure_all: false,
             data_table_measure_sample: default_data_table_measure_sample(),
@@ -1596,6 +1601,9 @@ impl Properties {
             // A bounded height is what makes the body scroll under the sticky
             // header — the same rule `scrollable` follows.
             WidgetType::DataTable => {
+                // `DataTable::new`'s own.
+                props.padding_mode = PaddingMode::Symmetric;
+                props.padding = Padding::from([6.0, 10.0]);
                 props.width = Length::Fill;
                 props.height = Length::Fill;
             }
@@ -1670,6 +1678,9 @@ impl CommonProperties {
                     | WidgetType::Row
                     | WidgetType::Column
                     | WidgetType::Scrollable
+                    | WidgetType::TextInput
+                    | WidgetType::PickList
+                    | WidgetType::DataTable
             )
         });
 
@@ -1682,7 +1693,12 @@ impl CommonProperties {
         let has_text_properties = widgets.iter().all(|w| {
             matches!(
                 w.widget_type,
-                WidgetType::Text | WidgetType::Button | WidgetType::TextInput
+                WidgetType::Text
+                    | WidgetType::Button
+                    | WidgetType::TextInput
+                    | WidgetType::PickList
+                    | WidgetType::Checkbox
+                    | WidgetType::DataTable
             )
         });
 
@@ -1772,14 +1788,6 @@ fn default_menu_item_padding() -> Padding {
 
 // The `advanced-table` defaults, so codegen can leave out what the author did
 // not change. Keep these in step with `DataTable::new`.
-fn default_data_table_padding_y() -> f32 {
-    6.0
-}
-
-fn default_data_table_padding_x() -> f32 {
-    10.0
-}
-
 fn default_data_table_measure_sample() -> f32 {
     200.0
 }

@@ -43,6 +43,7 @@ impl WidgetHierarchy {
 
     /// Call after deserialization to recompute transient fields from the widget tree.
     pub fn post_load(&mut self) {
+        crate::design_system::upgrade(&mut self.root);
         self.next_id = self.max_id_recursive(&self.root) + 1;
         let root_id = self.root.id;
         self.selected_ids.clear();

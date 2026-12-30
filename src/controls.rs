@@ -864,16 +864,21 @@ pub fn text_input_controls<'a>(
 ) -> Element<'a, Message> {
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
+    let own = |prop| shows_own_control(h.looks(), widget, prop);
 
     let content = column![
-        named_style_picker(
-            custom_styles,
-            widget_id,
-            "Style",
-            props.custom_style_name.clone(),
-            ThemePaneEnum::TextInput,
-            PropertyChange::CustomStyle,
-        ),
+        if own(Prop::Style) {
+            named_style_picker(
+                custom_styles,
+                widget_id,
+                "Style",
+                props.custom_style_name.clone(),
+                ThemePaneEnum::TextInput,
+                PropertyChange::CustomStyle,
+            )
+        } else {
+            nothing()
+        },
         section(
             "Field",
             field_grid(vec![
@@ -886,12 +891,13 @@ pub fn text_input_controls<'a>(
                         PropertyChange::TextInputPlaceholder(v),
                     ),
                 ),
-                slider_field("Font size", 8.0..=32.0, props.text_input_size, move |v| {
-                    Message::PropertyChanged(widget_id, PropertyChange::TextInputSize(v))
-                }),
-                slider_field("Padding", 0.0..=30.0, props.text_input_padding, move |v| {
-                    Message::PropertyChanged(widget_id, PropertyChange::TextInputPadding(v))
-                }),
+                if own(Prop::TextSize) {
+                    slider_field("Font size", 8.0..=32.0, props.text_size, move |v| {
+                        Message::PropertyChanged(widget_id, PropertyChange::TextSize(v))
+                    })
+                } else {
+                    nothing()
+                },
                 pick_field(
                     "Font",
                     props.text_input_font,
@@ -1028,6 +1034,11 @@ pub fn text_input_controls<'a>(
                 ]
                 .spacing(SECTION_SPACING),
             )
+        },
+        if own(Prop::PadY) || own(Prop::PadX) {
+            padding_controls(props.padding, widget_id, props.padding_mode, theme)
+        } else {
+            nothing()
         },
         size_controls_scrollable_aware(
             props.width,
@@ -1202,25 +1213,42 @@ pub fn checkbox_controls<'a>(
 ) -> Element<'a, Message> {
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
+    let own = |prop| shows_own_control(h.looks(), widget, prop);
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Checkbox, true),
-        conditional_style_section(
-            widget_id,
-            props,
-            theme,
-            view_id,
-            h.root(),
-            views,
-            type_system
-        ),
+        if h.looks().moon().is_none() {
+            custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Checkbox, own(Prop::Style))
+        } else {
+            nothing()
+        },
+        // One of iced's styles or another, which is not a choice elsewhere.
+        if h.looks().moon().is_none() {
+            conditional_style_section(
+                widget_id,
+                props,
+                theme,
+                view_id,
+                h.root(),
+                views,
+                type_system,
+            )
+        } else {
+            nothing()
+        },
         section(
             "Checkbox",
             field_grid(vec![
                 text_field("Label", "Label", &props.checkbox_label, move |v| {
                     Message::PropertyChanged(widget_id, PropertyChange::CheckboxLabel(v))
                 }),
-                slider_field("Size", 12.0..=40.0, props.checkbox_size, move |v| {
+                if own(Prop::TextSize) {
+                    slider_field("Font size", 8.0..=32.0, props.text_size, move |v| {
+                        Message::PropertyChanged(widget_id, PropertyChange::TextSize(v))
+                    })
+                } else {
+                    nothing()
+                },
+                slider_field("Box size", 12.0..=40.0, props.checkbox_size, move |v| {
                     Message::PropertyChanged(widget_id, PropertyChange::CheckboxSize(v))
                 }),
                 slider_field("Label spacing", 0.0..=30.0, props.checkbox_spacing, move |v| {
@@ -1450,26 +1478,40 @@ pub fn picklist_controls<'a>(
 ) -> Element<'a, Message> {
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
+    let own = |prop| shows_own_control(h.looks(), widget, prop);
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Picklist, true),
-        conditional_style_section(
-            widget_id,
-            props,
-            theme,
-            view_id,
-            h.root(),
-            views,
-            type_system
-        ),
-        named_style_picker(
-            custom_styles,
-            widget_id,
-            "Menu Style",
-            props.menu_style_name.clone(),
-            ThemePaneEnum::Menu,
-            PropertyChange::MenuStyle,
-        ),
+        if h.looks().moon().is_none() {
+            custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Picklist, own(Prop::Style))
+        } else {
+            nothing()
+        },
+        // One of iced's styles or another, which is not a choice elsewhere.
+        if h.looks().moon().is_none() {
+            conditional_style_section(
+                widget_id,
+                props,
+                theme,
+                view_id,
+                h.root(),
+                views,
+                type_system,
+            )
+        } else {
+            nothing()
+        },
+        if h.looks().moon().is_none() {
+            named_style_picker(
+                custom_styles,
+                widget_id,
+                "Menu Style",
+                props.menu_style_name.clone(),
+                ThemePaneEnum::Menu,
+                PropertyChange::MenuStyle,
+            )
+        } else {
+            nothing()
+        },
         section(
             "Pick list",
             field_grid(vec![
@@ -1482,6 +1524,13 @@ pub fn picklist_controls<'a>(
                         PropertyChange::PickListPlaceholder(v),
                     ),
                 ),
+                if own(Prop::TextSize) {
+                    slider_field("Font size", 8.0..=32.0, props.text_size, move |v| {
+                        Message::PropertyChanged(widget_id, PropertyChange::TextSize(v))
+                    })
+                } else {
+                    nothing()
+                },
                 field(
                     "Default selection",
                     pick_list(
@@ -1564,6 +1613,11 @@ pub fn picklist_controls<'a>(
             event_name_row(theme, "on_select", "Fires when the user picks an option"),
         ]
         .spacing(SECTION_SPACING),
+        if own(Prop::PadY) || own(Prop::PadX) {
+            padding_controls(props.padding, widget_id, props.padding_mode, theme)
+        } else {
+            nothing()
+        },
         size_controls_scrollable_aware(
             props.width,
             move |l| Message::PropertyChanged(widget_id, PropertyChange::Width(l)),
@@ -1798,9 +1852,14 @@ pub fn rule_controls<'a>(
 ) -> Element<'a, Message> {
     let widget = h.get_widget_by_id(widget_id).unwrap();
     let p = &widget.properties;
+    let own = |prop| shows_own_control(h.looks(), widget, prop);
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, p, ThemePaneEnum::Rule, true),
+        if own(Prop::Style) {
+            custom_style_picker(custom_styles, widget_id, p, ThemePaneEnum::Rule, true)
+        } else {
+            nothing()
+        },
         section(
             "Rule",
             column![
@@ -1816,7 +1875,7 @@ pub fn rule_controls<'a>(
                     ),
                     // Half-pixel steps, so the shared whole-number readout of
                     // `slider_field` would not say enough.
-                    field(
+                    if !own(Prop::Thickness) { nothing() } else { field(
                         "Thickness",
                         row![
                             slider(0.5..=20.0, p.rule_thickness, move |v| {
@@ -1833,9 +1892,9 @@ pub fn rule_controls<'a>(
                         ]
                         .spacing(LABEL_SPACING)
                         .align_y(Alignment::Center),
-                    ),
+                    ) },
                 ]),
-                column![
+                if !own(Prop::Thickness) { nothing() } else { column![
                     text("Quick presets").size(LABEL_SIZE),
                     row([1.0_f32, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0]
                         .into_iter()
@@ -1852,7 +1911,8 @@ pub fn rule_controls<'a>(
                     .spacing(LABEL_SPACING)
                     .wrap(),
                 ]
-                .spacing(LABEL_SPACING),
+                .spacing(LABEL_SPACING)
+                .boxed() },
             ]
             .spacing(SECTION_SPACING),
         ),
@@ -4352,6 +4412,7 @@ pub fn data_table_controls<'a>(
 ) -> Element<'a, Message> {
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
+    let own = |prop| shows_own_control(h.looks(), widget, prop);
 
     let struct_names: Vec<String> = type_system
         .all_structs()
@@ -4443,12 +4504,13 @@ pub fn data_table_controls<'a>(
             float_field("Row spacing", props.data_table_spacing, move |value| {
                 Message::PropertyChanged(widget_id, PropertyChange::DataTableSpacing(value))
             }),
-            float_field("Cell padding X", props.data_table_padding_x, move |value| {
-                Message::PropertyChanged(widget_id, PropertyChange::DataTablePaddingX(value))
-            }),
-            float_field("Cell padding Y", props.data_table_padding_y, move |value| {
-                Message::PropertyChanged(widget_id, PropertyChange::DataTablePaddingY(value))
-            }),
+            if own(Prop::TextSize) {
+                slider_field("Font size", 8.0..=32.0, props.text_size, move |v| {
+                    Message::PropertyChanged(widget_id, PropertyChange::TextSize(v))
+                })
+            } else {
+                nothing()
+            },
             float_field(
                 "Min row height",
                 props.data_table_min_row_height,
@@ -4657,6 +4719,10 @@ pub fn data_table_controls<'a>(
         "Selection",
         column![field_grid(interaction), sorting_note].spacing(LABEL_SPACING),
     ));
+
+    if own(Prop::PadY) || own(Prop::PadX) {
+        sections.push(padding_controls(props.padding, widget_id, props.padding_mode, theme));
+    }
 
     sections.push(size_controls_scrollable_aware(
         props.width,
@@ -6576,6 +6642,11 @@ pub(crate) fn style_options_for_widget_type(
         | ThemePaneEnum::Radio
         | ThemePaneEnum::Toggler => {
             push_style_option(&mut style_options, "Default");
+        }
+        ThemePaneEnum::Rule => {
+            for name in ["Default", "Weak"] {
+                push_style_option(&mut style_options, name);
+            }
         }
         ThemePaneEnum::Progressbar => {
             for name in ["Primary", "Secondary", "Success", "Warning", "Danger"] {

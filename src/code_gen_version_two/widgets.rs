@@ -36,16 +36,21 @@ pub fn generate_widget_code(
     // On Moonveil, two themes share the tree: anything with no Moonveil look
     // of its own is drawn in an iced theme made from Moonveil's colors, and
     // whatever is inside it switches back.
-    let wants_host = !matches!(
-        widget.widget_type,
+    let wants_host = match widget.widget_type {
         WidgetType::Container
-            | WidgetType::Row
-            | WidgetType::Column
-            | WidgetType::Text
-            | WidgetType::Button
-            | WidgetType::Space
-            | WidgetType::ViewReference
-    );
+        | WidgetType::Row
+        | WidgetType::Column
+        | WidgetType::Text
+        | WidgetType::Button
+        | WidgetType::PickList
+        | WidgetType::Checkbox
+        | WidgetType::Rule
+        | WidgetType::Space
+        | WidgetType::ViewReference => false,
+        // The icon beside one is colored from iced's theme.
+        WidgetType::TextInput => widget.properties.text_input_icon_enabled,
+        _ => true,
+    };
     let is_hosted = b.hosted;
 
     if b.looks.moon().is_none() || wants_host == is_hosted {
@@ -475,26 +480,42 @@ fn generate_space(b: &mut CodeBuilder, widget: &Widget) {
 
 fn generate_rule(b: &mut CodeBuilder, widget: &Widget, custom_styles: &CustomThemes) {
     let props = &widget.properties;
+    let look = b.looks.look(widget);
 
     b.indent();
     match props.orientation {
         Orientation::Horizontal => b.push("rule::horizontal"),
         Orientation::Vertical => b.push("rule::vertical"),
     }
-    b.push(&format!("({})", props.rule_thickness));
+    b.push(&format!("({})", look.thickness));
 
-    if let Some(ref style_name) = props.custom_style_name {
-        let is_custom = custom_styles
-            .styles()
-            .get(&ThemePaneEnum::Rule)
-            .map(|m| m.contains_key(style_name.as_str()))
-            .unwrap_or(false);
-        if is_custom {
-            b.increase_indent();
+    b.increase_indent();
+
+    if !moon_class(b, widget, look.style.as_deref())
+        && let Some(style_name) = look.style.as_deref()
+    {
+        if has_custom_style(custom_styles, ThemePaneEnum::Rule, style_name) {
             b.add_style("styles::rule", &style_fn_name(style_name));
-            b.decrease_indent();
+        } else if style_name == "Weak" {
+            b.dot_method("style", "rule::weak");
         }
     }
+
+    b.decrease_indent();
+}
+
+/// Names Moonveil's own style for a widget. False while the project is not on
+/// Moonveil, where the caller has a style of iced's to write.
+fn moon_class(b: &mut CodeBuilder, widget: &Widget, style: Option<&str>) -> bool {
+    if b.looks.moon().is_none() {
+        return false;
+    }
+
+    if let Some(class) = moonveil::class_code(widget.widget_type, style) {
+        b.dot_method("class", &class);
+    }
+
+    true
 }
 
 fn has_custom_style(custom_styles: &CustomThemes, pane: ThemePaneEnum, style_name: &str) -> bool {
@@ -1118,6 +1139,7 @@ fn generate_checkbox(
         .get(&widget.id)
         .unwrap_or(&"widget".to_string())
         .clone();
+    let look = b.looks.look(widget);
     let has_custom_name = !widget.properties.widget_name.trim().is_empty();
 
     b.indent();
@@ -1143,20 +1165,28 @@ fn generate_checkbox(
     b.dot_method("on_toggle", &format!("Message::{}", toggle_variant));
 
     if widget.properties.checkbox_size != 16.0 {
-        b.add_size(widget.properties.checkbox_spacing);
+        b.add_size(widget.properties.checkbox_size);
     }
 
     if widget.properties.checkbox_spacing != 8.0 {
         b.add_spacing(widget.properties.checkbox_spacing);
     }
 
+    if look.text_size != 16.0 {
+        b.dot_method("text_size", &format!("{}", look.text_size));
+    }
+
     if widget.properties.width != Length::Shrink {
         b.add_width(widget.properties.width);
     }
 
-    let default_style = widget
-        .properties
-        .custom_style_name
+    if moon_class(b, widget, look.style.as_deref()) {
+        b.decrease_indent();
+        return;
+    }
+
+    let default_style = look
+        .style
         .as_deref()
         .and_then(|style_name| resolve_checkbox_style_fn(custom_styles, style_name));
     let alternate_style = widget
@@ -1506,6 +1536,7 @@ fn generate_picklist(
     use_self: bool,
 ) {
     let props = &widget.properties;
+    let look = b.looks.look(widget);
     let name = names
         .get(&widget.id)
         .unwrap_or(&"widget".to_string())
@@ -1557,11 +1588,15 @@ fn generate_picklist(
         b.add_placeholder(&props.picklist_placeholder);
     }
 
-    if !matches!(props.width, Length::Shrink) {
-        b.add_width(props.width);
+    if !matches!(look.width, Length::Shrink) {
+        b.add_width(look.width);
     }
 
-    if props.padding
+    if look.text_size != 16.0 {
+        b.dot_method("text_size", &format!("{}", look.text_size));
+    }
+
+    if look.padding
         != (Padding {
             top: 5.0,
             bottom: 5.0,
@@ -1569,11 +1604,15 @@ fn generate_picklist(
             left: 10.0,
         })
     {
-        b.add_padding(&props.padding, props.padding_mode);
+        b.add_padding(&look.padding, look.padding_mode);
     }
 
-    let default_style = props
-        .custom_style_name
+    if moon_class(b, widget, look.style.as_deref()) {
+        return;
+    }
+
+    let default_style = look
+        .style
         .as_deref()
         .and_then(|style_name| resolve_pick_list_style_fn(custom_styles, style_name));
     let alternate_style = props
@@ -1690,6 +1729,7 @@ fn generate_textinput(
     use_self: bool,
 ) {
     let props = &widget.properties;
+    let look = b.looks.look(widget);
     let name = names
         .get(&widget.id)
         .unwrap_or(&"widget".to_string())
@@ -1697,7 +1737,7 @@ fn generate_textinput(
     let has_custom_name = !widget.properties.widget_name.trim().is_empty();
 
     let icon = props.text_input_icon_enabled.then(|| {
-        let color_fn = input_icon_color_fn(custom_styles, props.custom_style_name.as_deref());
+        let color_fn = input_icon_color_fn(custom_styles, look.style.as_deref());
 
         input_icon_expr(
             &props.text_input_icon_family,
@@ -1710,6 +1750,13 @@ fn generate_textinput(
     match &icon {
         Some(icon) => open_input_icon_row(b, icon, props.text_input_icon_side),
         None => b.indent(),
+    }
+
+    // With an icon the pair is drawn in iced's theme, but the field itself is
+    // still Moonveil's.
+    let is_native = icon.is_some() && b.looks.moon().is_some();
+    if is_native {
+        b.push("crate::moonveil_theme::native(");
     }
 
     let value_arg = if use_self {
@@ -1742,12 +1789,9 @@ fn generate_textinput(
         b.add_font(props.text_input_font);
     }
 
-    b.add_size(props.text_input_size);
+    b.add_size(look.text_size);
 
-    b.add_padding(
-        &Padding::new(props.text_input_padding),
-        PaddingMode::Uniform,
-    );
+    b.add_padding(&look.padding, look.padding_mode);
 
     if props.text_input_line_height != LineHeight::default() {
         b.add_lineheight(&props.text_input_line_height);
@@ -1757,17 +1801,22 @@ fn generate_textinput(
         b.add_align_x(props.text_input_alignment.into());
     }
 
-    if !matches!(props.width, Length::Fill) {
-        b.add_width(props.width);
+    if !matches!(look.width, Length::Fill) {
+        b.add_width(look.width);
     }
 
-    if let Some(style_name) = props.custom_style_name.as_deref() {
-        if has_custom_style(custom_styles, ThemePaneEnum::TextInput, style_name) {
-            b.add_style("styles::text_input", &style_fn_name(style_name));
-        }
+    if !moon_class(b, widget, look.style.as_deref())
+        && let Some(style_name) = look.style.as_deref()
+        && has_custom_style(custom_styles, ThemePaneEnum::TextInput, style_name)
+    {
+        b.add_style("styles::text_input", &style_fn_name(style_name));
     }
 
     b.decrease_indent();
+
+    if is_native {
+        b.push(")");
+    }
 
     if let Some(icon) = &icon {
         close_input_icon_row(
@@ -4348,6 +4397,7 @@ fn generate_data_table(
     type_system: &TypeSystem,
 ) {
     let props = &widget.properties;
+    let look = b.looks.look(widget);
     let name = names
         .get(&widget.id)
         .unwrap_or(&"widget".to_string())
@@ -4403,7 +4453,7 @@ fn generate_data_table(
         b.newline();
         b.increase_indent();
 
-        generate_data_table_header(b, props);
+        generate_data_table_header(b, props, look.text_size);
 
         b.decrease_indent();
         b.indent();
@@ -4426,7 +4476,7 @@ fn generate_data_table(
         let last = props.data_table_columns.len() - 1;
 
         for (index, column) in props.data_table_columns.iter().enumerate() {
-            let cell = data_table_cell_expr(struct_def, &column.field);
+            let cell = data_table_cell_expr(struct_def, &column.field, look.text_size);
 
             b.indent();
             // The last arm is the catch-all: `column` is a `usize`, so a
@@ -4449,15 +4499,8 @@ fn generate_data_table(
         b.dot_method("spacing", &format!("{:.1}", props.data_table_spacing));
     }
 
-    let padding = Padding {
-        top: props.data_table_padding_y,
-        right: props.data_table_padding_x,
-        bottom: props.data_table_padding_y,
-        left: props.data_table_padding_x,
-    };
-
-    if props.data_table_padding_y != 6.0 || props.data_table_padding_x != 10.0 {
-        b.dot_method("padding", &format_padding(&padding));
+    if look.padding != Padding::from([6.0, 10.0]) {
+        b.dot_method("padding", &format_padding(&look.padding));
     }
 
     if props.data_table_overflow != DataTableOverflow::Scroll {
@@ -4604,7 +4647,7 @@ fn generate_data_table(
 ///
 /// Grouped columns are always adjacent — `Properties` keeps them that way when
 /// a column joins or moves — so a run is a stretch of equal group indices.
-fn generate_data_table_header(b: &mut CodeBuilder, props: &Properties) {
+fn generate_data_table_header(b: &mut CodeBuilder, props: &Properties, text_size: f32) {
     b.line("vec![");
     b.increase_indent();
 
@@ -4617,7 +4660,7 @@ fn generate_data_table_header(b: &mut CodeBuilder, props: &Properties) {
             b.indent();
             b.push(&format!(
                 "advanced_table::leaf({})",
-                data_table_header_expr(props, &data_table_column_label(column))
+                data_table_header_expr(props, &data_table_column_label(column), text_size)
             ));
             b.increase_indent();
             generate_data_table_leaf_calls(b, column);
@@ -4649,7 +4692,7 @@ fn generate_data_table_header(b: &mut CodeBuilder, props: &Properties) {
         b.indent();
         b.push(&format!(
             "advanced_table::group({}, vec![",
-            data_table_header_expr(props, &label)
+            data_table_header_expr(props, &label, text_size)
         ));
         b.newline();
         b.increase_indent();
@@ -4658,7 +4701,7 @@ fn generate_data_table_header(b: &mut CodeBuilder, props: &Properties) {
             b.indent();
             b.push(&format!(
                 "advanced_table::leaf({})",
-                data_table_header_expr(props, &data_table_column_label(column))
+                data_table_header_expr(props, &data_table_column_label(column), text_size)
             ));
             b.increase_indent();
             generate_data_table_leaf_calls(b, column);
@@ -4732,13 +4775,30 @@ fn generate_data_table_leaf_calls(b: &mut CodeBuilder, column: &DataTableColumn)
 }
 
 /// A header cell's content expression.
-fn data_table_header_expr(props: &Properties, label: &str) -> String {
+fn data_table_header_expr(props: &Properties, label: &str, text_size: f32) -> String {
+    format!(
+        "text(\"{}\"){}",
+        escape_string_literal(label),
+        data_table_header_calls(props, text_size)
+    )
+}
+
+/// What every header's text has set on it.
+fn data_table_header_calls(props: &Properties, text_size: f32) -> String {
+    let mut calls = text_size_call(text_size);
+
     if props.data_table_bold_headers {
-        format!(
-            "text(\"{label}\").font(Font {{ weight: font::Weight::Bold, ..Font::DEFAULT }})"
-        )
-    } else {
-        format!("text(\"{label}\")")
+        calls.push_str(".font(Font { weight: font::Weight::Bold, ..Font::DEFAULT })");
+    }
+
+    calls
+}
+
+/// Nothing for the size a text already is.
+fn text_size_call(text_size: f32) -> String {
+    match text_size {
+        16.0 => String::new(),
+        _ => format!(".size({text_size})"),
     }
 }
 
@@ -4758,11 +4818,13 @@ fn data_table_column_label(column: &DataTableColumn) -> String {
 fn data_table_cell_expr(
     struct_def: &crate::enum_builder::StructDef,
     field_name: &str,
+    text_size: f32,
 ) -> String {
     match struct_def.fields.iter().find(|field| field.name == field_name) {
         Some(field) => format!(
-            "text({}).boxed()",
-            field.field_type.shown_expr(&format!("row.{field_name}"))
+            "text({}){}.boxed()",
+            field.field_type.shown_expr(&format!("row.{field_name}")),
+            text_size_call(text_size)
         ),
         // The struct lost the field. Better an empty cell than a reference to
         // something that is not there.
@@ -4868,6 +4930,7 @@ pub fn generate_data_table_order_methods(
     type_system: &TypeSystem,
 ) {
     let props = &widget.properties;
+    let look = b.looks.look(widget);
     let name = names
         .get(&widget.id)
         .unwrap_or(&"widget".to_string())
@@ -4981,12 +5044,8 @@ pub fn generate_data_table_order_methods(
         b.decrease_indent();
         b.newline();
         b.line(&format!(
-            "let node = advanced_table::group({}, children);",
-            if props.data_table_bold_headers {
-                "text(HEADERS[group]).font(Font { weight: font::Weight::Bold, ..Font::DEFAULT })"
-            } else {
-                "text(HEADERS[group])"
-            }
+            "let node = advanced_table::group(text(HEADERS[group]){}, children);",
+            data_table_header_calls(props, look.text_size)
         ));
         b.line("nodes.push(if STICKY[group] { node.sticky() } else { node });");
         b.line("index = end;");
@@ -5027,7 +5086,7 @@ pub fn generate_data_table_order_methods(
         b.indent();
         b.push(&format!(
             "advanced_table::leaf({})",
-            data_table_header_expr(props, &data_table_column_label(column))
+            data_table_header_expr(props, &data_table_column_label(column), look.text_size)
         ));
         b.increase_indent();
         generate_data_table_leaf_calls(b, column);
@@ -5069,7 +5128,7 @@ pub fn generate_data_table_order_methods(
 
         b.line(&format!(
             "{pattern} => {},",
-            data_table_cell_expr(struct_def, &column.field)
+            data_table_cell_expr(struct_def, &column.field, look.text_size)
         ));
     }
 

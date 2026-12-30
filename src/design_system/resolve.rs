@@ -57,6 +57,8 @@ pub struct Look {
     pub align_items: Alignment,
     pub text_size: f32,
     pub weight: Weight,
+    /// A divider's.
+    pub thickness: f32,
 }
 
 impl Look {
@@ -82,6 +84,7 @@ impl Look {
             align_items: props.align_items,
             text_size: props.text_size,
             weight: Weight::Normal,
+            thickness: props.rule_thickness,
         }
     }
 
@@ -123,6 +126,7 @@ impl Look {
             (Prop::MaxWidth, _) => self.max_width = pixels.or(self.max_width),
             (Prop::Spacing, _) => self.spacing = pixels.unwrap_or(self.spacing),
             (Prop::TextSize, _) => self.text_size = pixels.unwrap_or(self.text_size),
+            (Prop::Thickness, _) => self.thickness = pixels.unwrap_or(self.thickness),
             _ => {}
         }
     }
@@ -150,6 +154,7 @@ impl Look {
             Prop::Spacing => props.spacing = self.spacing,
             Prop::Align => props.align_items = self.align_items,
             Prop::TextSize => props.text_size = self.text_size,
+            Prop::Thickness => props.rule_thickness = self.thickness,
         }
     }
 }
@@ -344,7 +349,7 @@ impl Looks {
                 }
                 WidgetType::Text => context.get(text_keys(prop, widget.design.lead)),
                 WidgetType::Button => context.get(button_keys(prop, widget.design.lead)),
-                _ => None,
+                kind => context.get(field_keys(kind, prop)),
             }
             .or_else(|| system_default(design.system, widget.widget_type, prop, &place));
 
@@ -497,6 +502,27 @@ fn button_keys(prop: Prop, is_main: bool) -> &'static [RoleKey] {
     }
 }
 
+/// Fields, dividers and tables.
+fn field_keys(kind: WidgetType, prop: Prop) -> &'static [RoleKey] {
+    use WidgetType::{Checkbox, DataTable, PickList, Rule, TextInput};
+
+    match (kind, prop) {
+        (TextInput, Prop::Style | Prop::MoonStyle) => &[RoleKey::InputStyle],
+        (PickList, Prop::Style | Prop::MoonStyle) => &[RoleKey::PickListStyle],
+        (Checkbox, Prop::Style | Prop::MoonStyle) => &[RoleKey::CheckboxStyle],
+        (Rule, Prop::Style | Prop::MoonStyle) => &[RoleKey::RuleStyle],
+        (Rule, Prop::Thickness) => &[RoleKey::RuleThickness],
+        (DataTable, Prop::PadY) => &[RoleKey::CellPadY],
+        (DataTable, Prop::PadX) => &[RoleKey::CellPadX],
+        (DataTable, Prop::TextSize) => &[RoleKey::CellTextSize],
+        (TextInput | PickList, Prop::PadY) => &[RoleKey::FieldPadY],
+        (TextInput | PickList, Prop::PadX) => &[RoleKey::FieldPadX],
+        (TextInput | PickList, Prop::Width) => &[RoleKey::FieldWidth],
+        (TextInput | PickList | Checkbox, Prop::TextSize) => &[RoleKey::FieldTextSize],
+        _ => &[],
+    }
+}
+
 /// What a widget is in this system when no section has a say.
 ///
 /// iced needs none: its defaults are what `Properties` start out as. Moonveil
@@ -514,9 +540,25 @@ fn system_default(
 
     let value = match (kind, prop) {
         (WidgetType::Button, Prop::MoonStyle) => Value::style("Primary"),
-        (WidgetType::Button, Prop::PadY) => Value::Space(SpaceStep::Xs),
-        (WidgetType::Button, Prop::PadX) => Value::Space(SpaceStep::Sm),
-        (WidgetType::Button, Prop::TextSize) => Value::Type(TypeStep::Body),
+        (
+            WidgetType::TextInput | WidgetType::PickList | WidgetType::Checkbox | WidgetType::Rule,
+            Prop::MoonStyle,
+        ) => Value::style("Standard"),
+        (WidgetType::Rule, Prop::Thickness) => Value::Px(1.0),
+        (WidgetType::Button | WidgetType::TextInput | WidgetType::PickList, Prop::PadY) => {
+            Value::Space(SpaceStep::Xs)
+        }
+        (WidgetType::Button | WidgetType::TextInput | WidgetType::PickList, Prop::PadX) => {
+            Value::Space(SpaceStep::Sm)
+        }
+        (
+            WidgetType::Button
+            | WidgetType::TextInput
+            | WidgetType::PickList
+            | WidgetType::Checkbox
+            | WidgetType::DataTable,
+            Prop::TextSize,
+        ) => Value::Type(TypeStep::Body),
         (WidgetType::Text, Prop::TextSize) if place.button.is_none() => {
             Value::Type(TypeStep::Body)
         }
@@ -584,6 +626,25 @@ mod tests {
         assert_eq!(tree.look(button).style.as_deref(), Some("Background"));
         // Moving it wrote nothing down.
         assert!(tree.widget(button).properties.custom_style_name.is_none());
+    }
+
+    #[test]
+    fn a_text_input_takes_the_look_of_the_section_it_is_moved_to() {
+        for system in DesignSystem::ALL {
+            let mut tree = Tree::new();
+            tree.design.system = system;
+            let column = tree.add(WidgetId(0), WidgetType::Column);
+            let (_, card) = tree.section(column, "card");
+            let (_, dialog) = tree.section(column, "dialog");
+            let input = tree.add(card, WidgetType::TextInput);
+
+            let in_card = tree.look(input);
+            tree.view.move_widget(input, dialog, 0).unwrap();
+            let in_dialog = tree.look(input);
+
+            assert!(in_card.padding.top < in_dialog.padding.top, "{system}");
+            assert!(in_card.text_size < in_dialog.text_size, "{system}");
+        }
     }
 
     #[test]

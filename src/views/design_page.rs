@@ -444,6 +444,7 @@ fn role_line<'a>(
             .unwrap_or(match prop {
                 Prop::Width | Prop::MaxWidth | Prop::Height => 320.0,
                 Prop::TextSize => 16.0,
+                Prop::Thickness => 1.0,
                 _ => 0.0,
             });
         options.push(choice(Some(Value::Px(pixels))));

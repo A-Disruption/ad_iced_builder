@@ -180,6 +180,18 @@ pub fn style_names(
         (DesignSystem::Iced, WidgetType::Button) => {
             style_options_for_widget_type(custom_styles, ThemePaneEnum::Button)
         }
+        (DesignSystem::Iced, WidgetType::TextInput) => {
+            style_options_for_widget_type(custom_styles, ThemePaneEnum::TextInput)
+        }
+        (DesignSystem::Iced, WidgetType::PickList) => {
+            style_options_for_widget_type(custom_styles, ThemePaneEnum::Picklist)
+        }
+        (DesignSystem::Iced, WidgetType::Checkbox) => {
+            style_options_for_widget_type(custom_styles, ThemePaneEnum::Checkbox)
+        }
+        (DesignSystem::Iced, WidgetType::Rule) => {
+            style_options_for_widget_type(custom_styles, ThemePaneEnum::Rule)
+        }
         (DesignSystem::Iced, WidgetType::Text) => names(&[
             "Default", "Primary", "Secondary", "Success", "Warning", "Danger",
         ]),
@@ -205,7 +217,7 @@ pub fn named_values(
         }
         Prop::TextSize => TypeStep::ALL.iter().copied().map(Value::Type).collect(),
         Prop::Width | Prop::Height => vec![Value::Fit, Value::Fill],
-        Prop::MaxWidth => Vec::new(),
+        Prop::MaxWidth | Prop::Thickness => Vec::new(),
         Prop::Weight => Weight::ALL.iter().copied().map(Value::Weight).collect(),
         Prop::Align => Across::ALL.iter().copied().map(Value::Across).collect(),
     }

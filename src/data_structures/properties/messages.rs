@@ -82,8 +82,6 @@ pub enum PropertyChange {
     // TextInput properties
     TextInputValue(String),
     TextInputPlaceholder(String),
-    TextInputSize(f32),
-    TextInputPadding(f32),
     IsSecure(bool),
     TextInputOnSubmit(bool),
     TextInputOnPaste(bool),
@@ -318,8 +316,6 @@ pub enum PropertyChange {
     /// same one again leaves the columns alone.
     DataTableStruct(Option<Uuid>),
     DataTableSpacing(f32),
-    DataTablePaddingX(f32),
-    DataTablePaddingY(f32),
     DataTableOverflowMode(DataTableOverflow),
     DataTableMeasureAll(bool),
     DataTableMeasureSample(f32),
@@ -647,8 +643,6 @@ pub fn apply_property_change(
         // TextInput properties
         PropertyChange::TextInputValue(value) => properties.text_input_value = value,
         PropertyChange::TextInputPlaceholder(value) => properties.text_input_placeholder = value,
-        PropertyChange::TextInputSize(value) => properties.text_input_size = value,
-        PropertyChange::TextInputPadding(value) => properties.text_input_padding = value,
         PropertyChange::IsSecure(value) => properties.is_secure = value,
         PropertyChange::TextInputOnSubmit(b) => properties.text_input_on_submit = b,
         PropertyChange::TextInputOnPaste(b) => properties.text_input_on_paste = b,
@@ -1215,8 +1209,6 @@ pub fn apply_property_change(
             properties.sync_data_table_columns(&fields);
         }
         PropertyChange::DataTableSpacing(v) => properties.data_table_spacing = v,
-        PropertyChange::DataTablePaddingX(v) => properties.data_table_padding_x = v,
-        PropertyChange::DataTablePaddingY(v) => properties.data_table_padding_y = v,
         PropertyChange::DataTableOverflowMode(v) => properties.data_table_overflow = v,
         PropertyChange::DataTableMeasureAll(v) => properties.data_table_measure_all = v,
         PropertyChange::DataTableMeasureSample(v) => properties.data_table_measure_sample = v,
