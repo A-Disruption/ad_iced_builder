@@ -71,6 +71,10 @@ pub struct ProjectData {
     /// [adopt](crate::design_system::adopt) its widgets.
     #[serde(default)]
     pub design: Option<Design>,
+
+    /// Where the tables are on the schema page.
+    #[serde(default)]
+    pub schema_layout: crate::schema::Layout,
 }
 
 fn default_format_version() -> u32 {
@@ -94,6 +98,7 @@ impl ProjectData {
             theme_name: "Dark".to_string(),
             window: None,
             design: None,
+            schema_layout: Default::default(),
         }
     }
 }
@@ -120,6 +125,7 @@ pub struct ProjectDataRef<'a> {
     pub theme_name: &'a str,
     pub window: Option<&'a WindowConfig>,
     pub design: &'a Design,
+    pub schema_layout: &'a crate::schema::Layout,
 }
 
 pub fn save_project(data: &ProjectData, path: &Path) -> Result<(), String> {

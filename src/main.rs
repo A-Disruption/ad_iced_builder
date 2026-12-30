@@ -128,6 +128,9 @@ struct AdUiBuilder {
     design: Design,
     /// What is typed on the Design page but not in the design yet.
     design_page: design_page::State,
+    schema_page: views::schema_page::State,
+    /// Where the tables are on the schema page.
+    schema_layout: schema::Layout,
     /// The iced theme the project is drawn in while it is on Moonveil.
     moon_host: Option<Theme>,
 
@@ -226,6 +229,7 @@ enum ViewMessage {
     Design(design_controls::Message),
     /// The project's design as a whole.
     DesignPage(design_page::Message),
+    SchemaPage(views::schema_page::Message),
     Preview(preview::Message),
     WindowSettings(settings_views::window_settings::Message),
     /// The action editor reported an edit.
@@ -274,6 +278,8 @@ impl AdUiBuilder {
             redo_stack: Vec::new(),
             design: Design::default(),
             design_page: Default::default(),
+            schema_page: Default::default(),
+            schema_layout: Default::default(),
             moon_host: None,
             panes: views::editor_panes::new_state(),
             #[cfg(feature = "action_editor")]
@@ -595,6 +601,23 @@ impl AdUiBuilder {
                             design_controls::update(msg, &mut view.hierarchy);
                         }
                         self.regenerate_code();
+                        return Task::none();
+                    }
+                    ViewMessage::SchemaPage(views::schema_page::Message::OpenWidget(view_id, widget)) => {
+                        if let Some(view) = self.views.get_mut(&view_id) {
+                            view.hierarchy.set_selected_ids([widget].into());
+                            self.selected_view_id = view_id;
+                            self.selected_view = navigation_bar::ViewSelection::Main;
+                            self.update_widget_preview_content();
+                        }
+                        return Task::none();
+                    }
+                    ViewMessage::SchemaPage(msg) => {
+                        self.unsaved_changes |= views::schema_page::update(
+                            &mut self.schema_page,
+                            &mut self.schema_layout,
+                            msg,
+                        );
                         return Task::none();
                     }
                     ViewMessage::DesignPage(msg) => {
@@ -1179,6 +1202,11 @@ impl AdUiBuilder {
         let view = match self.selected_view {
             navigation_bar::ViewSelection::Main => self.main_panes(),
             //             navigation_bar::ViewSelection::Code => {}
+            navigation_bar::ViewSelection::Schema => {
+                views::schema_page::view(&self.schema_page, &self.schema_layout)
+                    .map(|msg| Message::ViewMessages(ViewMessage::SchemaPage(msg)))
+                    .boxed()
+            }
             navigation_bar::ViewSelection::Design => {
                 design_page::view(&self.design_page, &self.design, &self.custom_styles)
                     .map(|msg| Message::ViewMessages(ViewMessage::DesignPage(msg)))
@@ -1435,7 +1463,14 @@ impl AdUiBuilder {
         generator.set_app_name(self.app_name.clone());
         generator.set_design(&self.design);
 
+        let widget_state = generator.widget_state();
         self.generated_files = generator.generate_project_structure(&self.custom_styles);
+        self.schema_page.refresh(
+            &self.type_system,
+            &self.views,
+            &widget_state,
+            &mut self.schema_layout,
+        );
         self.update_code_view_content();
         self.update_widget_preview_content();
     }
@@ -1831,6 +1866,7 @@ impl AdUiBuilder {
             theme_name: theme_key_str(&self.theme),
             window: self.generated_window_config(),
             design: &self.design,
+            schema_layout: &self.schema_layout,
         };
         save_project_ref(&data, path)
     }
@@ -1952,6 +1988,8 @@ impl AdUiBuilder {
             redo_stack: Vec::new(),
             design,
             design_page: Default::default(),
+            schema_page: Default::default(),
+            schema_layout: data.schema_layout,
             moon_host: None,
             panes: views::editor_panes::new_state(),
             #[cfg(feature = "action_editor")]
@@ -2159,6 +2197,61 @@ mod tests {
         assert_eq!(sizes(&app), before);
     }
 
+    /// How long a frame of the schema page takes with 60 tables on it. Run with
+    /// `--ignored --nocapture`.
+    #[test]
+    #[ignore = "measures, checks nothing"]
+    fn schema_page_speed() {
+        use enum_builder::FieldType;
+        let tables: usize = std::env::var("TABLES").map_or(60, |count| count.parse().unwrap());
+
+        let (mut app, _) = AdUiBuilder::new();
+        let mut made = Vec::new();
+        for index in 0..tables {
+            let id = app.type_system.add_struct(format!("Table{index}")).unwrap();
+            for field in 0..9_usize {
+                let field_type = match made.get((index * 7 + field * 3) % 61) {
+                    Some(other) if field % 4 == 0 => FieldType::Vec(Box::new(FieldType::CustomStruct(*other))),
+                    _ => FieldType::PRIMITIVES[field % FieldType::PRIMITIVES.len()].clone(),
+                };
+                app.type_system.add_struct_field(id, format!("field_{field}"), field_type).unwrap();
+            }
+            made.push(id);
+        }
+        app.regenerate_code();
+        println!("lines: {}", app.schema_page.lines());
+
+        let settings = iced::Settings {
+            fonts: icon::FONTS.iter().map(|font| (*font).into()).collect(),
+            ..Default::default()
+        };
+        let mut camera = |zoom: f32, label: &str| {
+            app.schema_layout.camera = Some(([0.0, 0.0], zoom));
+            let page = views::schema_page::view(&app.schema_page, &app.schema_layout).boxed();
+            let mut ui = iced_test::Simulator::with_size(settings.clone(), [1600.0, 1000.0], page);
+            let _ = ui.snapshot(&app.theme);
+            // Moving the camera is an event and a redraw of the same page.
+            let mut times: Vec<f32> = (0..15)
+                .map(|step| {
+                    let start = std::time::Instant::now();
+                    app.schema_layout.camera = Some(([-20.0 * step as f32, 0.0], zoom));
+                    let page: Element<'_, _> = views::schema_page::view(&app.schema_page, &app.schema_layout).boxed();
+                    drop(page);
+                    ui.point_at(iced::Point::new(800.0, 500.0 + step as f32));
+                    let _ = ui.simulate([iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
+                        delta: iced::mouse::ScrollDelta::Lines { x: 0.0, y: 0.1 },
+                    })]);
+                    let _ = ui.snapshot(&app.theme);
+                    start.elapsed().as_secs_f32() * 1000.0
+                })
+                .collect();
+            times.sort_by(f32::total_cmp);
+            println!("{label}: median {:.1} ms, worst {:.1} ms", times[7], times[14]);
+        };
+        let zoom = std::env::var("ZOOM").map_or(1.0, |zoom| zoom.parse().unwrap());
+        camera(zoom, &format!("{tables} tables at {zoom}"));
+    }
+
     /// Types are found by ID, but columns, conditions and flows go by name.
     #[test]
     fn a_new_name_reaches_everything_that_uses_the_old_one() {
@@ -2270,27 +2363,111 @@ mod tests {
         assert_eq!(app.generated_files["main.rs"], before);
     }
 
+    /// Saves a picture of `element` in the build folder's `pictures`.
+    fn shoot(name: &str, size: [f32; 2], element: Element<'_, Message>, app: &AdUiBuilder) {
+        let settings = iced::Settings {
+            fonts: icon::FONTS.iter().map(|font| (*font).into()).collect(),
+            ..Default::default()
+        };
+        let folder = code_gen_version_two::build_dir().join("pictures");
+        let _ = std::fs::remove_file(folder.join(format!("{name}-wgpu.png")));
+
+        iced_test::Simulator::with_size(settings, size, element)
+            .snapshot(&app.theme)
+            .expect("drawn")
+            .matches_image(folder.join(name))
+            .expect("saved");
+    }
+
+    /// A project with the order screen's types, and state of both kinds.
+    fn orders_app() -> AdUiBuilder {
+        use action_system::custom_state::CustomStateField;
+        use data_structures::types::types::WidgetType;
+        use enum_builder::FieldType;
+
+        let (mut app, _) = AdUiBuilder::new();
+        let (types, order, status) = code_gen_version_two::order_types();
+        app.type_system = types;
+        let view = app.views.get_mut(&app.selected_view_id).unwrap();
+        for (name, field_type) in [("orders", FieldType::Vec(Box::new(order))), ("filter", status)] {
+            let mut field = CustomStateField::new(name.to_string());
+            field.field_type = field_type;
+            view.custom_state.push(field);
+        }
+        let root = view.hierarchy.root().id;
+        let column = view.hierarchy.add_child(root, WidgetType::Column).unwrap();
+        for kind in [WidgetType::TextInput, WidgetType::Checkbox, WidgetType::DatePicker] {
+            view.hierarchy.add_child(column, kind).unwrap();
+        }
+        app.regenerate_code();
+        app
+    }
+
+    /// One picture of the schema page, named by `PICTURE`. The graph can only
+    /// be drawn by one simulator in a process, so each picture is its own run.
+    #[test]
+    #[ignore = "draws pictures to look at"]
+    fn schema_picture() {
+        use views::schema_page::Message as Page;
+
+        let name = std::env::var("PICTURE").unwrap_or_else(|_| "schema_page".to_string());
+        let mut app = orders_app();
+        let messages = match name.as_str() {
+            "schema_page" => vec![],
+            "schema_search" => vec![Page::Search("status".to_string()), Page::Go],
+            other => panic!("no picture called {other}"),
+        };
+        for msg in messages {
+            let _ = app.update(Message::ViewMessages(ViewMessage::SchemaPage(msg)));
+        }
+        let page = views::schema_page::view(&app.schema_page, &app.schema_layout)
+            .map(|msg| Message::ViewMessages(ViewMessage::SchemaPage(msg)))
+            .boxed();
+        shoot(&name, [1400.0, 900.0], page, &app);
+    }
+
+    #[test]
+    fn a_table_that_was_moved_stays_there() {
+        use views::schema_page::Message as Page;
+
+        let mut app = orders_app();
+        let id = schema::TableId::State(app.selected_view_id);
+        let _ = app.update(Message::ViewMessages(ViewMessage::SchemaPage(Page::Moved(
+            iced::Vector::new(-500.0, 40.0),
+            vec![id],
+        ))));
+        let layout = app.schema_layout.clone();
+
+        let json = serde_json::to_string(&layout).unwrap();
+        assert_eq!(serde_json::from_str::<schema::Layout>(&json).unwrap(), layout);
+
+        // A new table finds room, and moves nothing.
+        let _ = app.type_system.add_struct("Another".to_string());
+        app.regenerate_code();
+        app.type_system.remove(enum_builder::TypeId::Struct(
+            app.type_system.get_struct_by_name("Another").unwrap().id,
+        ));
+        app.regenerate_code();
+        for table in [id] {
+            assert_eq!(app.schema_layout.at(table), layout.at(table));
+        }
+
+        // A widget's state leads to the widget.
+        let widget = app.views[&app.selected_view_id].hierarchy.root().children[0].children[1].id;
+        app.selected_view = navigation_bar::ViewSelection::Schema;
+        let _ = app.update(Message::ViewMessages(ViewMessage::SchemaPage(Page::OpenWidget(
+            app.selected_view_id,
+            widget,
+        ))));
+        assert_eq!(app.selected_view, navigation_bar::ViewSelection::Main);
+        assert!(app.views[&app.selected_view_id].hierarchy.selected_ids().contains(&widget));
+    }
+
     /// Draws the editor and the preview to `pictures` in the build folder, to be looked at.
     /// `cargo test pictures -- --ignored`
     #[test]
     #[ignore = "draws pictures for a person to look at"]
     fn pictures() {
-        let folder = code_gen_version_two::build_dir().join("pictures");
-        let _ = std::fs::remove_dir_all(&folder);
-
-        let shoot = |name: &str, size: [f32; 2], element: Element<'_, Message>, app: &AdUiBuilder| {
-            let settings = iced::Settings {
-                fonts: icon::FONTS.iter().map(|font| (*font).into()).collect(),
-                ..Default::default()
-            };
-
-            iced_test::Simulator::with_size(settings, size, element)
-                .snapshot(&app.theme)
-                .expect("drawn")
-                .matches_image(folder.join(name))
-                .expect("saved");
-        };
-
         let (mut app, _) = AdUiBuilder::new();
         let view = code_gen_version_two::roles_view(&app.design);
         app.selected_view_id = view.id;

@@ -59,6 +59,8 @@ chrome_icons! {
     code => "code",
     /// Copy to clipboard.
     copy => "copy",
+    /// The project's data.
+    database => "database",
     /// New project.
     file_plus => "file-plus",
     /// Open a project.
@@ -67,6 +69,8 @@ chrome_icons! {
     house => "house",
     /// An explanatory tooltip.
     info => "info",
+    /// An enum.
+    list => "list",
     /// The theme and style editor.
     palette => "palette",
     /// Add.
@@ -81,6 +85,8 @@ chrome_icons! {
     save_all => "save-all",
     /// Settings.
     settings => "settings",
+    /// A struct.
+    table_2 => "table-2",
     /// Delete.
     trash_2 => "trash-2",
     /// The action editor.

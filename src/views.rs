@@ -10,6 +10,7 @@ pub mod full_code_view;
 pub mod inspector;
 pub mod navigation_bar;
 pub mod preview;
+pub mod schema_page;
 pub mod settings_views;
 pub mod struct_editor;
 pub mod theme_and_stylefn_builder;

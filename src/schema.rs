@@ -3,12 +3,13 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use uuid::Uuid;
 
 use crate::action_system::flow::{self, AppFlow};
 use crate::action_system::node_kinds::ActionValue;
-use crate::data_structures::types::types::{AppView, Widget};
+use crate::data_structures::types::types::{AppView, Widget, WidgetId};
 use crate::enum_builder::{FieldDef, FieldType, TypeId, TypeSystem};
 
 /// Everything that would be left pointing at nothing if this type went away.
@@ -314,6 +315,373 @@ impl Renamed {
                 .iter_mut()
                 .for_each(|item| self.in_variants(type_name, item)),
             _ => {}
+        }
+    }
+}
+
+// ─── Tables ──────────────────────────────────────────────────────────────────
+
+/// One table on the schema page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum TableId {
+    /// The state of a view.
+    State(Uuid),
+    Struct(Uuid),
+    Enum(Uuid),
+}
+
+impl From<TypeId> for TableId {
+    fn from(id: TypeId) -> Self {
+        match id {
+            TypeId::Enum(id) => Self::Enum(id),
+            TypeId::Struct(id) => Self::Struct(id),
+        }
+    }
+}
+
+impl TableId {
+    pub fn type_id(self) -> Option<TypeId> {
+        match self {
+            Self::State(_) => None,
+            Self::Struct(id) => Some(TypeId::Struct(id)),
+            Self::Enum(id) => Some(TypeId::Enum(id)),
+        }
+    }
+}
+
+/// One row of a table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RowId {
+    /// A struct's field, or one the user gave a view.
+    Field(Uuid),
+    Variant(Uuid),
+    /// Something a variant carries: the variant, then the field.
+    VariantField(Uuid, Uuid),
+    /// State a widget brings along, and which of its fields this is.
+    Widget(WidgetId, usize),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub id: RowId,
+    pub name: String,
+    /// The type as words, or as Rust for state a widget made.
+    pub type_label: String,
+    /// `None` for a variant, and for state that is not the user's to change.
+    pub field_type: Option<FieldType>,
+}
+
+impl Row {
+    /// The table this row points at.
+    pub fn target(&self) -> Option<TableId> {
+        self.field_type.as_ref()?.custom().map(TableId::from)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Table {
+    pub id: TableId,
+    pub name: String,
+    pub rows: Vec<Row>,
+}
+
+/// State a widget brings along: the widget, the field's name and its Rust type.
+pub type WidgetState = (WidgetId, String, String);
+
+/// Every table: the views' state in the order of the views, then structs and
+/// enums by name.
+pub fn tables(
+    types: &TypeSystem,
+    views: &BTreeMap<Uuid, AppView>,
+    widget_state: &BTreeMap<Uuid, Vec<WidgetState>>,
+) -> Vec<Table> {
+    let row = |id, name: &str, field_type: &FieldType| Row {
+        id,
+        name: name.to_string(),
+        type_label: field_type.label(types),
+        field_type: Some(field_type.clone()),
+    };
+
+    let mut ordered: Vec<&AppView> = views.values().collect();
+    ordered.sort_by_key(|view| (!view.is_main, view.order));
+
+    let state = ordered.into_iter().map(|view| {
+        let own = view
+            .custom_state
+            .iter()
+            .map(|field| row(RowId::Field(field.id), &field.name, &field.field_type));
+
+        let mut counts = BTreeMap::new();
+        let made = widget_state.get(&view.id).into_iter().flatten().map(|(widget, name, ty)| {
+            let count = counts.entry(widget.0).or_insert(0);
+            *count += 1;
+            Row {
+                id: RowId::Widget(*widget, *count - 1),
+                name: name.clone(),
+                type_label: ty.clone(),
+                field_type: None,
+            }
+        });
+
+        Table {
+            id: TableId::State(view.id),
+            name: view.name.clone(),
+            rows: own.chain(made).collect(),
+        }
+    });
+
+    let structs = types.all_structs().into_iter().map(|def| Table {
+        id: TableId::Struct(def.id),
+        name: def.name.clone(),
+        rows: def
+            .fields
+            .iter()
+            .map(|field| row(RowId::Field(field.id), &field.name, &field.field_type))
+            .collect(),
+    });
+
+    let enums = types.all_enums().into_iter().map(|def| Table {
+        id: TableId::Enum(def.id),
+        name: def.name.clone(),
+        rows: def
+            .variants
+            .iter()
+            .flat_map(|variant| {
+                let head = Row {
+                    id: RowId::Variant(variant.id),
+                    name: variant.name.clone(),
+                    type_label: String::new(),
+                    field_type: None,
+                };
+                let fields = variant.fields.iter().map(|field| {
+                    row(
+                        RowId::VariantField(variant.id, field.id),
+                        &field.name,
+                        &field.field_type,
+                    )
+                });
+                std::iter::once(head).chain(fields)
+            })
+            .collect(),
+    });
+
+    state.chain(structs).chain(enums).collect()
+}
+
+// ─── Layout ──────────────────────────────────────────────────────────────────
+
+/// Where the tables sit and where the camera is, saved with the project.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    placed: Vec<(TableId, [f32; 2])>,
+    /// Pan and zoom, or `None` to fit everything.
+    pub camera: Option<([f32; 2], f32)>,
+}
+
+impl Layout {
+    pub fn at(&self, id: TableId) -> Option<[f32; 2]> {
+        self.placed
+            .iter()
+            .find(|(placed, _)| *placed == id)
+            .map(|(_, at)| *at)
+    }
+
+    pub fn place(&mut self, id: TableId, at: [f32; 2]) {
+        match self.placed.iter_mut().find(|(placed, _)| *placed == id) {
+            Some((_, old)) => *old = at,
+            None => self.placed.push((id, at)),
+        }
+    }
+
+    /// Whether nothing has been put anywhere by hand.
+    pub fn is_automatic(&self) -> bool {
+        self.placed.is_empty()
+    }
+
+    /// Forgets where everything was put, so it all falls into place again.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Where every table goes: where it was put, or else where
+    /// [`arrange`] has it, moved down past whatever is in the way.
+    pub fn positions(&self, tables: &[Table], size: impl Fn(&Table) -> [f32; 2]) -> Vec<[f32; 2]> {
+        let arranged = arrange(tables, &size);
+        let mut taken: Vec<([f32; 2], [f32; 2])> = tables
+            .iter()
+            .filter_map(|table| Some((self.at(table.id)?, size(table))))
+            .collect();
+        let any_placed = !taken.is_empty();
+
+        tables
+            .iter()
+            .zip(arranged)
+            .map(|(table, mut at)| {
+                if let Some(at) = self.at(table.id) {
+                    return at;
+                }
+                let own = size(table);
+                while any_placed
+                    && let Some((other, theirs)) = taken.iter().find(|(other, theirs)| {
+                        at[0] < other[0] + theirs[0]
+                            && other[0] < at[0] + own[0]
+                            && at[1] < other[1] + theirs[1]
+                            && other[1] < at[1] + own[1]
+                    })
+                {
+                    at[1] = other[1] + theirs[1] + GAP[1];
+                }
+                taken.push((at, own));
+                at
+            })
+            .collect()
+    }
+}
+
+/// The space left between tables.
+const GAP: [f32; 2] = [90.0, 30.0];
+
+/// How tall a column gets before the rest goes beside it.
+const COLUMN_HEIGHT: f32 = 1400.0;
+
+/// Lays tables out in columns, so that lines run from left to right: state
+/// first, then what it uses, then what that uses.
+pub fn arrange(tables: &[Table], size: impl Fn(&Table) -> [f32; 2]) -> Vec<[f32; 2]> {
+    let index = |id: TableId| tables.iter().position(|table| table.id == id);
+    let targets: Vec<Vec<usize>> = tables
+        .iter()
+        .map(|table| {
+            table
+                .rows
+                .iter()
+                .filter_map(|row| row.target().and_then(index))
+                .collect()
+        })
+        .collect();
+
+    // Types can hold lists of each other in a circle, so a table is only ever
+    // pushed as far right as there are tables.
+    let mut layer: Vec<usize> = tables
+        .iter()
+        .map(|table| match table.id {
+            TableId::State(_) => 0,
+            _ => 1,
+        })
+        .collect();
+    let mut path = Vec::new();
+    for from in 0..tables.len() {
+        push_right(from, &targets, &mut layer, &mut path);
+    }
+
+    let mut at = vec![[0.0; 2]; tables.len()];
+    let mut x = 0.0;
+    for current in 0..=layer.iter().copied().max().unwrap_or(0) {
+        let mut members: Vec<usize> = (0..tables.len()).filter(|i| layer[*i] == current).collect();
+        // Beside whatever points at them, so lines cross less.
+        let height = |i: usize| {
+            let from: Vec<f32> = (0..tables.len())
+                .filter(|from| layer[*from] < current && targets[*from].contains(&i))
+                .map(|from| at[from][1])
+                .collect();
+            match from.len() {
+                0 => f32::MAX,
+                count => from.iter().sum::<f32>() / count as f32,
+            }
+        };
+        let heights: BTreeMap<usize, f32> = members.iter().map(|i| (*i, height(*i))).collect();
+        members.sort_by(|a, b| heights[a].total_cmp(&heights[b]));
+
+        let (mut y, mut width) = (0.0, 0.0_f32);
+        for member in members {
+            let own = size(&tables[member]);
+            if y > 0.0 && y + own[1] > COLUMN_HEIGHT {
+                x += width + GAP[0];
+                (y, width) = (0.0, 0.0);
+            }
+            at[member] = [x, y];
+            y += own[1] + GAP[1];
+            width = width.max(own[0]);
+        }
+        if width > 0.0 {
+            x += width + GAP[0];
+        }
+    }
+    at
+}
+
+fn push_right(from: usize, targets: &[Vec<usize>], layer: &mut [usize], path: &mut Vec<usize>) {
+    path.push(from);
+    for &to in &targets[from] {
+        if !path.contains(&to) && layer[to] <= layer[from] {
+            layer[to] = layer[from] + 1;
+            push_right(to, targets, layer, path);
+        }
+    }
+    path.pop();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn order_tables() -> Vec<Table> {
+        let (types, order, _) = crate::code_gen_version_two::order_types();
+        let mut view = AppView::with_id(Uuid::new_v4(), "Main".to_string(), 0);
+        let mut field = crate::action_system::CustomStateField::new("draft".to_string());
+        field.field_type = order;
+        view.custom_state.push(field);
+        let made = (WidgetId(4), "search_value".to_string(), "String".to_string());
+        let made = BTreeMap::from([(view.id, vec![made])]);
+
+        tables(&types, &BTreeMap::from([(view.id, view)]), &made)
+    }
+
+    fn size(table: &Table) -> [f32; 2] {
+        [300.0, 40.0 + 24.0 * table.rows.len() as f32]
+    }
+
+    #[test]
+    fn rows_point_at_the_types_they_use() {
+        let tables = order_tables();
+        let names: Vec<&str> = tables.iter().map(|table| table.name.as_str()).collect();
+        assert_eq!(names, ["Main", "Item", "Order", "Status"]);
+
+        let points_at = |table: usize| -> Vec<(&str, TableId)> {
+            tables[table]
+                .rows
+                .iter()
+                .filter_map(|row| Some((row.name.as_str(), row.target()?)))
+                .collect()
+        };
+        let (item, order, status) = (tables[1].id, tables[2].id, tables[3].id);
+        assert_eq!(points_at(0), [("draft", order)]);
+        assert_eq!(points_at(1), [("parts", item)]);
+        assert_eq!(points_at(2), [("status", status), ("items", item)]);
+        assert_eq!(points_at(3), [("receipt", item)]);
+        assert_eq!(tables[0].rows[1].id, RowId::Widget(WidgetId(4), 0));
+    }
+
+    #[test]
+    fn lines_run_from_left_to_right_and_nothing_overlaps() {
+        let tables = order_tables();
+        let at = arrange(&tables, size);
+        let [main, item, order, status] = [0, 1, 2, 3].map(|i| at[i][0]);
+        assert!(main < order && order < status && status < item, "{at:?}");
+
+        // One put by hand stays; the others make way for it.
+        let mut layout = Layout::default();
+        layout.place(tables[1].id, at[2]);
+        let at = layout.positions(&tables, size);
+        assert_eq!(at[1], layout.at(tables[1].id).unwrap());
+        for a in 0..at.len() {
+            for b in 0..a {
+                let (sa, sb) = (size(&tables[a]), size(&tables[b]));
+                let apart = (0..2).any(|axis| {
+                    at[a][axis] >= at[b][axis] + sb[axis] || at[b][axis] >= at[a][axis] + sa[axis]
+                });
+                assert!(apart, "{} and {}", tables[a].name, tables[b].name);
+            }
         }
     }
 }

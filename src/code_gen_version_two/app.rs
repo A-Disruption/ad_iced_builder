@@ -545,6 +545,37 @@ fn generate_state_fields(
     type_system: &TypeSystem,
     view_refs: &[ViewRefInfo],
 ) {
+    generate_own_state_fields(b, widget, names, type_system, view_refs);
+    for child in &widget.children {
+        generate_state_fields(b, child, names, type_system, view_refs);
+    }
+}
+
+/// The state one widget brings along, as the name and type of each field.
+pub(super) fn widget_state_fields(
+    widget: &Widget,
+    names: &HashMap<WidgetId, String>,
+    type_system: &TypeSystem,
+    view_refs: &[ViewRefInfo],
+) -> Vec<(String, String)> {
+    let mut b = CodeBuilder::new();
+    generate_own_state_fields(&mut b, widget, names, type_system, view_refs);
+    b.build()
+        .lines()
+        .filter_map(|line| {
+            let (name, ty) = line.trim().trim_end_matches(',').split_once(": ")?;
+            Some((name.trim_start_matches("pub ").to_string(), ty.to_string()))
+        })
+        .collect()
+}
+
+fn generate_own_state_fields(
+    b: &mut CodeBuilder,
+    widget: &Widget,
+    names: &HashMap<WidgetId, String>,
+    type_system: &TypeSystem,
+    view_refs: &[ViewRefInfo],
+) {
     let name = names
         .get(&widget.id)
         .unwrap_or(&"widget".to_string())
@@ -706,10 +737,6 @@ fn generate_state_fields(
             }
         }
         _ => {}
-    }
-
-    for child in &widget.children {
-        generate_state_fields(b, child, names, type_system, view_refs);
     }
 }
 

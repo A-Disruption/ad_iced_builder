@@ -306,13 +306,7 @@ impl<'a> CodeGeneratorV2<'a> {
             std::collections::HashMap<WidgetId, String>,
         > = std::collections::HashMap::new();
         for view_entry in views.values() {
-            self.prepare_for_view(&view_entry.hierarchy);
-            for (wid_u64, override_name) in &view_entry.widget_state_names {
-                let wid = WidgetId(*wid_u64 as usize);
-                if self.widget_names.contains_key(&wid) {
-                    self.widget_names.insert(wid, override_name.clone());
-                }
-            }
+            self.name_widgets(view_entry);
             all_view_widget_names.insert(view_entry.id, self.widget_names.clone());
         }
 
@@ -442,6 +436,39 @@ impl<'a> CodeGeneratorV2<'a> {
     }
 
     /// Reset internal counters and set current hierarchy context.
+    /// The names a view's widgets go by, with the user's own over them.
+    fn name_widgets(&mut self, view: &'a AppView) {
+        self.prepare_for_view(&view.hierarchy);
+        for (wid_u64, override_name) in &view.widget_state_names {
+            let wid = WidgetId(*wid_u64 as usize);
+            if self.widget_names.contains_key(&wid) {
+                self.widget_names.insert(wid, override_name.clone());
+            }
+        }
+    }
+
+    /// The state each view's widgets bring along, in the order of the tree.
+    pub fn widget_state(&mut self) -> BTreeMap<Uuid, Vec<crate::schema::WidgetState>> {
+        let mut state = BTreeMap::new();
+        let Some(views) = self.views else {
+            return state;
+        };
+        for view in views.values() {
+            self.name_widgets(view);
+            let refs = events::collect_view_refs(view.hierarchy.root(), views);
+            let mut fields = Vec::new();
+            crate::schema::each_widget(view.hierarchy.root(), &mut |widget| {
+                fields.extend(
+                    app::widget_state_fields(widget, &self.widget_names, self.type_system, &refs)
+                        .into_iter()
+                        .map(|(name, ty)| (widget.id, name, ty)),
+                );
+            });
+            state.insert(view.id, fields);
+        }
+        state
+    }
+
     fn prepare_for_view(&mut self, hierarchy: &'a WidgetHierarchy) {
         self.current_hierarchy = Some(hierarchy);
         self.widget_counts.clear();
