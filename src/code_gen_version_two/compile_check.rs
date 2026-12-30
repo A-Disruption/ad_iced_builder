@@ -48,6 +48,7 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("native_frame", fixtures::generate_project(true)),
         ("gallery", gallery_project()),
         ("styled", styled_project()),
+        ("names", names_project()),
         ("flows", flows_project()),
         ("orders", orders_project()),
         ("old_save", old_project()),
@@ -296,6 +297,34 @@ fn styled_project() -> Files {
         BTreeMap::from([(view_id, view)]),
         &TypeSystem::new(),
         &styles,
+    )
+}
+
+/// Widgets of different kinds that share a name, and a name that looks like a
+/// numbered one.
+fn names_project() -> Files {
+    let view_id = uuid::Uuid::new_v4();
+    let mut view = AppView::with_id(view_id, "Main View".to_string(), 0);
+    let root = view.hierarchy.root().id;
+    let column = add(&mut view, root, WidgetType::Column);
+    for (kind, name) in [
+        (WidgetType::Text, "Status"),
+        (WidgetType::TextInput, "Status"),
+        (WidgetType::PickList, "Status"),
+        (WidgetType::Checkbox, "Status"),
+        (WidgetType::Button, "Status"),
+        (WidgetType::Button, "Status 2"),
+        (WidgetType::Button, ""),
+        (WidgetType::Button, "Button"),
+    ] {
+        let id = add(&mut view, column, kind);
+        view.hierarchy.get_widget_by_id_mut(id).unwrap().properties.widget_name = name.to_string();
+    }
+
+    generate(
+        BTreeMap::from([(view_id, view)]),
+        &TypeSystem::new(),
+        &CustomThemes::new(&iced::Theme::Dark),
     )
 }
 

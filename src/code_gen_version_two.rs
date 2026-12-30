@@ -1,5 +1,5 @@
 use iced::{Theme, window};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::action_system::semantic::build_view_reference_index;
@@ -42,7 +42,6 @@ pub struct CodeGeneratorV2<'a> {
     current_hierarchy: Option<&'a WidgetHierarchy>,
     flows: &'a [crate::action_system::flow::AppFlow],
     app_name: String,
-    widget_counts: HashMap<String, usize>,
     widget_names: HashMap<WidgetId, String>,
     type_system: &'a TypeSystem,
     theme: &'a Theme,
@@ -62,7 +61,6 @@ impl<'a> CodeGeneratorV2<'a> {
             current_hierarchy: None,
             flows,
             app_name: "App".to_string(),
-            widget_counts: HashMap::new(),
             widget_names: HashMap::new(),
             type_system,
             theme,
@@ -81,13 +79,12 @@ impl<'a> CodeGeneratorV2<'a> {
             current_hierarchy: Some(hierarchy),
             flows: &[],
             app_name: "App".to_string(),
-            widget_counts: HashMap::new(),
             widget_names: HashMap::new(),
             type_system,
             theme,
             design: None,
         };
-        generator.collect_widget_names(hierarchy.root());
+        generator.widget_names = unique_names(hierarchy.root(), &HashMap::new());
         generator
     }
 
@@ -126,7 +123,7 @@ impl<'a> CodeGeneratorV2<'a> {
         };
 
         if self.widget_names.is_empty() {
-            self.collect_widget_names(hierarchy.root());
+            self.widget_names = unique_names(hierarchy.root(), &HashMap::new());
         }
 
         let mut b = CodeBuilder::new();
@@ -312,7 +309,7 @@ impl<'a> CodeGeneratorV2<'a> {
 
         // 6. Iterate through all views
         for view_entry in views.values() {
-            self.prepare_for_view(&view_entry.hierarchy);
+            self.name_widgets(view_entry);
 
             let file_name = if view_entry.is_main {
                 "main.rs".to_string()
@@ -435,16 +432,10 @@ impl<'a> CodeGeneratorV2<'a> {
         }
     }
 
-    /// Reset internal counters and set current hierarchy context.
-    /// The names a view's widgets go by, with the user's own over them.
+    /// Moves on to a view, and names its widgets.
     fn name_widgets(&mut self, view: &'a AppView) {
-        self.prepare_for_view(&view.hierarchy);
-        for (wid_u64, override_name) in &view.widget_state_names {
-            let wid = WidgetId(*wid_u64 as usize);
-            if self.widget_names.contains_key(&wid) {
-                self.widget_names.insert(wid, override_name.clone());
-            }
-        }
+        self.current_hierarchy = Some(&view.hierarchy);
+        self.widget_names = unique_names(view.hierarchy.root(), &view.widget_state_names);
     }
 
     /// The state each view's widgets bring along, in the order of the tree.
@@ -469,13 +460,6 @@ impl<'a> CodeGeneratorV2<'a> {
         state
     }
 
-    fn prepare_for_view(&mut self, hierarchy: &'a WidgetHierarchy) {
-        self.current_hierarchy = Some(hierarchy);
-        self.widget_counts.clear();
-        self.widget_names.clear();
-        self.collect_widget_names(hierarchy.root());
-    }
-
     fn generate_single_view_content(
         &mut self,
         view_entry: &AppView,
@@ -492,14 +476,6 @@ impl<'a> CodeGeneratorV2<'a> {
             std::collections::HashMap<WidgetId, String>,
         >,
     ) -> String {
-        // Apply widget_state_names overrides: user-renamed auto-state widget fields.
-        for (wid_u64, override_name) in &view_entry.widget_state_names {
-            let wid = WidgetId(*wid_u64 as usize);
-            if self.widget_names.contains_key(&wid) {
-                self.widget_names.insert(wid, override_name.clone());
-            }
-        }
-
         let mut b = CodeBuilder::new();
         b.theme_code = app::theme_code(self.theme);
         b.looks = view_entry.hierarchy.looks().clone();
@@ -754,55 +730,79 @@ impl<'a> CodeGeneratorV2<'a> {
 
         b.build()
     }
+}
 
-    fn collect_widget_names(&mut self, widget: &Widget) {
-        let derp: String;
-        let base_name = if !widget.properties.widget_name.trim().is_empty() {
-            sanitize_name(&widget.properties.widget_name)
-        } else {
-            match widget.widget_type {
-                WidgetType::Button => "button",
-                WidgetType::Text => "text",
-                WidgetType::TextEditor => "text_editor",
-                WidgetType::TextInput => "text_input",
-                WidgetType::Checkbox => "checkbox",
-                WidgetType::Radio => "radio",
-                WidgetType::Slider => "slider",
-                WidgetType::VerticalSlider => "vertical_slider",
-                WidgetType::Split => "split",
-                WidgetType::Float => "float",
-                WidgetType::Responsive => "responsive",
-                WidgetType::Sensor => "sensor",
-                WidgetType::ProgressBar => "progress_bar",
-                WidgetType::Toggler => "toggler",
-                WidgetType::PickList => "pick_list",
-                WidgetType::DatePicker => "date_picker",
-                // The fallback lowercases the variant name, which would make
-                // this one `datatable`.
-                WidgetType::DataTable => "data_table",
-                _ => {
-                    derp = format!("{:?}", widget.widget_type).to_lowercase();
-                    &derp
-                }
-            }
-            .to_string()
-        };
+/// What each widget of a view is called in the code. Fields and messages are
+/// built from these, so no two may be the same.
+///
+/// A name the user gave is kept as it is unless another widget has it too.
+/// Only then, and for widgets without a name, is a number added.
+fn unique_names(root: &Widget, renamed: &HashMap<u64, String>) -> HashMap<WidgetId, String> {
+    fn given<'w>(widget: &'w Widget, renamed: &'w HashMap<u64, String>) -> Option<&'w str> {
+        let name = renamed
+            .get(&(widget.id.0 as u64))
+            .unwrap_or(&widget.properties.widget_name)
+            .trim();
+        (!name.is_empty()).then_some(name)
+    }
 
-        let type_key = format!("{:?}", widget.widget_type).to_lowercase();
-        let count = self.widget_counts.entry(type_key).or_insert(0);
-        *count += 1;
+    // `a_b` and `ab` are different fields but can be the same message.
+    fn claim(taken: &mut HashSet<String>, name: &str) -> bool {
+        taken.insert(name.replace('_', "").to_lowercase())
+    }
 
-        let final_name = if *count > 1 {
-            format!("{}_{}", base_name, count)
-        } else {
-            base_name
-        };
+    let mut widgets = Vec::new();
+    crate::schema::each_widget(root, &mut |widget| widgets.push(widget));
+    // These leave no name in the code, so a label called "Status" must not
+    // take it from the list beside it.
+    widgets.sort_by_key(|widget| {
+        matches!(
+            widget.widget_type,
+            WidgetType::Text
+                | WidgetType::Container
+                | WidgetType::Row
+                | WidgetType::Column
+                | WidgetType::Rule
+                | WidgetType::Space
+        )
+    });
 
-        self.widget_names.insert(widget.id, final_name);
-
-        for child in &widget.children {
-            self.collect_widget_names(child);
+    let mut names = HashMap::new();
+    let mut taken = HashSet::new();
+    for widget in &widgets {
+        if let Some(name) = given(widget, renamed).map(sanitize_name)
+            && claim(&mut taken, &name)
+        {
+            names.insert(widget.id, name);
         }
+    }
+    for widget in widgets {
+        if names.contains_key(&widget.id) {
+            continue;
+        }
+        let base = given(widget, renamed)
+            .map(sanitize_name)
+            .unwrap_or_else(|| default_name(widget.widget_type));
+        let name = std::iter::once(base.clone())
+            .chain((2..).map(|number| format!("{base}_{number}")))
+            .find(|name| claim(&mut taken, name))
+            .expect("there is always another number");
+        names.insert(widget.id, name);
+    }
+    names
+}
+
+/// What a widget is called when the user has not named it.
+fn default_name(kind: WidgetType) -> String {
+    match kind {
+        WidgetType::TextEditor => "text_editor".to_string(),
+        WidgetType::TextInput => "text_input".to_string(),
+        WidgetType::VerticalSlider => "vertical_slider".to_string(),
+        WidgetType::ProgressBar => "progress_bar".to_string(),
+        WidgetType::PickList => "pick_list".to_string(),
+        WidgetType::DatePicker => "date_picker".to_string(),
+        WidgetType::DataTable => "data_table".to_string(),
+        kind => format!("{kind:?}").to_lowercase(),
     }
 }
 
@@ -813,13 +813,63 @@ pub(crate) use compile_check::{build_dir, order_types, roles_view};
 
 #[cfg(test)]
 mod tests {
-    use super::{generate_icons_toml, generated_view_type_name, icon_fn_name, icon_features};
+    use super::*;
 
     fn icons(entries: &[(&str, &str)]) -> std::collections::BTreeSet<(String, String)> {
         entries
             .iter()
             .map(|(family, name)| (family.to_string(), name.to_string()))
             .collect()
+    }
+
+    /// The names of widgets added to an empty view in this order.
+    fn names(widgets: &[(WidgetType, &str)]) -> Vec<String> {
+        let mut view = AppView::with_id(uuid::Uuid::new_v4(), "Main View".to_string(), 0);
+        let root = view.hierarchy.root().id;
+        let column = compile_check::add(&mut view, root, WidgetType::Column);
+        let ids: Vec<_> = widgets
+            .iter()
+            .map(|(kind, name)| {
+                let id = compile_check::add(&mut view, column, *kind);
+                view.hierarchy
+                    .get_widget_by_id_mut(id)
+                    .unwrap()
+                    .properties
+                    .widget_name = name.to_string();
+                id
+            })
+            .collect();
+        let names = unique_names(view.hierarchy.root(), &HashMap::new());
+        ids.iter().map(|id| names[id].clone()).collect()
+    }
+
+    #[test]
+    fn a_name_is_only_numbered_when_another_widget_has_it() {
+        use WidgetType::{Button, PickList, Text, TextInput};
+
+        assert_eq!(
+            names(&[(TextInput, "Id"), (TextInput, "Customer"), (Button, "Save")]),
+            ["id", "customer", "save"]
+        );
+        // Two kinds of widget still share one set of messages.
+        assert_eq!(
+            names(&[(Text, "Status"), (TextInput, "Status"), (PickList, "Status")]),
+            ["status_3", "status", "status_2"]
+        );
+        // `OrderId` would be the message of both.
+        assert_eq!(
+            names(&[(TextInput, "order_id"), (TextInput, "orderid")]),
+            ["order_id", "orderid_2"]
+        );
+        // A number the user chose is theirs.
+        assert_eq!(
+            names(&[(Button, "a"), (Button, "a"), (Button, "a_2")]),
+            ["a", "a_3", "a_2"]
+        );
+        assert_eq!(
+            names(&[(Button, ""), (Button, "Save"), (Button, ""), (Button, "Button")]),
+            ["button_2", "save", "button_3", "button"]
+        );
     }
 
     #[test]

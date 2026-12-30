@@ -83,7 +83,7 @@ fn widget_types(widget: &Widget) -> Vec<TypeId> {
         .collect()
 }
 
-pub fn each_widget(widget: &Widget, visit: &mut impl FnMut(&Widget)) {
+pub fn each_widget<'w>(widget: &'w Widget, visit: &mut impl FnMut(&'w Widget)) {
     visit(widget);
     for child in &widget.children {
         each_widget(child, visit);
