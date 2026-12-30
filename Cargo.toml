@@ -60,6 +60,14 @@ uuid = { version = "1.21.0", features = ["v4", "serde"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.149"
 rfd = "0.17"
+
+# Runs a project's own Rust in the preview. Pre-alpha, so it is pinned, and
+# only `logic::run` and the stand-ins may touch it.
+rawr-package = { git = "https://github.com/airstrike/rawr", rev = "3520fb54e4dd332dcbd31a1d0ecf911f518340c6" }
+rawr-runtime = { git = "https://github.com/airstrike/rawr", rev = "3520fb54e4dd332dcbd31a1d0ecf911f518340c6" }
+# The real crates behind the stand-ins a running project uses.
+chrono = "0.4"
+rust_decimal = "1"
 #tree_sitter_highlighter = { path = "C:/Rust Projects/tree_sitter_highlighter" }
 tree_sitter_highlighter = { git = "https://github.com/A-Disruption/tree_sitter_highlighter", branch = "master" }
 
@@ -70,6 +78,13 @@ iced_test = "0.15.0-dev"
 [build-dependencies]
 #iced_lucide = { path = "C:/Users/ktwinam/Documents/GitHub/iced_lucide", features = ["all"] }
 iced_lucide = { git = "https://github.com/A-Disruption/iced_lucide.git", features = ["all"] }
+
+# An interpreter that is itself unoptimised is slow enough to feel.
+[profile.dev.package]
+rawr-package = { opt-level = 2 }
+rawr-runtime = { opt-level = 2 }
+rawr-resolve = { opt-level = 2 }
+rawr-lower = { opt-level = 2 }
 
 [features]
 default = []

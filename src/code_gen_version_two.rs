@@ -31,19 +31,19 @@ pub use styles::{
     generate_text_input_style_code, generate_toggler_style_code,
 };
 
-fn generated_view_type_name(view_name: &str) -> String {
+pub(crate) fn generated_view_type_name(view_name: &str) -> String {
     to_pascal_case(&handle_whitespace(view_name))
 }
 
 pub struct CodeGeneratorV2<'a> {
     design: Option<&'a Design>,
-    views: Option<&'a BTreeMap<Uuid, AppView>>,
+    pub(crate) views: Option<&'a BTreeMap<Uuid, AppView>>,
     windows: Option<&'a BTreeMap<window::Id, Window>>,
     current_hierarchy: Option<&'a WidgetHierarchy>,
     flows: &'a [crate::action_system::flow::AppFlow],
     app_name: String,
-    widget_names: HashMap<WidgetId, String>,
-    type_system: &'a TypeSystem,
+    pub(crate) widget_names: HashMap<WidgetId, String>,
+    pub(crate) type_system: &'a TypeSystem,
     theme: &'a Theme,
 }
 
@@ -156,6 +156,19 @@ impl<'a> CodeGeneratorV2<'a> {
             .values()
             .find(|window| window.windowtype == WindowEnum::Visualizer)
             .map_or_else(fallback, |window| window.config.clone())
+    }
+
+    /// The view in a view's title bar. Only the main view owns the window, so
+    /// only it can have one.
+    pub(crate) fn title_bar_of(&self, view: &AppView) -> Option<events::TitleBarInfo> {
+        let window = self.generated_window_config();
+        window
+            .title_bar_view_id
+            .filter(|_| view.is_main && window.use_native_frame)
+            .and_then(|id| self.views?.get(&id))
+            // A view cannot sit inside its own title bar.
+            .filter(|title_view| title_view.id != view.id)
+            .map(events::TitleBarInfo::for_view)
     }
 
     /// Generate a multi-file project structure. Returns filename -> code string.
@@ -433,7 +446,7 @@ impl<'a> CodeGeneratorV2<'a> {
     }
 
     /// Moves on to a view, and names its widgets.
-    fn name_widgets(&mut self, view: &'a AppView) {
+    pub(crate) fn name_widgets(&mut self, view: &'a AppView) {
         self.current_hierarchy = Some(&view.hierarchy);
         self.widget_names = unique_names(view.hierarchy.root(), &view.widget_state_names);
     }
@@ -450,9 +463,14 @@ impl<'a> CodeGeneratorV2<'a> {
             let mut fields = Vec::new();
             crate::schema::each_widget(view.hierarchy.root(), &mut |widget| {
                 fields.extend(
-                    app::widget_state_fields(widget, &self.widget_names, self.type_system, &refs)
-                        .into_iter()
-                        .map(|(name, ty)| (widget.id, name, ty)),
+                    crate::logic::parts::fields(
+                        widget,
+                        &self.widget_names,
+                        self.type_system,
+                        &refs,
+                    )
+                    .into_iter()
+                    .map(|field| (widget.id, field.name, field.ty)),
                 );
             });
             state.insert(view.id, fields);
@@ -495,15 +513,7 @@ impl<'a> CodeGeneratorV2<'a> {
             self.views.map(|views| build_view_reference_index(views));
 
         let window_config = self.generated_window_config();
-
-        // Only the main view owns the window, so only it carries a title bar.
-        let title_bar = window_config
-            .title_bar_view_id
-            .filter(|_| view_entry.is_main && window_config.use_native_frame)
-            .and_then(|view_id| self.views.and_then(|views| views.get(&view_id)))
-            // A view cannot sit inside its own title bar.
-            .filter(|title_view| title_view.id != view_entry.id)
-            .map(events::TitleBarInfo::for_view);
+        let title_bar = self.title_bar_of(view_entry);
 
         // Only the main view is an application, so only it owns the window
         // the frame decorates.
@@ -624,6 +634,7 @@ impl<'a> CodeGeneratorV2<'a> {
                                 vid,
                                 sv.hierarchy.root(),
                                 names_map,
+                                self.type_system,
                                 names,
                                 view_entry.id,
                                 semantic_view_reference_index.as_ref(),
@@ -737,7 +748,7 @@ impl<'a> CodeGeneratorV2<'a> {
 ///
 /// A name the user gave is kept as it is unless another widget has it too.
 /// Only then, and for widgets without a name, is a number added.
-fn unique_names(root: &Widget, renamed: &HashMap<u64, String>) -> HashMap<WidgetId, String> {
+pub(crate) fn unique_names(root: &Widget, renamed: &HashMap<u64, String>) -> HashMap<WidgetId, String> {
     fn given<'w>(widget: &'w Widget, renamed: &'w HashMap<u64, String>) -> Option<&'w str> {
         let name = renamed
             .get(&(widget.id.0 as u64))
@@ -809,7 +820,7 @@ fn default_name(kind: WidgetType) -> String {
 #[cfg(test)]
 mod compile_check;
 #[cfg(test)]
-pub(crate) use compile_check::{build_dir, order_types, roles_view};
+pub(crate) use compile_check::{build_dir, events_view, order_types, roles_view};
 
 #[cfg(test)]
 mod tests {

@@ -310,7 +310,7 @@ impl CodeBuilder {
     }
 
     pub fn on_enter(&mut self, name: &str) {
-        self.dot_closure_message("on_enter", name, "Entered", "point");
+        self.dot_method("on_enter", &format!("Message::{}Entered", to_pascal_case(name)));
     }
 
     pub fn on_move(&mut self, name: &str) {
@@ -318,7 +318,7 @@ impl CodeBuilder {
     }
 
     pub fn on_exit(&mut self, name: &str) {
-        self.dot_closure_message("on_exit", name, "Exited", "point");
+        self.dot_method("on_exit", &format!("Message::{}Exited", to_pascal_case(name)));
     }
 
     pub fn on_mouse_interaction(&mut self, interaction: &MouseInteraction) {

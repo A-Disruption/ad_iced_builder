@@ -52,7 +52,7 @@ fn date_picker_parse_expr(value: &str) -> String {
     }
 }
 
-fn date_picker_selection_initializer(
+pub(crate) fn date_picker_selection_initializer(
     mode: DatePickerSelectionMode,
     single: &str,
     range_start: &str,
@@ -282,6 +282,7 @@ pub fn generate_impl(
         b,
         root,
         names,
+        type_system,
         current_view_id,
         view_refs,
         view_names,
@@ -545,199 +546,11 @@ fn generate_state_fields(
     type_system: &TypeSystem,
     view_refs: &[ViewRefInfo],
 ) {
-    generate_own_state_fields(b, widget, names, type_system, view_refs);
-    for child in &widget.children {
-        generate_state_fields(b, child, names, type_system, view_refs);
-    }
-}
-
-/// The state one widget brings along, as the name and type of each field.
-pub(super) fn widget_state_fields(
-    widget: &Widget,
-    names: &HashMap<WidgetId, String>,
-    type_system: &TypeSystem,
-    view_refs: &[ViewRefInfo],
-) -> Vec<(String, String)> {
-    let mut b = CodeBuilder::new();
-    generate_own_state_fields(&mut b, widget, names, type_system, view_refs);
-    b.build()
-        .lines()
-        .filter_map(|line| {
-            let (name, ty) = line.trim().trim_end_matches(',').split_once(": ")?;
-            Some((name.trim_start_matches("pub ").to_string(), ty.to_string()))
-        })
-        .collect()
-}
-
-fn generate_own_state_fields(
-    b: &mut CodeBuilder,
-    widget: &Widget,
-    names: &HashMap<WidgetId, String>,
-    type_system: &TypeSystem,
-    view_refs: &[ViewRefInfo],
-) {
-    let name = names
-        .get(&widget.id)
-        .unwrap_or(&"widget".to_string())
-        .clone();
-    let props = &widget.properties;
-
-    match widget.widget_type {
-        WidgetType::TextEditor => {
-            b.line(&format!("pub {}_text: String,", to_snake_case(&name)));
-            b.line(&format!(
-                "{}_content: text_editor::Content,",
-                to_snake_case(&name)
-            ));
+    crate::schema::each_widget(widget, &mut |widget| {
+        for field in crate::logic::parts::fields(widget, names, type_system, view_refs) {
+            b.line(&field.declaration());
         }
-        WidgetType::TextInput => {
-            b.line(&format!("pub {}_value: String,", to_snake_case(&name)));
-        }
-        WidgetType::Checkbox => {
-            b.line(&format!("pub {}_checked: bool,", to_snake_case(&name)));
-        }
-        WidgetType::Radio => {
-            b.line(&format!("pub {}_selected: usize,", to_snake_case(&name)));
-        }
-        WidgetType::Slider | WidgetType::VerticalSlider => {
-            b.line(&format!("pub {}_value: f32,", to_snake_case(&name)));
-        }
-        WidgetType::Split => {
-            b.line(&format!("pub {}_split_at: f32,", to_snake_case(&name)));
-        }
-        WidgetType::Toggler => {
-            b.line(&format!("pub {}_active: bool,", to_snake_case(&name)));
-        }
-        WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
-            b.line(&format!("pub {}_open: bool,", to_snake_case(&name)));
-        }
-        WidgetType::DatePicker => {
-            b.line(&format!("pub {}_open: bool,", to_snake_case(&name)));
-            b.line(&format!(
-                "{}_selection: widgets::date_picker::DateSelection,",
-                to_snake_case(&name)
-            ));
-            b.line(&format!(
-                "{}_time: widgets::date_picker::TimeSelection,",
-                to_snake_case(&name)
-            ));
-        }
-        WidgetType::PickList => {
-            b.line(&format!(
-                "pub {}_selected: Option<String>,",
-                to_snake_case(&name)
-            ));
-        }
-        WidgetType::ComboBox => {
-            if let Some(ref enum_id) = props.referenced_enum {
-                if let Some(enum_def) = type_system.get_enum(enum_id.clone()) {
-                    b.line(&format!(
-                        "{}_value: {},",
-                        to_snake_case(&name),
-                        enum_def.name
-                    ));
-                    b.line(&format!(
-                        "{}_state: combo_box::State<{}>,",
-                        to_snake_case(&name),
-                        enum_def.name
-                    ));
-                    return;
-                }
-            }
-            b.line(&format!("{}_value: String,", to_snake_case(&name)));
-            b.line(&format!(
-                "{}_state: combo_box::State<String>,",
-                to_snake_case(&name)
-            ));
-        }
-        WidgetType::Markdown => {
-            b.line(&format!(
-                "{}_items: Vec<markdown::Item>,",
-                to_snake_case(&name)
-            ));
-        }
-        WidgetType::QRCode => {
-            b.line("qr_data: qr_code::Data,");
-        }
-        WidgetType::Table => {
-            if let Some(ref struct_id) = props.table_referenced_struct {
-                if let Some(struct_def) = type_system.get_struct(*struct_id) {
-                    b.line(&format!(
-                        "{}_rows: Vec<{}>,",
-                        to_snake_case(&name),
-                        struct_def.name
-                    ));
-                }
-            }
-        }
-        // The data grid keeps none of its own state: it renders the selection
-        // and sort it is handed and reports what each should become. So each
-        // of those it is asked to report gets a field to hold.
-        WidgetType::DataTable => {
-            if let Some(struct_def) = props
-                .data_table_referenced_struct
-                .and_then(|id| type_system.get_struct(id))
-            {
-                b.line(&format!(
-                    "{}_rows: Vec<{}>,",
-                    to_snake_case(&name),
-                    struct_def.name
-                ));
-            }
-
-            if props.data_table_row_selection.is_on() {
-                b.line(&format!(
-                    "{}_selected_rows: std::collections::BTreeSet<usize>,",
-                    to_snake_case(&name)
-                ));
-            }
-
-            if props.data_table_column_selection.is_on() {
-                b.line(&format!(
-                    "{}_selected_columns: std::collections::BTreeSet<usize>,",
-                    to_snake_case(&name)
-                ));
-            }
-
-            if props.data_table_cell_selection.is_on() {
-                b.line(&format!(
-                    "{}_selected_cells: std::collections::BTreeSet<advanced_table::CellPosition>,",
-                    to_snake_case(&name)
-                ));
-            }
-
-            if props.data_table_sorting {
-                b.line(&format!(
-                    "{}_sort: Option<advanced_table::Sort>,",
-                    to_snake_case(&name)
-                ));
-            }
-
-            // The live column order, as a permutation of the indices the
-            // columns were authored at. The header and the cell lookup both
-            // read it, which is why a reorderable table's header cannot be a
-            // literal.
-            if props.data_table_reorderable && !props.data_table_columns.is_empty() {
-                b.line(&format!("{}_column_order: Vec<usize>,", to_snake_case(&name)));
-            }
-        }
-        WidgetType::ViewReference => {
-            if let Some(vr) = view_refs.iter().find(|vr| vr.widget_id == widget.id) {
-                b.line(&format!("pub {}: {},", vr.field_name, vr.struct_name));
-                for (ef, _, es) in &vr.extra_views {
-                    b.line(&format!("pub {}: {},", ef, es));
-                }
-                if vr.is_multi() {
-                    b.line(&format!(
-                        "pub {}_selection: {},",
-                        vr.field_name,
-                        vr.selection_type()
-                    ));
-                }
-            }
-        }
-        _ => {}
-    }
+    });
 }
 
 fn generate_new_method(
@@ -859,241 +672,11 @@ fn generate_state_initializers(
     type_system: &TypeSystem,
     view_refs: &[ViewRefInfo],
 ) {
-    let props = &widget.properties;
-    let name = names
-        .get(&widget.id)
-        .unwrap_or(&"widget".to_string())
-        .clone();
-
-    match widget.widget_type {
-        WidgetType::TextEditor => {
-            let source_text = props.text_editor_content.text();
-            let escaped = escape_rust_string_literal(&source_text).replace('\n', "\\n");
-            b.line(&format!(
-                "{}_text: String::from(\"{}\"),",
-                to_snake_case(&name),
-                escaped
-            ));
-            b.line(&format!(
-                "{}_content: text_editor::Content::with_text(\"{}\"),",
-                to_snake_case(&name),
-                escaped
-            ));
+    crate::schema::each_widget(widget, &mut |widget| {
+        for field in crate::logic::parts::fields(widget, names, type_system, view_refs) {
+            b.line(&field.initializer());
         }
-        WidgetType::TextInput => {
-            b.line(&format!("{}_value: String::new(),", to_snake_case(&name)));
-        }
-        WidgetType::Checkbox => {
-            b.line(&format!(
-                "{}_checked: {},",
-                to_snake_case(&name),
-                if props.checkbox_checked {
-                    "true"
-                } else {
-                    "false"
-                }
-            ));
-        }
-        WidgetType::Radio => {
-            b.line(&format!(
-                "{}_selected: {},",
-                to_snake_case(&name),
-                props.radio_selected_index
-            ));
-        }
-        WidgetType::Slider | WidgetType::VerticalSlider => {
-            b.line(&format!(
-                "{}_value: {:.1},",
-                to_snake_case(&name),
-                props.slider_value
-            ));
-        }
-        WidgetType::Split => {
-            b.line(&format!(
-                "{}_split_at: {:.4},",
-                to_snake_case(&name),
-                props.split_at
-            ));
-        }
-        WidgetType::Toggler => {
-            b.line(&format!(
-                "{}_active: {},",
-                to_snake_case(&name),
-                if props.toggler_active {
-                    "true"
-                } else {
-                    "false"
-                }
-            ));
-        }
-        WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
-            b.line(&format!(
-                "{}_open: {},",
-                to_snake_case(&name),
-                if props.overlay_initially_open {
-                    "true"
-                } else {
-                    "false"
-                }
-            ));
-        }
-        WidgetType::DatePicker => {
-            b.line(&format!(
-                "{}_open: {},",
-                to_snake_case(&name),
-                if props.date_picker_initially_open {
-                    "true"
-                } else {
-                    "false"
-                }
-            ));
-            b.line(&format!(
-                "{}_selection: {},",
-                to_snake_case(&name),
-                date_picker_selection_initializer(
-                    props.date_picker_mode,
-                    &props.date_picker_initial_single_date,
-                    &props.date_picker_initial_range_start,
-                    &props.date_picker_initial_range_end,
-                )
-            ));
-            b.line(&format!(
-                "{}_time: widgets::date_picker::TimeSelection::new({}, {}),",
-                to_snake_case(&name),
-                props.date_picker_initial_hour.min(23),
-                props.date_picker_initial_minute.min(59)
-            ));
-        }
-        WidgetType::PickList => {
-            b.line(&format!("{}_selected: None,", to_snake_case(&name)));
-        }
-        WidgetType::ComboBox => {
-            if let Some(ref enum_id) = props.referenced_enum {
-                if let Some(enum_def) = type_system.get_enum(enum_id.clone()) {
-                    let default_value = crate::enum_builder::FieldType::CustomEnum(*enum_id)
-                        .default_value(type_system);
-                    b.line(&format!(
-                        "{}_value: {},",
-                        to_snake_case(&name),
-                        default_value
-                    ));
-                    b.line(&format!(
-                        "{}_state: combo_box::State::new({}::all()),",
-                        to_snake_case(&name),
-                        enum_def.name
-                    ));
-                    return;
-                }
-            }
-            // String-based combo box
-            b.line(&format!("{}_value: String::new(),", to_snake_case(&name)));
-            let options: Vec<String> = props
-                .combobox_options
-                .iter()
-                .map(|o| format!("\"{}\".to_string()", o))
-                .collect();
-            b.line(&format!(
-                "{}_state: combo_box::State::new(vec![{}]),",
-                to_snake_case(&name),
-                options.join(", ")
-            ));
-        }
-        WidgetType::Markdown => {
-            let source_text = props.markdown_source.text();
-            let escaped = source_text
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"")
-                .replace('\n', "\\n");
-            b.line(&format!(
-                "{}_items: markdown::parse(\"{}\").collect(),",
-                to_snake_case(&name),
-                escaped
-            ));
-        }
-        WidgetType::QRCode => {
-            b.line(&format!(
-                "qr_data: qr_code::Data::new(\"{}\").unwrap(),",
-                props.qrcode_link
-            ));
-        }
-        WidgetType::Table => {
-            if let Some(ref struct_id) = props.table_referenced_struct {
-                if let Some(struct_def) = type_system.get_struct(*struct_id) {
-                    b.line(&format!(
-                        "{}_rows: vec![],  // Add {} data here",
-                        to_snake_case(&name),
-                        struct_def.name
-                    ));
-                }
-            }
-        }
-        WidgetType::DataTable => {
-            if let Some(struct_def) = props
-                .data_table_referenced_struct
-                .and_then(|id| type_system.get_struct(id))
-            {
-                b.line(&format!(
-                    "{}_rows: vec![],  // Add {} data here",
-                    to_snake_case(&name),
-                    struct_def.name
-                ));
-            }
-
-            if props.data_table_row_selection.is_on() {
-                b.line(&format!(
-                    "{}_selected_rows: std::collections::BTreeSet::new(),",
-                    to_snake_case(&name)
-                ));
-            }
-
-            if props.data_table_column_selection.is_on() {
-                b.line(&format!(
-                    "{}_selected_columns: std::collections::BTreeSet::new(),",
-                    to_snake_case(&name)
-                ));
-            }
-
-            if props.data_table_cell_selection.is_on() {
-                b.line(&format!(
-                    "{}_selected_cells: std::collections::BTreeSet::new(),",
-                    to_snake_case(&name)
-                ));
-            }
-
-            if props.data_table_sorting {
-                b.line(&format!("{}_sort: None,", to_snake_case(&name)));
-            }
-
-            if props.data_table_reorderable && !props.data_table_columns.is_empty() {
-                b.line(&format!(
-                    "{}_column_order: (0..{}).collect(),",
-                    to_snake_case(&name),
-                    props.data_table_columns.len()
-                ));
-            }
-        }
-        WidgetType::ViewReference => {
-            if let Some(vr) = view_refs.iter().find(|vr| vr.widget_id == widget.id) {
-                b.line(&format!("{}: {}::new().0,", vr.field_name, vr.struct_name));
-                for (ef, _, es) in &vr.extra_views {
-                    b.line(&format!("{}: {}::new().0,", ef, es));
-                }
-                if vr.is_multi() {
-                    b.line(&format!(
-                        "{}_selection: {}::{},",
-                        vr.field_name,
-                        vr.selection_type(),
-                        vr.primary_variant()
-                    ));
-                }
-            }
-        }
-        _ => {}
-    }
-
-    for child in &widget.children {
-        generate_state_initializers(b, child, names, type_system, view_refs);
-    }
+    });
 }
 
 fn generate_title_method(b: &mut CodeBuilder, window_title: &str) {
@@ -1325,7 +908,7 @@ mod tests {
             &[],
         );
 
-        assert!(b.build().contains("main_split_split_at: 0.3750,"));
+        assert!(b.build().contains("main_split_split_at: 0.375,"));
     }
 
     #[test]

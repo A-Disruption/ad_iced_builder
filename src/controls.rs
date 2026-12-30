@@ -891,6 +891,15 @@ pub fn text_input_controls<'a>(
                         PropertyChange::TextInputPlaceholder(v),
                     ),
                 ),
+                text_field(
+                    "Starts with",
+                    "Nothing",
+                    &props.text_input_value,
+                    move |v| Message::PropertyChanged(
+                        widget_id,
+                        PropertyChange::TextInputValue(v),
+                    ),
+                ),
                 if own(Prop::TextSize) {
                     slider_field("Font size", 8.0..=32.0, props.text_size, move |v| {
                         Message::PropertyChanged(widget_id, PropertyChange::TextSize(v))

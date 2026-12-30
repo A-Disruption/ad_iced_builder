@@ -14,7 +14,7 @@ use super::CodeGeneratorV2;
 use super::tests as fixtures;
 use crate::action_system::flow::{AppFlow, FlowTrigger};
 use crate::data_structures::types::type_implementations::{
-    ContainerAlignX, ContainerSizingMode, DataTableColumn, FontType,
+    ContainerAlignX, ContainerSizingMode, DataTableColumn, DataTableSelection, FontType,
 };
 use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
 use crate::design_system::{Design, DesignSystem, Prop, TypeStep, Value, Weight};
@@ -50,6 +50,7 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("styled", styled_project()),
         ("names", names_project()),
         ("flows", flows_project()),
+        ("events", events_project()),
         ("orders", orders_project()),
         ("old_save", old_project()),
         ("roles_iced", roles_project(DesignSystem::Iced)),
@@ -98,6 +99,97 @@ fn gallery_project() -> Files {
     generate(
         gallery_views().into_iter().map(|view| (view.id, view)).collect(),
         &TypeSystem::new(),
+        &CustomThemes::new(&iced::Theme::Dark),
+    )
+}
+
+/// Every widget that reports anything, with everything it can report switched
+/// on, once with a name and once without.
+pub(crate) fn events_view(types: &TypeSystem, order: &FieldType, status: &FieldType) -> AppView {
+    let FieldType::CustomStruct(order) = order else { unreachable!() };
+    let FieldType::CustomEnum(status) = status else { unreachable!() };
+    let mut view = AppView::with_id(uuid::Uuid::new_v4(), "Main View".to_string(), 0);
+    let root = view.hierarchy.root().id;
+    let column = add(&mut view, root, WidgetType::Column);
+    for named in [false, true] {
+        for kind in [
+            WidgetType::Button,
+            WidgetType::TextEditor,
+            WidgetType::TextInput,
+            WidgetType::Checkbox,
+            WidgetType::Radio,
+            WidgetType::Slider,
+            WidgetType::VerticalSlider,
+            WidgetType::Split,
+            WidgetType::Toggler,
+            WidgetType::PickList,
+            WidgetType::ComboBox,
+            WidgetType::Markdown,
+            WidgetType::MouseArea,
+            WidgetType::Popover,
+            WidgetType::Menu,
+            WidgetType::Layer,
+            WidgetType::DatePicker,
+            WidgetType::Sensor,
+            WidgetType::DataTable,
+        ] {
+            let id = add(&mut view, column, kind);
+            let props = &mut view.hierarchy.get_widget_by_id_mut(id).unwrap().properties;
+            if named {
+                props.widget_name = format!("my {kind:?}");
+            }
+            props.button_on_press_enabled = true;
+            props.text_input_on_submit = true;
+            props.text_input_on_paste = true;
+            props.text_input_value = "He said \"hi\" \\ and left".to_string();
+            props.date_picker_show_time = named;
+            props.combobox_use_on_input = true;
+            props.combobox_use_on_option_hovered = true;
+            props.combobox_use_on_open = true;
+            props.combobox_use_on_close = true;
+            if kind == WidgetType::ComboBox && named {
+                props.referenced_enum = Some(*status);
+            }
+            props.sensor_on_show = true;
+            props.sensor_on_resize = true;
+            props.sensor_on_hide = true;
+            props.mousearea_on_press = true;
+            props.mousearea_on_release = true;
+            props.mousearea_on_double_click = true;
+            props.mousearea_on_right_press = true;
+            props.mousearea_on_right_release = true;
+            props.mousearea_on_middle_press = true;
+            props.mousearea_on_middle_release = true;
+            props.mousearea_on_scroll = true;
+            props.mousearea_on_enter = true;
+            props.mousearea_on_move = true;
+            props.mousearea_on_exit = true;
+            if kind == WidgetType::DataTable {
+                props.data_table_referenced_struct = Some(*order);
+                props.data_table_columns = types.structs[order]
+                    .fields
+                    .iter()
+                    .map(|field| DataTableColumn::new(field.name.clone()))
+                    .collect();
+                props.data_table_row_selection = DataTableSelection::Multiple;
+                props.data_table_column_selection = DataTableSelection::Multiple;
+                props.data_table_cell_selection = DataTableSelection::Multiple;
+                props.data_table_sorting = true;
+                props.data_table_on_copy = true;
+                props.data_table_on_right_click = true;
+                props.data_table_reorderable = true;
+            }
+        }
+    }
+    view
+}
+
+fn events_project() -> Files {
+    let (types, order, status) = order_types();
+    let view = events_view(&types, &order, &status);
+    generate(
+        BTreeMap::from([(view.id, view)]),
+        &types,
         &CustomThemes::new(&iced::Theme::Dark),
     )
 }
@@ -576,6 +668,26 @@ struct Compared {
 }
 
 impl Compared {
+    /// The project in use, with the looks its design gives it.
+    fn run(&self) -> crate::logic::Run {
+        let windows = BTreeMap::new();
+        let theme = iced::Theme::Dark;
+        let mut run = crate::logic::Run::default();
+        run.follow(&self.views);
+        for view in run.views.values_mut() {
+            view.hierarchy.refresh_looks(&self.design);
+        }
+        run.refresh(&mut CodeGeneratorV2::new(
+            &self.views,
+            &windows,
+            &theme,
+            &self.types,
+            &self.flows,
+        ));
+        assert_eq!(run.problems().next(), None, "the preview runs the whole project");
+        run
+    }
+
     fn files(&self) -> Files {
         let windows = BTreeMap::new();
         let theme = iced::Theme::Dark;
@@ -681,13 +793,14 @@ fn draw_preview(mut app: Compared, path: &Path) {
         }
     };
     let styles = CustomThemes::new(&theme);
-    let drawn = |app: &Compared| {
+    let mut run = app.run();
+    let drawn = |app: &Compared, run: &crate::logic::Run| {
         let preview = crate::views::preview::view(
-            &app.views[&app.main].hierarchy,
+            &run.views[&app.main].hierarchy,
             &theme,
             &styles,
             false,
-            &app.views,
+            &run.views,
             Some(app.main),
             &app.types,
         )
@@ -703,24 +816,19 @@ fn draw_preview(mut app: Compared, path: &Path) {
     };
 
     for index in 0..app.presses.len().max(1) {
-        for message in drawn(&app) {
-            let _ = crate::views::preview::update(
-                &app.flows,
-                &mut app.views,
-                &mut app.types,
-                message,
-            );
+        for message in drawn(&app, &run) {
+            let _ = crate::views::preview::update(&app.flows, &mut run, message);
         }
         if !app.presses.is_empty() {
             app.presses.remove(0);
         }
 
         let preview = crate::views::preview::view(
-            &app.views[&app.main].hierarchy,
+            &run.views[&app.main].hierarchy,
             &theme,
             &styles,
             false,
-            &app.views,
+            &run.views,
             Some(app.main),
             &app.types,
         );

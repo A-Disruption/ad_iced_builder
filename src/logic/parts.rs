@@ -1,0 +1,593 @@
+//! What each widget keeps in the application's state and what it reports, in
+//! one place for the message enum, `update`, the preview and the action
+//! editor.
+
+use crate::code_gen_version_two::app::{date_picker_selection_initializer, escape_rust_string_literal};
+use crate::code_gen_version_two::builder::{CodeBuilder, to_pascal_case, to_snake_case};
+use crate::code_gen_version_two::events::ViewRefInfo;
+use crate::data_structures::types::types::{Widget, WidgetId, WidgetType};
+use crate::enum_builder::{FieldType, TypeSystem};
+use std::collections::HashMap;
+
+/// A field of a view's struct.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    pub name: String,
+    /// Its Rust type.
+    pub ty: String,
+    /// Rust for what it starts as.
+    pub initial: String,
+    /// Whether another view's flows may reach it.
+    pub public: bool,
+}
+
+impl Field {
+    /// Whether it is plain data. What only the interface understands, such as
+    /// a text editor's cursor, stays out of the preview's state.
+    pub fn is_plain(&self) -> bool {
+        let of_the_interface =
+            ["text_editor::", "combo_box::", "markdown::", "qr_code::", "advanced_table::"];
+        !of_the_interface.iter().any(|path| self.ty.contains(path))
+    }
+
+    /// How the exported project declares it.
+    pub fn declaration(&self) -> String {
+        let visible = if self.public { "pub " } else { "" };
+        format!("{visible}{}: {},", self.name, self.ty)
+    }
+
+    pub fn initializer(&self) -> String {
+        format!("{}: {},", self.name, self.initial)
+    }
+}
+
+/// A value that comes with an event.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Carried {
+    pub name: &'static str,
+    pub ty: String,
+    /// Rust for it inside the message's arm.
+    pub from: String,
+}
+
+/// Something a widget reports.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WidgetEvent {
+    /// What flows know it by.
+    pub name: &'static str,
+    /// Its variant of `Message`.
+    pub variant: String,
+    /// What the variant holds, as names and types.
+    pub params: Vec<(&'static str, String)>,
+    /// What a flow gets to use.
+    pub carries: Vec<Carried>,
+    /// What always happens first, so that a flow sees the new state.
+    pub store: Vec<String>,
+    /// The same for the preview's state, which only has plain data.
+    pub store_plain: Vec<String>,
+    /// Flows only run while this holds.
+    pub guard: Option<String>,
+}
+
+impl WidgetEvent {
+    fn new(name: &'static str, variant: String) -> Self {
+        Self {
+            name,
+            variant,
+            params: Vec::new(),
+            carries: Vec::new(),
+            store: Vec::new(),
+            store_plain: Vec::new(),
+            guard: None,
+        }
+    }
+
+    /// Reports a value that flows get as it is.
+    fn with(mut self, name: &'static str, ty: impl Into<String>) -> Self {
+        let ty = ty.into();
+        self.params.push((name, ty.clone()));
+        self.carries.push(Carried { name, ty, from: name.to_string() });
+        self
+    }
+
+    /// Reports a value flows have no use for.
+    fn with_hidden(mut self, name: &'static str, ty: &str) -> Self {
+        self.params.push((name, ty.to_string()));
+        self
+    }
+
+    fn stores(mut self, statement: String) -> Self {
+        self.store.push(statement.clone());
+        self.store_plain.push(statement);
+        self
+    }
+
+    /// Stores something the preview's state does not have.
+    fn stores_interface(mut self, statement: String) -> Self {
+        self.store.push(statement);
+        self
+    }
+
+    /// The variant as `enum Message` declares it.
+    pub fn declaration(&self) -> String {
+        let types: Vec<_> = self.params.iter().map(|(_, ty)| ty.as_str()).collect();
+        match types.is_empty() {
+            true => format!("{},", self.variant),
+            false => format!("{}({}),", self.variant, types.join(", ")),
+        }
+    }
+
+    /// The pattern that takes the variant apart, given the code that follows.
+    pub fn pattern(&self, body: &str) -> String {
+        let names: Vec<_> = self
+            .params
+            .iter()
+            .map(|(name, _)| if mentions(body, name) { name } else { "_" })
+            .collect();
+        match names.is_empty() {
+            true => self.variant.clone(),
+            false => format!("{}({})", self.variant, names.join(", ")),
+        }
+    }
+}
+
+/// Whether code uses a name, rather than one that merely contains it.
+pub fn mentions(code: &str, name: &str) -> bool {
+    let part_of_name = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(name).any(|(at, _)| {
+        !code[..at].ends_with(|c| part_of_name(c) || c == '.')
+            && !code[at + name.len()..].starts_with(part_of_name)
+    })
+}
+
+fn text(value: &str) -> String {
+    match value {
+        "" => "String::new()".to_string(),
+        value => format!("String::from(\"{}\")", escape_rust_string_literal(value)),
+    }
+}
+
+/// A float the way Rust writes it, which reads back as the same one.
+fn float(value: f32) -> String {
+    format!("{value:?}")
+}
+
+/// The enum a list of options comes from, by its name in Rust.
+fn options_enum<'t>(
+    id: Option<uuid::Uuid>,
+    types: &'t TypeSystem,
+) -> Option<&'t crate::enum_builder::EnumDef> {
+    types.get_enum(id?)
+}
+
+/// The state one widget brings along.
+pub fn fields(
+    widget: &Widget,
+    names: &HashMap<WidgetId, String>,
+    types: &TypeSystem,
+    refs: &[ViewRefInfo],
+) -> Vec<Field> {
+    let props = &widget.properties;
+    let name = names.get(&widget.id).map_or("widget".to_string(), |name| to_snake_case(name));
+    let mut fields = Vec::new();
+    let mut add = |public: bool, suffix: &str, ty: &str, initial: String| {
+        fields.push(Field {
+            name: format!("{name}{suffix}"),
+            ty: ty.to_string(),
+            initial,
+            public,
+        });
+    };
+
+    match widget.widget_type {
+        WidgetType::TextEditor => {
+            let source = props.text_editor_content.text();
+            let content = format!(
+                "text_editor::Content::with_text(\"{}\")",
+                escape_rust_string_literal(&source)
+            );
+            add(true, "_text", "String", text(&source));
+            add(false, "_content", "text_editor::Content", content);
+        }
+        WidgetType::TextInput => add(true, "_value", "String", text(&props.text_input_value)),
+        WidgetType::Checkbox => {
+            add(true, "_checked", "bool", props.checkbox_checked.to_string());
+        }
+        WidgetType::Radio => {
+            add(true, "_selected", "usize", props.radio_selected_index.to_string());
+        }
+        WidgetType::Slider | WidgetType::VerticalSlider => {
+            add(true, "_value", "f32", float(props.slider_value));
+        }
+        WidgetType::Split => add(true, "_split_at", "f32", float(props.split_at)),
+        WidgetType::Toggler => add(true, "_active", "bool", props.toggler_active.to_string()),
+        WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
+            add(true, "_open", "bool", props.overlay_initially_open.to_string());
+        }
+        WidgetType::DatePicker => {
+            add(true, "_open", "bool", props.date_picker_initially_open.to_string());
+            add(
+                true,
+                "_selection",
+                "widgets::date_picker::DateSelection",
+                date_picker_selection_initializer(
+                    props.date_picker_mode,
+                    &props.date_picker_initial_single_date,
+                    &props.date_picker_initial_range_start,
+                    &props.date_picker_initial_range_end,
+                ),
+            );
+            add(
+                true,
+                "_time",
+                "widgets::date_picker::TimeSelection",
+                format!(
+                    "widgets::date_picker::TimeSelection::new({}, {})",
+                    props.date_picker_initial_hour.min(23),
+                    props.date_picker_initial_minute.min(59)
+                ),
+            );
+        }
+        WidgetType::PickList => {
+            let selected = match &props.picklist_selected {
+                Some(selected) => format!("Some({})", text(selected)),
+                None => "None".to_string(),
+            };
+            add(true, "_selected", "Option<String>", selected);
+        }
+        WidgetType::ComboBox => match options_enum(props.referenced_enum, types) {
+            Some(def) => {
+                let first = FieldType::CustomEnum(def.id).default_value(types);
+                add(true, "_value", &def.name, first);
+                add(
+                    false,
+                    "_state",
+                    &format!("combo_box::State<{}>", def.name),
+                    format!("combo_box::State::new({}::all())", def.name),
+                );
+            }
+            None => {
+                let options: Vec<_> = props
+                    .combobox_options
+                    .iter()
+                    .map(|option| {
+                        format!("\"{}\".to_string()", escape_rust_string_literal(option))
+                    })
+                    .collect();
+                add(
+                    true,
+                    "_value",
+                    "String",
+                    text(props.combobox_selected.as_deref().unwrap_or_default()),
+                );
+                add(
+                    false,
+                    "_state",
+                    "combo_box::State<String>",
+                    format!("combo_box::State::new(vec![{}])", options.join(", ")),
+                );
+            }
+        },
+        WidgetType::Markdown => {
+            let source = escape_rust_string_literal(&props.markdown_source.text());
+            add(
+                false,
+                "_items",
+                "Vec<markdown::Item>",
+                format!("markdown::parse(\"{source}\").collect()"),
+            );
+        }
+        WidgetType::QRCode => fields.push(Field {
+            name: "qr_data".to_string(),
+            ty: "qr_code::Data".to_string(),
+            initial: format!(
+                "qr_code::Data::new(\"{}\").unwrap()",
+                escape_rust_string_literal(&props.qrcode_link)
+            ),
+            public: false,
+        }),
+        WidgetType::Table => {
+            if let Some(def) = props.table_referenced_struct.and_then(|id| types.get_struct(id)) {
+                add(true, "_rows", &format!("Vec<{}>", def.name), "vec![]".to_string());
+            }
+        }
+        // The data grid keeps none of its own state: it renders the selection
+        // and sort it is handed and reports what each should become. So each
+        // of those it is asked to report gets a field to hold.
+        WidgetType::DataTable => {
+            let set = "std::collections::BTreeSet";
+            if let Some(def) =
+                props.data_table_referenced_struct.and_then(|id| types.get_struct(id))
+            {
+                add(true, "_rows", &format!("Vec<{}>", def.name), "vec![]".to_string());
+            }
+            if props.data_table_row_selection.is_on() {
+                add(true, "_selected_rows", &format!("{set}<usize>"), format!("{set}::new()"));
+            }
+            if props.data_table_column_selection.is_on() {
+                add(true, "_selected_columns", &format!("{set}<usize>"), format!("{set}::new()"));
+            }
+            if props.data_table_cell_selection.is_on() {
+                let ty = format!("{set}<advanced_table::CellPosition>");
+                add(false, "_selected_cells", &ty, format!("{set}::new()"));
+            }
+            if props.data_table_sorting {
+                add(false, "_sort", "Option<advanced_table::Sort>", "None".to_string());
+            }
+            // The live column order, as a permutation of the indices the
+            // columns were authored at. The header and the cell lookup both
+            // read it, which is why a reorderable table's header cannot be a
+            // literal.
+            let columns = props.data_table_columns.len();
+            if props.data_table_reorderable && columns > 0 {
+                add(false, "_column_order", "Vec<usize>", format!("(0..{columns}).collect()"));
+            }
+        }
+        WidgetType::ViewReference => {
+            if let Some(vr) = refs.iter().find(|vr| vr.widget_id == widget.id) {
+                fields.extend(vr.views().map(|(field, name, _)| Field {
+                    initial: format!("{name}::new().0"),
+                    name: field,
+                    ty: name,
+                    public: true,
+                }));
+                if vr.is_multi() {
+                    fields.push(Field {
+                        name: format!("{}_selection", vr.field_name),
+                        ty: vr.selection_type(),
+                        initial: format!("{}::{}", vr.selection_type(), vr.primary_variant()),
+                        public: true,
+                    });
+                }
+            }
+        }
+        _ => {}
+    }
+    fields
+}
+
+/// What one widget reports, given how it is set up.
+pub fn events(
+    widget: &Widget,
+    names: &HashMap<WidgetId, String>,
+    types: &TypeSystem,
+) -> Vec<WidgetEvent> {
+    let props = &widget.properties;
+    let name = names.get(&widget.id).map_or("widget".to_string(), |name| to_snake_case(name));
+    let named = !props.widget_name.trim().is_empty();
+
+    // A widget with a name of its own leaves out the suffix of its main event.
+    let main = |suffix: &str| CodeBuilder::msg_variant(&name, suffix, named);
+    let other = |suffix: &str| format!("{}{suffix}", to_pascal_case(&name));
+    let event = WidgetEvent::new;
+    let set = |suffix: &str, value: &str| format!("self.{name}{suffix} = {value};");
+
+    match widget.widget_type {
+        WidgetType::Button => {
+            let on = props.button_on_press_enabled
+                || props.button_on_press_maybe_enabled
+                || props.button_on_press_with_enabled;
+            on.then(|| event("on_press", main("Pressed"))).into_iter().collect()
+        }
+        WidgetType::TextEditor => vec![WidgetEvent {
+            params: vec![("action", "text_editor::Action".to_string())],
+            carries: vec![Carried {
+                name: "text",
+                ty: "String".to_string(),
+                from: format!("self.{name}_text.clone()"),
+            }],
+            store: vec![
+                "let edited = action.is_edit();".to_string(),
+                format!("self.{name}_content.perform(action);"),
+                format!("self.{name}_text = self.{name}_content.text();"),
+            ],
+            store_plain: vec![set("_text", "text")],
+            guard: Some("edited".to_string()),
+            ..event("on_edit", main("Edited"))
+        }],
+        WidgetType::TextInput => {
+            let mut events = vec![
+                event("on_input", main("OnInput"))
+                    .with("text", "String")
+                    .stores(set("_value", "text")),
+            ];
+            if props.text_input_on_submit {
+                events.push(event("on_submit", other("Submitted")));
+            }
+            // What the field holds afterwards arrives as `on_input`.
+            if props.text_input_on_paste {
+                events.push(event("on_paste", other("Pasted")).with("text", "String"));
+            }
+            events
+        }
+        WidgetType::Checkbox => vec![
+            event("on_toggle", main("Toggled"))
+                .with("checked", "bool")
+                .stores(set("_checked", "checked")),
+        ],
+        WidgetType::Toggler => vec![
+            event("on_toggle", main("Toggled"))
+                .with("checked", "bool")
+                .stores(set("_active", "checked")),
+        ],
+        WidgetType::Radio => vec![
+            event("on_select", main("Selected"))
+                .with("selected", "usize")
+                .stores(set("_selected", "selected")),
+        ],
+        WidgetType::Slider | WidgetType::VerticalSlider => vec![
+            event("on_change", main("Changed")).with("value", "f32").stores(set("_value", "value")),
+        ],
+        WidgetType::Split => vec![
+            event("on_change", main("Changed"))
+                .with("value", "f32")
+                .stores(set("_split_at", "value")),
+        ],
+        // Toast is not here: a toast stack has no `open()` and no
+        // `on_toggle()` — it shows whatever toasts are in it. The builder's
+        // canvas gives it a toggle of its own to stay selectable, and that
+        // handle is not part of the generated code.
+        WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => vec![
+            event("on_toggle", main("Toggled")).with("open", "bool").stores(set("_open", "open")),
+        ],
+        WidgetType::DatePicker => {
+            let selection = "widgets::date_picker::DateSelection";
+            let changed = match props.date_picker_show_time {
+                true => event("on_change", other("ChangedWithTime"))
+                    .with("selection", selection)
+                    .with("time", "widgets::date_picker::TimeSelection")
+                    .stores(set("_selection", "selection"))
+                    .stores(set("_time", "time")),
+                false => event("on_change", other("Changed"))
+                    .with("selection", selection)
+                    .stores(set("_selection", "selection")),
+            };
+            vec![
+                event("on_open", other("OpenRequested")).stores(set("_open", "true")),
+                changed,
+                event("on_close", other("Closed")).stores(set("_open", "false")),
+            ]
+        }
+        WidgetType::PickList => vec![
+            event("on_select", main("Selected"))
+                .with("selected", "String")
+                .stores(set("_selected", "Some(selected)")),
+        ],
+        WidgetType::ComboBox => {
+            let option = options_enum(props.referenced_enum, types)
+                .map_or("String".to_string(), |def| def.name.clone());
+            let mut events = vec![
+                event("on_select", main("Selected"))
+                    .with("selected", option.clone())
+                    .stores(set("_value", "selected")),
+            ];
+            if props.combobox_use_on_input {
+                events.push(event("on_input", other("OnInput")).with("text", "String"));
+            }
+            if props.combobox_use_on_option_hovered {
+                events.push(
+                    event("on_option_hovered", other("OnOptionHovered")).with("selected", option),
+                );
+            }
+            if props.combobox_use_on_open {
+                events.push(event("on_open", other("OnOpen")));
+            }
+            if props.combobox_use_on_close {
+                events.push(event("on_close", other("OnClose")));
+            }
+            events
+        }
+        WidgetType::Markdown => {
+            vec![event("on_link", other("LinkClicked")).with("url", "markdown::Uri")]
+        }
+        WidgetType::Sensor => [
+            (props.sensor_on_show, "on_show", "Shown", true),
+            (props.sensor_on_resize, "on_resize", "Resized", true),
+            (props.sensor_on_hide, "on_hide", "Hidden", false),
+        ]
+        .into_iter()
+        .filter(|(on, ..)| *on)
+        .map(|(_, name, suffix, sized)| match sized {
+            true => event(name, other(suffix)).with("width", "f32").with("height", "f32"),
+            false => event(name, other(suffix)),
+        })
+        .collect(),
+        WidgetType::MouseArea => {
+            let mut events: Vec<_> = [
+                (props.mousearea_on_press, "on_press", "Pressed"),
+                (props.mousearea_on_release, "on_release", "Released"),
+                (props.mousearea_on_double_click, "on_double_click", "DoubleClicked"),
+                (props.mousearea_on_right_press, "on_right_press", "RightPressed"),
+                (props.mousearea_on_right_release, "on_right_release", "RightReleased"),
+                (props.mousearea_on_middle_press, "on_middle_press", "MiddlePressed"),
+                (props.mousearea_on_middle_release, "on_middle_release", "MiddleReleased"),
+                (props.mousearea_on_enter, "on_enter", "Entered"),
+                (props.mousearea_on_exit, "on_exit", "Exited"),
+            ]
+            .into_iter()
+            .filter(|(on, ..)| *on)
+            .map(|(_, name, suffix)| event(name, other(suffix)))
+            .collect();
+            if props.mousearea_on_scroll {
+                let scrolled = event("on_scroll", other("Scrolled"));
+                events.push(scrolled.with_hidden("delta", "ScrollDelta"));
+            }
+            if props.mousearea_on_move {
+                let carried = |name, from: &str| Carried {
+                    name,
+                    ty: "f32".to_string(),
+                    from: from.to_string(),
+                };
+                events.push(WidgetEvent {
+                    params: vec![("point", "Point".to_string())],
+                    carries: vec![carried("x", "point.x"), carried("y", "point.y")],
+                    ..event("on_move", other("Moved"))
+                });
+            }
+            events
+        }
+        // Storing what the table reported is the whole of these: the widget
+        // renders the state and says what it should become, so the app holds
+        // it and hands it back on the next `view`. They all keep their
+        // suffix, since a table emits several and a named widget's variant
+        // would otherwise collapse them into one another.
+        WidgetType::DataTable => {
+            let set_of = "std::collections::BTreeSet";
+            let mut events = Vec::new();
+            if props.data_table_row_selection.is_on() {
+                events.push(
+                    event("on_rows_selected", other("RowsSelected"))
+                        .with("rows", format!("{set_of}<usize>"))
+                        .stores(set("_selected_rows", "rows")),
+                );
+            }
+            if props.data_table_column_selection.is_on() {
+                events.push(
+                    event("on_columns_selected", other("ColumnsSelected"))
+                        .with("columns", format!("{set_of}<usize>"))
+                        .stores(set("_selected_columns", "columns")),
+                );
+            }
+            if props.data_table_cell_selection.is_on() {
+                events.push(
+                    event("on_cells_selected", other("CellsSelected"))
+                        .with_hidden("cells", &format!("{set_of}<advanced_table::CellPosition>"))
+                        .stores_interface(set("_selected_cells", "cells")),
+                );
+            }
+            if props.data_table_sorting {
+                // The table draws the control and reports the click; it does
+                // not touch the rows, which only the app ever sees.
+                events.push(
+                    event("on_sort", other("Sorted"))
+                        .with_hidden("sort", "Option<advanced_table::Sort>")
+                        .stores_interface(set("_sort", "sort"))
+                        .stores_interface(format!("// TODO: sort `self.{name}_rows` to match.")),
+                );
+            }
+            if props.data_table_on_copy {
+                // The table only ever saw the `Element` built from a value,
+                // never the value, so it cannot do the copying itself.
+                events.push(event("on_copy", other("Copied")));
+            }
+            if props.data_table_on_right_click {
+                events.push(
+                    event("on_right_click", other("RightClicked"))
+                        .with_hidden("click", "advanced_table::Click"),
+                );
+            }
+            if props.data_table_reorderable && !props.data_table_columns.is_empty() {
+                events.push(
+                    event("on_reorder", other("Reordered"))
+                        .with("from", "usize")
+                        .with("to", "usize")
+                        .stores_interface(format!(
+                            "advanced_table::reorder(&mut self.{name}_column_order, from, to);"
+                        )),
+                );
+            }
+            events
+        }
+        _ => Vec::new(),
+    }
+}

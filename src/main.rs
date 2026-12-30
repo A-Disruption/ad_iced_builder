@@ -14,6 +14,7 @@ mod design_system;
 mod enum_builder;
 mod icon;
 mod icon_lucide;
+mod logic;
 mod persistence;
 mod preview_runtime;
 mod schema;
@@ -43,6 +44,10 @@ fn main() {
 
 /// How many edits Ctrl+Z can walk back through.
 const UNDO_DEPTH: usize = 100;
+
+/// How long the project has to be left alone before the preview compiles its
+/// logic again.
+const REFRESH_AFTER: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// The project as it stood before an edit.
 ///
@@ -162,6 +167,9 @@ struct AdUiBuilder {
     #[cfg(not(feature = "action_editor"))]
     node_context: action_system::node_body::NodeContext,
 
+    /// The project while it is being used in the preview.
+    run: logic::Run,
+
     save_path: Option<PathBuf>,
     unsaved_changes: bool,
     pending_new_project: bool,
@@ -179,6 +187,8 @@ enum Message {
     /// Something the custom title bar did — a drag, a caption button, a focus
     /// change. Forwarded to [`NativeFrame::update`].
     Frame(FrameAction),
+    /// The project was left alone for a moment, so the preview can catch up.
+    RefreshRun,
 
     // Persistence
     NewProject,
@@ -287,6 +297,7 @@ impl AdUiBuilder {
             #[cfg(not(feature = "action_editor"))]
             node_context: Default::default(),
 
+            run: Default::default(),
             save_path: None,
             unsaved_changes: false,
             pending_new_project: false,
@@ -335,6 +346,16 @@ impl AdUiBuilder {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        // A page can come or go without its code being written again.
+        match self.run.views.keys().eq(self.views.keys()) {
+            true => self.run.follow_selection(&self.views),
+            false => self.follow(),
+        }
+        task
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         println!("Message: {:?}", message);
         match message {
             Message::ViewMessages(view) => {
@@ -616,12 +637,8 @@ impl AdUiBuilder {
                         return Task::none();
                     }
                     ViewMessage::Preview(msg) => {
-                        return preview::update(
-                            &self.flows,
-                            &mut self.views,
-                            &mut self.type_system,
-                            msg,
-                        )
+                        self.refresh_run();
+                        return preview::update(&self.flows, &mut self.run, msg)
                         .map(|m| Message::ViewMessages(ViewMessage::Preview(m)));
                     }
                     #[cfg(feature = "action_editor")]
@@ -750,6 +767,7 @@ impl AdUiBuilder {
                     self.preview_frame.update(action, Message::Frame),
                 ]);
             }
+            Message::RefreshRun => self.refresh_run(),
             Message::RequestOpenWindow(window_type) => {
                 match window_type {
                     WindowEnum::Editor => {
@@ -1269,22 +1287,7 @@ impl AdUiBuilder {
                 .boxed()
             }
             WindowEnum::Visualizer => {
-                let view_id = window.view_to_display(self.selected_view_id);
-                let view_to_render = self
-                    .views
-                    .get(&view_id)
-                    .expect("View assigned to window must exist");
-
-                preview::view(
-                    &view_to_render.hierarchy,
-                    self.project_theme(),
-                    &self.custom_styles,
-                    selected_view.show_widget_bounds,
-                    &self.views,
-                    Some(view_to_render.id),
-                    &self.type_system,
-                )
-                .map(|msg| Message::ViewMessages(ViewMessage::Preview(msg))).boxed()
+                self.project_window(window.view_to_display(self.selected_view_id))
             }
         };
 
@@ -1306,14 +1309,14 @@ impl AdUiBuilder {
                 let title_bar = window
                     .config
                     .title_bar_view_id
-                    .and_then(|view_id| self.views.get(&view_id))
+                    .and_then(|view_id| self.run.views.get(&view_id))
                     .map(|title_view| {
                         preview::view(
                             &title_view.hierarchy,
                             self.project_theme(),
                             &self.custom_styles,
                             false,
-                            &self.views,
+                            &self.run.views,
                             Some(title_view.id),
                             &self.type_system,
                         )
@@ -1377,6 +1380,10 @@ impl AdUiBuilder {
             event::listen_with(handle_event),
             self.frame.subscription().map(Message::Frame),
             self.preview_frame.subscription().map(Message::Frame),
+            match self.run.is_stale() {
+                true => iced::time::every(REFRESH_AFTER).map(|_| Message::RefreshRun),
+                false => Subscription::none(),
+            },
         ])
     }
 
@@ -1424,6 +1431,54 @@ impl AdUiBuilder {
         );
         self.update_code_view_content();
         self.update_widget_preview_content();
+
+        self.follow();
+    }
+
+    /// Shows the project as it is now in the preview.
+    fn follow(&mut self) {
+        self.run.follow(&self.views);
+        for view in self.run.views.values_mut() {
+            view.hierarchy.refresh_looks(&self.design);
+        }
+    }
+
+    /// The project in use, with what it keeps underneath.
+    fn project_window(&self, view_id: Uuid) -> Element<'_, Message> {
+        let page = match self.run.views.get(&view_id) {
+            Some(view) => preview::view(
+                &view.hierarchy,
+                self.project_theme(),
+                &self.custom_styles,
+                self.views.get(&view_id).is_some_and(|view| view.show_widget_bounds),
+                &self.run.views,
+                Some(view.id),
+                &self.type_system,
+            )
+            .boxed(),
+            None => iced::widget::space().boxed(),
+        };
+        column![
+            container(page).width(Length::Fill).height(Length::Fill),
+            state_panel::view(&self.run),
+        ]
+        .map(|msg| Message::ViewMessages(ViewMessage::Preview(msg)))
+        .boxed()
+    }
+
+    /// Gives the preview the project's logic as it is now.
+    fn refresh_run(&mut self) {
+        if !self.run.is_stale() {
+            return;
+        }
+        let mut generator = code_gen_version_two::CodeGeneratorV2::new(
+            &self.views,
+            &self.windows,
+            &self.theme,
+            &self.type_system,
+            &self.flows,
+        );
+        self.run.refresh(&mut generator);
     }
 
     fn update_code_view_content(&mut self) {
@@ -2162,6 +2217,7 @@ impl AdUiBuilder {
             action_editor: Default::default(),
             #[cfg(not(feature = "action_editor"))]
             node_context: Default::default(),
+            run: Default::default(),
             save_path: None,
             unsaved_changes: false,
             pending_new_project: false,
@@ -3011,6 +3067,25 @@ mod tests {
         let (mut shell, _) = AdUiBuilder::new();
         add_template(&mut shell, "App shell");
         shoot("template_shell", [1400.0, 900.0], shell.main_panes(), &shell);
+
+        let mut used = orders_app();
+        let page = used.selected_view_id;
+        let mut wrong = action_system::custom_state::CustomStateField::new("limit".to_string());
+        wrong.field_type = enum_builder::FieldType::I32;
+        wrong.default_expr = "\"ten\"".to_string();
+        used.views.get_mut(&page).unwrap().custom_state.push(wrong);
+        used.regenerate_code();
+        let input = used.views[&page].hierarchy.root().children[0].children[0].id;
+        let _ = used.update(Message::ViewMessages(ViewMessage::Preview(preview::Message::Event(
+            preview::Event {
+                view: page,
+                widget: input,
+                name: "on_input",
+                args: vec![logic::run::Arg::Text("Ann".to_string())],
+            },
+        ))));
+        assert_eq!(used.run.value(page, "text_input_value"), Some("Ann"));
+        shoot("preview_state", [900.0, 700.0], used.project_window(page), &used);
 
         for shape in templates::from_struct::Shape::ALL {
             let mut orders = orders_app();

@@ -1900,7 +1900,7 @@ fn generate_combobox(
     b.push(")");
 
     if props.combobox_use_on_input {
-        let input_variant = CodeBuilder::msg_variant(&name, "OnInput", has_custom_name);
+        let input_variant = CodeBuilder::msg_variant(&name, "OnInput", false);
         b.dot_method("on_input", &format!("Message::{}", input_variant));
     }
 

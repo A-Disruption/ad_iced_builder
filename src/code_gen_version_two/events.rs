@@ -1,5 +1,6 @@
 use super::action_codegen::{ViewReferenceSelectionCodegen, ViewReferenceSelectionIndex};
 use super::builder::{CodeBuilder, handle_whitespace, to_pascal_case, to_snake_case};
+use crate::logic::parts;
 use crate::action_system::flow::{AppFlow, FlowTrigger};
 use crate::action_system::graph::ActionNodeId;
 use crate::action_system::node_kinds::{ActionNodeKind, NavigateTarget};
@@ -217,6 +218,7 @@ pub struct ViewRefInfo {
 /// `ViewReference` would embed.
 #[derive(Debug, Clone)]
 pub struct TitleBarInfo {
+    pub view_id: Uuid,
     /// Field name in the main app struct.
     pub field_name: String,
     /// snake_case module name, matching the generated file stem.
@@ -229,6 +231,7 @@ impl TitleBarInfo {
     /// Derives the names for the view a project put in its title bar.
     pub fn for_view(view: &AppView) -> Self {
         Self {
+            view_id: view.id,
             field_name: "title_bar".to_string(),
             module_name: to_snake_case(&view.name),
             struct_name: to_pascal_case(&handle_whitespace(&view.name)),
@@ -242,6 +245,15 @@ impl TitleBarInfo {
 }
 
 impl ViewRefInfo {
+    /// The views it holds, each as a field, a struct and a module.
+    pub fn views(&self) -> impl Iterator<Item = (String, String, String)> {
+        let main = (self.field_name.clone(), self.struct_name.clone(), self.module_name.clone());
+        let extra = self.extra_views.iter();
+        std::iter::once(main).chain(
+            extra.map(|(field, module, name)| (field.clone(), name.clone(), module.clone())),
+        )
+    }
+
     pub fn is_multi(&self) -> bool {
         !self.extra_views.is_empty()
     }
@@ -307,6 +319,7 @@ pub fn collect_cross_view_intercepts(
     sub_view_id: Uuid,
     sub_view_root: &Widget,
     sub_view_names: &HashMap<WidgetId, String>,
+    type_system: &TypeSystem,
     parent_view_names: &HashMap<WidgetId, String>,
     parent_view_id: Uuid,
     view_reference_index: Option<&ViewReferenceIndex>,
@@ -358,11 +371,10 @@ pub fn collect_cross_view_intercepts(
             let Some(widget) = find_widget_by_id(sub_view_root, widget_id) else {
                 continue;
             };
-            let snake_name = sub_view_names
-                .get(&widget_id)
-                .cloned()
-                .unwrap_or_else(|| "widget".to_string());
-            let Some(pattern) = widget_event_variant_pattern(widget, &snake_name, &row.event_type)
+            let Some(pattern) = parts::events(widget, sub_view_names, type_system)
+                .into_iter()
+                .find(|event| event.name == row.event_type)
+                .map(|event| event.pattern(""))
             else {
                 continue;
             };
@@ -545,133 +557,6 @@ fn find_widget_by_id(root: &Widget, id: WidgetId) -> Option<&Widget> {
     None
 }
 
-fn widget_event_variant_pattern(
-    widget: &Widget,
-    snake_name: &str,
-    event_type: &str,
-) -> Option<String> {
-    let pascal = to_pascal_case(snake_name);
-    let has_custom = !widget.properties.widget_name.trim().is_empty();
-    match widget.widget_type {
-        WidgetType::Button => match event_type {
-            "on_press" => {
-                let props = &widget.properties;
-                if props.button_on_press_enabled
-                    || props.button_on_press_maybe_enabled
-                    || props.button_on_press_with_enabled
-                {
-                    if has_custom {
-                        Some(pascal)
-                    } else {
-                        Some(format!("{}Pressed", pascal))
-                    }
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        },
-        WidgetType::TextEditor => match event_type {
-            "on_edit" => {
-                if has_custom {
-                    Some(format!("{}(_)", pascal))
-                } else {
-                    Some(format!("{}Edited(_)", pascal))
-                }
-            }
-            _ => None,
-        },
-        WidgetType::TextInput => match event_type {
-            "on_input" => {
-                if has_custom {
-                    Some(format!("{}(_)", pascal))
-                } else {
-                    Some(format!("{}OnInput(_)", pascal))
-                }
-            }
-            "on_submit" => {
-                if has_custom {
-                    Some(format!("{}Submitted", pascal))
-                } else {
-                    Some(format!("{}Submitted", pascal))
-                }
-            }
-            "on_paste" => {
-                if has_custom {
-                    Some(format!("{}Pasted(_)", pascal))
-                } else {
-                    Some(format!("{}Pasted(_)", pascal))
-                }
-            }
-            _ => None,
-        },
-        WidgetType::Checkbox => match event_type {
-            "on_toggle" => {
-                if has_custom {
-                    Some(format!("{}(_)", pascal))
-                } else {
-                    Some(format!("{}Toggled(_)", pascal))
-                }
-            }
-            _ => None,
-        },
-        WidgetType::Radio => match event_type {
-            "on_select" => {
-                if has_custom {
-                    Some(format!("{}(_)", pascal))
-                } else {
-                    Some(format!("{}Selected(_)", pascal))
-                }
-            }
-            _ => None,
-        },
-        WidgetType::Slider | WidgetType::VerticalSlider | WidgetType::Split => match event_type {
-            "on_change" => {
-                if has_custom {
-                    Some(format!("{}(_)", pascal))
-                } else {
-                    Some(format!("{}Changed(_)", pascal))
-                }
-            }
-            _ => None,
-        },
-        WidgetType::Sensor => match event_type {
-            "on_show" => Some(format!("{}Shown(_, _)", pascal)),
-            "on_resize" => Some(format!("{}Resized(_, _)", pascal)),
-            "on_hide" => Some(format!("{}Hidden", pascal)),
-            _ => None,
-        },
-        WidgetType::Toggler => match event_type {
-            "on_toggle" => {
-                if has_custom {
-                    Some(format!("{}(_)", pascal))
-                } else {
-                    Some(format!("{}Toggled(_)", pascal))
-                }
-            }
-            _ => None,
-        },
-        WidgetType::PickList => match event_type {
-            "on_select" => {
-                if has_custom {
-                    Some(format!("{}(_)", pascal))
-                } else {
-                    Some(format!("{}Selected(_)", pascal))
-                }
-            }
-            _ => None,
-        },
-        WidgetType::MouseArea => match event_type {
-            "on_press" => Some(format!("{}Pressed", pascal)),
-            "on_release" => Some(format!("{}Released", pascal)),
-            "on_right_press" => Some(format!("{}RightPressed", pascal)),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-/// Collect all ViewReference widgets from a widget tree, resolving each against the views map.
 pub fn collect_view_refs(root: &Widget, views: &BTreeMap<Uuid, AppView>) -> Vec<ViewRefInfo> {
     let mut refs = Vec::new();
     collect_view_refs_recursive(root, views, &mut refs);
@@ -1250,292 +1135,20 @@ pub fn generate_view_selection_enums(b: &mut CodeBuilder, view_refs: &[ViewRefIn
     }
 }
 
+/// Whether any widget reports something.
 fn generate_message_variants(
     b: &mut CodeBuilder,
-    widget: &Widget,
+    root: &Widget,
     names: &HashMap<WidgetId, String>,
     type_system: &TypeSystem,
 ) -> bool {
-    let name = names
-        .get(&widget.id)
-        .unwrap_or(&"widget".to_string())
-        .clone();
-    let props = &widget.properties;
     let mut emitted = false;
-
-    let has_custom_name = !props.widget_name.trim().is_empty();
-    let v = to_pascal_case(&name);
-    match widget.widget_type {
-        WidgetType::Button => {
-            if props.button_on_press_enabled
-                || props.button_on_press_maybe_enabled
-                || props.button_on_press_with_enabled
-            {
-                if has_custom_name {
-                    b.line(&format!("{},", v));
-                } else {
-                    b.line(&format!("{}Pressed,", v));
-                }
-                emitted = true;
-            }
-        }
-        WidgetType::TextEditor => {
-            if has_custom_name {
-                b.line(&format!("{}(text_editor::Action),", v));
-            } else {
-                b.line(&format!("{}Edited(text_editor::Action),", v));
-            }
+    crate::schema::each_widget(root, &mut |widget| {
+        for event in parts::events(widget, names, type_system) {
+            b.line(&event.declaration());
             emitted = true;
         }
-        WidgetType::TextInput => {
-            if has_custom_name {
-                b.line(&format!("{}(String),", v));
-            } else {
-                b.line(&format!("{}OnInput(String),", v));
-            }
-            emitted = true;
-            if props.text_input_on_submit {
-                b.line(&format!("{}Submitted,", v));
-            }
-            if props.text_input_on_paste {
-                b.line(&format!("{}Pasted(String),", v));
-            }
-        }
-        WidgetType::Checkbox => {
-            if has_custom_name {
-                b.line(&format!("{}(bool),", v));
-            } else {
-                b.line(&format!("{}Toggled(bool),", v));
-            }
-            emitted = true;
-        }
-        WidgetType::Radio => {
-            if has_custom_name {
-                b.line(&format!("{}(usize),", v));
-            } else {
-                b.line(&format!("{}Selected(usize),", v));
-            }
-            emitted = true;
-        }
-        WidgetType::Slider | WidgetType::VerticalSlider => {
-            if has_custom_name {
-                b.line(&format!("{}(f32),", v));
-            } else {
-                b.line(&format!("{}Changed(f32),", v));
-            }
-            emitted = true;
-        }
-        WidgetType::Split => {
-            if has_custom_name {
-                b.line(&format!("{}(f32),", v));
-            } else {
-                b.line(&format!("{}Changed(f32),", v));
-            }
-            emitted = true;
-        }
-        WidgetType::Sensor => {
-            if props.sensor_on_show {
-                b.line(&format!("{}Shown(f32, f32),", to_pascal_case(&name)));
-                emitted = true;
-            }
-            if props.sensor_on_resize {
-                b.line(&format!("{}Resized(f32, f32),", to_pascal_case(&name)));
-                emitted = true;
-            }
-            if props.sensor_on_hide {
-                b.line(&format!("{}Hidden,", to_pascal_case(&name)));
-                emitted = true;
-            }
-        }
-        WidgetType::Toggler => {
-            if has_custom_name {
-                b.line(&format!("{}(bool),", v));
-            } else {
-                b.line(&format!("{}Toggled(bool),", v));
-            }
-            emitted = true;
-        }
-        // Toast is not here: a toast stack has no `open()` and no
-        // `on_toggle()` — it shows whatever toasts are in it. The builder's
-        // canvas gives it a toggle of its own to stay selectable, and that
-        // handle is not part of the generated code.
-        WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
-            if has_custom_name {
-                b.line(&format!("{}(bool),", v));
-            } else {
-                b.line(&format!("{}Toggled(bool),", v));
-            }
-            emitted = true;
-        }
-        WidgetType::DatePicker => {
-            b.line(&format!("{}OpenRequested,", v));
-            b.line(&format!(
-                "{}Changed(widgets::date_picker::DateSelection),",
-                v
-            ));
-            b.line(&format!(
-                "{}ChangedWithTime(widgets::date_picker::DateSelection, widgets::date_picker::TimeSelection),",
-                v
-            ));
-            b.line(&format!("{}Closed,", v));
-            emitted = true;
-        }
-        // Every one of these reports what the state should become — the
-        // widget holds none of it. They all keep their suffix, since a table
-        // emits several and a named widget's variant would otherwise collapse
-        // them into one another.
-        WidgetType::DataTable => {
-            if props.data_table_row_selection.is_on() {
-                b.line(&format!(
-                    "{}RowsSelected(std::collections::BTreeSet<usize>),",
-                    v
-                ));
-                emitted = true;
-            }
-
-            if props.data_table_column_selection.is_on() {
-                b.line(&format!(
-                    "{}ColumnsSelected(std::collections::BTreeSet<usize>),",
-                    v
-                ));
-                emitted = true;
-            }
-
-            if props.data_table_cell_selection.is_on() {
-                b.line(&format!(
-                    "{}CellsSelected(std::collections::BTreeSet<advanced_table::CellPosition>),",
-                    v
-                ));
-                emitted = true;
-            }
-
-            if props.data_table_sorting {
-                b.line(&format!("{}Sorted(Option<advanced_table::Sort>),", v));
-                emitted = true;
-            }
-
-            if props.data_table_on_copy {
-                b.line(&format!("{}Copied,", v));
-                emitted = true;
-            }
-
-            if props.data_table_on_right_click {
-                b.line(&format!("{}RightClicked(advanced_table::Click),", v));
-                emitted = true;
-            }
-
-            if props.data_table_reorderable && !props.data_table_columns.is_empty() {
-                b.line(&format!("{}Reordered(usize, usize),", v));
-                emitted = true;
-            }
-        }
-        WidgetType::PickList => {
-            if has_custom_name {
-                b.line(&format!("{}(String),", v));
-            } else {
-                b.line(&format!("{}Selected(String),", v));
-            }
-            emitted = true;
-        }
-        WidgetType::ComboBox => {
-            let type_name = if let Some(ref enum_id) = props.referenced_enum {
-                if let Some(enum_def) = type_system.get_enum(enum_id.clone()) {
-                    enum_def.name.clone()
-                } else {
-                    "String".to_string()
-                }
-            } else {
-                "String".to_string()
-            };
-
-            b.line(&format!(
-                "{}Selected({}),",
-                to_pascal_case(&name),
-                type_name
-            ));
-            emitted = true;
-            if props.combobox_use_on_input {
-                b.line(&format!("{}OnInput(String),", to_pascal_case(&name)));
-            }
-            if props.combobox_use_on_option_hovered {
-                b.line(&format!(
-                    "{}OnOptionHovered({}),",
-                    to_pascal_case(&name),
-                    type_name
-                ));
-            }
-            if props.combobox_use_on_open {
-                b.line(&format!("{}OnOpen,", to_pascal_case(&name)));
-            }
-            if props.combobox_use_on_close {
-                b.line(&format!("{}OnClose,", to_pascal_case(&name)));
-            }
-        }
-        WidgetType::Markdown => {
-            b.line(&format!(
-                "{}LinkClicked(markdown::Uri),",
-                to_pascal_case(&name)
-            ));
-            emitted = true;
-        }
-        WidgetType::MouseArea => {
-            let any = props.mousearea_on_press
-                || props.mousearea_on_release
-                || props.mousearea_on_double_click
-                || props.mousearea_on_right_press
-                || props.mousearea_on_right_release
-                || props.mousearea_on_middle_press
-                || props.mousearea_on_middle_release
-                || props.mousearea_on_scroll
-                || props.mousearea_on_enter
-                || props.mousearea_on_move
-                || props.mousearea_on_exit;
-            if any {
-                emitted = true;
-            }
-            if props.mousearea_on_press {
-                b.line(&format!("{}Pressed,", to_pascal_case(&name)));
-            }
-            if props.mousearea_on_release {
-                b.line(&format!("{}Released,", to_pascal_case(&name)));
-            }
-            if props.mousearea_on_double_click {
-                b.line(&format!("{}DoubleClicked,", to_pascal_case(&name)));
-            }
-            if props.mousearea_on_right_press {
-                b.line(&format!("{}RightPressed,", to_pascal_case(&name)));
-            }
-            if props.mousearea_on_right_release {
-                b.line(&format!("{}RightReleased,", to_pascal_case(&name)));
-            }
-            if props.mousearea_on_middle_press {
-                b.line(&format!("{}MiddlePressed,", to_pascal_case(&name)));
-            }
-            if props.mousearea_on_middle_release {
-                b.line(&format!("{}MiddleReleased,", to_pascal_case(&name)));
-            }
-            if props.mousearea_on_scroll {
-                b.line(&format!(
-                    "{}Scrolled(mouse::ScrollDelta),",
-                    to_pascal_case(&name)
-                ));
-            }
-            if props.mousearea_on_enter {
-                b.line(&format!("{}Entered(Point),", to_pascal_case(&name)));
-            }
-            if props.mousearea_on_move {
-                b.line(&format!("{}Moved(Point),", to_pascal_case(&name)));
-            }
-            if props.mousearea_on_exit {
-                b.line(&format!("{}Exited(Point),", to_pascal_case(&name)));
-            }
-        }
-        _ => {}
-    }
-
-    for child in &widget.children {
-        emitted |= generate_message_variants(b, child, names, type_system);
-    }
+    });
     emitted
 }
 
@@ -1543,6 +1156,7 @@ pub fn generate_update(
     b: &mut CodeBuilder,
     root: &Widget,
     names: &HashMap<WidgetId, String>,
+    type_system: &TypeSystem,
     current_view_id: Uuid,
     view_refs: &[ViewRefInfo],
     view_names: &HashMap<Uuid, String>,
@@ -1613,10 +1227,11 @@ pub fn generate_update(
         b.line("}");
     }
 
-    generate_match_arms(
+    let has_variants = generate_match_arms(
         b,
         root,
         names,
+        type_system,
         current_view_id,
         view_names,
         &all_names,
@@ -1759,7 +1374,6 @@ pub fn generate_update(
         b.line("Message::NavigateTo(_) => {}");
     }
 
-    let has_variants = has_any_message_variants(root);
     if !has_variants
         && !has_sub_variants
         && view_refs.is_empty()
@@ -1775,68 +1389,13 @@ pub fn generate_update(
     b.line("}");
 }
 
-fn has_any_message_variants(widget: &Widget) -> bool {
-    let props = &widget.properties;
-    let self_has = match widget.widget_type {
-        WidgetType::Button => {
-            props.button_on_press_enabled
-                || props.button_on_press_maybe_enabled
-                || props.button_on_press_with_enabled
-        }
-        WidgetType::TextEditor
-        | WidgetType::TextInput
-        | WidgetType::Checkbox
-        | WidgetType::Radio
-        | WidgetType::Slider
-        | WidgetType::VerticalSlider
-        | WidgetType::Split
-        | WidgetType::Toggler
-        | WidgetType::Popover
-        | WidgetType::Menu
-        | WidgetType::Layer
-        | WidgetType::DatePicker
-        | WidgetType::PickList
-        | WidgetType::ComboBox
-        | WidgetType::Markdown => true,
-        WidgetType::MouseArea => {
-            props.mousearea_on_press
-                || props.mousearea_on_release
-                || props.mousearea_on_double_click
-                || props.mousearea_on_right_press
-                || props.mousearea_on_right_release
-                || props.mousearea_on_middle_press
-                || props.mousearea_on_middle_release
-                || props.mousearea_on_scroll
-                || props.mousearea_on_enter
-                || props.mousearea_on_move
-                || props.mousearea_on_exit
-        }
-        WidgetType::Sensor => {
-            props.sensor_on_show || props.sensor_on_resize || props.sensor_on_hide
-        }
-        // A data grid reports only what it was asked to. A table with no
-        // selection, no sort and no click handlers emits nothing.
-        WidgetType::DataTable => {
-            props.data_table_row_selection.is_on()
-                || props.data_table_column_selection.is_on()
-                || props.data_table_cell_selection.is_on()
-                || props.data_table_sorting
-                || props.data_table_on_copy
-                || props.data_table_on_right_click
-                || props.data_table_reorderable
-        }
-        _ => false,
-    };
-    if self_has {
-        return true;
-    }
-    widget.children.iter().any(has_any_message_variants)
-}
-
+/// Writes an arm for everything the widgets report. Returns whether there was
+/// anything.
 fn generate_match_arms(
     b: &mut CodeBuilder,
-    widget: &Widget,
+    root: &Widget,
     names: &HashMap<WidgetId, String>,
+    type_system: &TypeSystem,
     current_view_id: Uuid,
     view_names: &HashMap<Uuid, String>,
     all_names: &HashMap<(Uuid, WidgetId), String>,
@@ -1846,820 +1405,98 @@ fn generate_match_arms(
     view_reference_selection_index: &ViewReferenceSelectionIndex,
     is_main: bool,
     callable_method_names: &HashMap<Uuid, String>,
-) {
-    let name = names
-        .get(&widget.id)
-        .unwrap_or(&"widget".to_string())
-        .clone();
-    let props = &widget.properties;
+) -> bool {
+    let known_view_ids: HashSet<Uuid> =
+        view_names.keys().copied().chain(std::iter::once(current_view_id)).collect();
+    let mut emitted = false;
 
-    let has_custom_name = !props.widget_name.trim().is_empty();
-    let v = to_pascal_case(&handle_whitespace(&name));
-    let sname = to_snake_case(&name);
-    let known_view_ids: HashSet<Uuid> = view_names
-        .keys()
-        .copied()
-        .chain(std::iter::once(current_view_id))
+    crate::schema::each_widget(root, &mut |widget| {
+        for event in parts::events(widget, names, type_system) {
+            emitted = true;
+            let lowered = find_flow_graphs(
+                all_flows,
+                current_view_id,
+                widget.id,
+                event.name,
+                Some(&known_view_ids),
+                view_reference_index,
+            );
+            let mut body = CodeBuilder::new();
+            emit_lowered_action_graphs(
+                &mut body,
+                &lowered,
+                current_view_id,
+                view_names,
+                all_names,
+                view_field_names,
+                view_reference_selection_index,
+                is_main,
+                callable_method_names,
+            );
+            write_arm(b, &event, &body.build());
+        }
+    });
+    emitted
+}
+
+/// Writes the arm of one event: what it stores, then what the flows do.
+fn write_arm(b: &mut CodeBuilder, event: &parts::WidgetEvent, flows: &str) {
+    let mut lines: Vec<String> = event
+        .store
+        .iter()
+        .map(|statement| {
+            // What a flow uses afterwards cannot be moved into the state.
+            event
+                .carries
+                .iter()
+                .filter(|carried| !["bool", "f32", "usize"].contains(&carried.ty.as_str()))
+                .filter(|carried| parts::mentions(flows, carried.name))
+                .fold(statement.clone(), |statement, carried| {
+                    let (name, end) = (carried.name, format!("= {};", carried.name));
+                    let wrapped = format!("Some({name})");
+                    statement
+                        .replace(&end, &format!("= {name}.clone();"))
+                        .replace(&wrapped, &format!("Some({name}.clone())"))
+                })
+        })
         .collect();
-    match widget.widget_type {
-        WidgetType::Button => {
-            if props.button_on_press_enabled
-                || props.button_on_press_maybe_enabled
-                || props.button_on_press_with_enabled
-            {
-                let arm = if has_custom_name {
-                    v.clone()
-                } else {
-                    format!("{}Pressed", v)
-                };
-                b.line(&format!("Message::{} => {{", arm));
-                b.increase_indent();
-                let lowered = find_flow_graphs(
-                    all_flows,
-                    current_view_id,
-                    widget.id,
-                    "on_press",
-                    Some(&known_view_ids),
-                    view_reference_index,
-                );
-                if !emit_lowered_action_graphs(
-                    b,
-                    &lowered,
-                    current_view_id,
-                    view_names,
-                    all_names,
-                    view_field_names,
-                    view_reference_selection_index,
-                    is_main,
-                    callable_method_names,
-                ) {
-                    b.line(&format!("// {} pressed", name));
-                }
-                b.decrease_indent();
-                b.line("}");
-            }
-        }
-        WidgetType::TextEditor => {
-            let arm = if has_custom_name {
-                format!("{}(action)", v)
-            } else {
-                format!("{}Edited(action)", v)
-            };
-            b.line(&format!("Message::{} => {{", arm));
-            b.increase_indent();
-            b.line(&format!("self.{}_content.perform(action.clone());", sname));
-            b.line(&format!(
-                "self.{}_text = self.{}_content.text();",
-                sname, sname
-            ));
-            b.line("if action.is_edit() {");
-            b.increase_indent();
-            b.line(&format!("let text = self.{}_text.clone();", sname));
-            let lowered = find_flow_graphs(
-                all_flows,
-                current_view_id,
-                widget.id,
-                "on_edit",
-                Some(&known_view_ids),
-                view_reference_index,
-            );
-            let emitted_graph = emit_lowered_action_graphs(
-                b,
-                &lowered,
-                current_view_id,
-                view_names,
-                all_names,
-                view_field_names,
-                view_reference_selection_index,
-                is_main,
-                callable_method_names,
-            );
-            if !emitted_graph {
-                b.line("// Text editor content already synchronized above.");
-            }
-            b.decrease_indent();
-            b.line("}");
-            b.decrease_indent();
-            b.line("}");
-        }
-        WidgetType::TextInput => {
-            let arm = if has_custom_name {
-                format!("{}(value)", v)
-            } else {
-                format!("{}OnInput(value)", v)
-            };
-            b.line(&format!("Message::{} => {{", arm));
-            b.increase_indent();
-            let lowered = find_flow_graphs(
-                all_flows,
-                current_view_id,
-                widget.id,
-                "on_input",
-                Some(&known_view_ids),
-                view_reference_index,
-            );
-            if !emit_lowered_action_graphs(
-                b,
-                &lowered,
-                current_view_id,
-                view_names,
-                all_names,
-                view_field_names,
-                view_reference_selection_index,
-                is_main,
-                callable_method_names,
-            ) {
-                b.line(&format!("self.{}_value = value;", sname));
-            }
-            b.decrease_indent();
-            b.line("}");
 
-            if props.text_input_on_submit {
-                b.line(&format!("Message::{}Submitted => {{", v));
-                b.increase_indent();
-                let lowered = find_flow_graphs(
-                    all_flows,
-                    current_view_id,
-                    widget.id,
-                    "on_submit",
-                    Some(&known_view_ids),
-                    view_reference_index,
-                );
-                if !emit_lowered_action_graphs(
-                    b,
-                    &lowered,
-                    current_view_id,
-                    view_names,
-                    all_names,
-                    view_field_names,
-                    view_reference_selection_index,
-                    is_main,
-                    callable_method_names,
-                ) {
-                    b.line("// Handle text input submission (Enter key pressed)");
-                    b.line(&format!("// Current value: self.{}_value", sname));
-                }
-                b.decrease_indent();
-                b.line("}");
+    if !flows.trim().is_empty() {
+        let taken = event.carries.iter().filter(|carried| {
+            carried.from != carried.name && parts::mentions(flows, carried.name)
+        });
+        let taken = taken.map(|carried| format!("let {} = {};", carried.name, carried.from));
+        match &event.guard {
+            Some(guard) => {
+                lines.push(format!("if {guard} {{"));
+                lines.extend(taken.map(|line| format!("    {line}")));
+                lines.extend(flows.lines().map(|line| format!("    {line}")));
+                lines.push("}".to_string());
             }
-
-            if props.text_input_on_paste {
-                b.line(&format!("Message::{}Pasted(pasted_text) => {{", v));
-                b.increase_indent();
-                let lowered = find_flow_graphs(
-                    all_flows,
-                    current_view_id,
-                    widget.id,
-                    "on_paste",
-                    Some(&known_view_ids),
-                    view_reference_index,
-                );
-                if !emit_lowered_action_graphs(
-                    b,
-                    &lowered,
-                    current_view_id,
-                    view_names,
-                    all_names,
-                    view_field_names,
-                    view_reference_selection_index,
-                    is_main,
-                    callable_method_names,
-                ) {
-                    b.line("// Handle text being pasted");
-                    b.line("// pasted_text contains the pasted string");
-                    b.line("// Note: on_input will also fire with the new combined value");
-                    b.line(&format!("self.{}_value = pasted_text;", sname));
-                }
-                b.decrease_indent();
-                b.line("}");
+            None => {
+                lines.extend(taken);
+                lines.extend(flows.lines().map(str::to_string));
             }
         }
-        WidgetType::Checkbox => {
-            let arm = if has_custom_name {
-                format!("{}(checked)", v)
-            } else {
-                format!("{}Toggled(checked)", v)
-            };
-            b.line(&format!("Message::{} => {{", arm));
-            b.increase_indent();
-            let lowered = find_flow_graphs(
-                all_flows,
-                current_view_id,
-                widget.id,
-                "on_toggle",
-                Some(&known_view_ids),
-                view_reference_index,
-            );
-            if !emit_lowered_action_graphs(
-                b,
-                &lowered,
-                current_view_id,
-                view_names,
-                all_names,
-                view_field_names,
-                view_reference_selection_index,
-                is_main,
-                callable_method_names,
-            ) {
-                b.line(&format!("self.{}_checked = checked;", sname));
-            }
-            b.decrease_indent();
-            b.line("}");
-        }
-        WidgetType::Radio => {
-            let arm = if has_custom_name {
-                format!("{}(index)", v)
-            } else {
-                format!("{}Selected(index)", v)
-            };
-            b.line(&format!("Message::{} => {{", arm));
-            b.increase_indent();
-            let lowered = find_flow_graphs(
-                all_flows,
-                current_view_id,
-                widget.id,
-                "on_select",
-                Some(&known_view_ids),
-                view_reference_index,
-            );
-            if !emit_lowered_action_graphs(
-                b,
-                &lowered,
-                current_view_id,
-                view_names,
-                all_names,
-                view_field_names,
-                view_reference_selection_index,
-                is_main,
-                callable_method_names,
-            ) {
-                b.line(&format!("self.{}_selected = index;", sname));
-            }
-            b.decrease_indent();
-            b.line("}");
-        }
-        WidgetType::Slider | WidgetType::VerticalSlider => {
-            let arm = if has_custom_name {
-                format!("{}(value)", v)
-            } else {
-                format!("{}Changed(value)", v)
-            };
-            b.line(&format!("Message::{} => {{", arm));
-            b.increase_indent();
-            let lowered = find_flow_graphs(
-                all_flows,
-                current_view_id,
-                widget.id,
-                "on_change",
-                Some(&known_view_ids),
-                view_reference_index,
-            );
-            if !emit_lowered_action_graphs(
-                b,
-                &lowered,
-                current_view_id,
-                view_names,
-                all_names,
-                view_field_names,
-                view_reference_selection_index,
-                is_main,
-                callable_method_names,
-            ) {
-                b.line(&format!("self.{}_value = value;", sname));
-            }
-            b.decrease_indent();
-            b.line("}");
-        }
-        WidgetType::Split => {
-            let arm = if has_custom_name {
-                format!("{}(value)", v)
-            } else {
-                format!("{}Changed(value)", v)
-            };
-            b.line(&format!("Message::{} => {{", arm));
-            b.increase_indent();
-            let lowered = find_flow_graphs(
-                all_flows,
-                current_view_id,
-                widget.id,
-                "on_change",
-                Some(&known_view_ids),
-                view_reference_index,
-            );
-            if !emit_lowered_action_graphs(
-                b,
-                &lowered,
-                current_view_id,
-                view_names,
-                all_names,
-                view_field_names,
-                view_reference_selection_index,
-                is_main,
-                callable_method_names,
-            ) {
-                b.line(&format!("self.{}_split_at = value;", sname));
-            }
-            b.decrease_indent();
-            b.line("}");
-        }
-        WidgetType::Sensor => {
-            let sensor_variant = to_pascal_case(&name);
-            if props.sensor_on_show {
-                b.line(&format!(
-                    "Message::{}Shown(width, height) => {{",
-                    sensor_variant
-                ));
-                b.increase_indent();
-                b.line("let _ = (width, height);");
-                let lowered = find_flow_graphs(
-                    all_flows,
-                    current_view_id,
-                    widget.id,
-                    "on_show",
-                    Some(&known_view_ids),
-                    view_reference_index,
-                );
-                emit_lowered_action_graphs(
-                    b,
-                    &lowered,
-                    current_view_id,
-                    view_names,
-                    all_names,
-                    view_field_names,
-                    view_reference_selection_index,
-                    is_main,
-                    callable_method_names,
-                );
-                b.decrease_indent();
-                b.line("}");
-            }
-            if props.sensor_on_resize {
-                b.line(&format!(
-                    "Message::{}Resized(width, height) => {{",
-                    sensor_variant
-                ));
-                b.increase_indent();
-                b.line("let _ = (width, height);");
-                let lowered = find_flow_graphs(
-                    all_flows,
-                    current_view_id,
-                    widget.id,
-                    "on_resize",
-                    Some(&known_view_ids),
-                    view_reference_index,
-                );
-                emit_lowered_action_graphs(
-                    b,
-                    &lowered,
-                    current_view_id,
-                    view_names,
-                    all_names,
-                    view_field_names,
-                    view_reference_selection_index,
-                    is_main,
-                    callable_method_names,
-                );
-                b.decrease_indent();
-                b.line("}");
-            }
-            if props.sensor_on_hide {
-                b.line(&format!("Message::{}Hidden => {{", sensor_variant));
-                b.increase_indent();
-                let lowered = find_flow_graphs(
-                    all_flows,
-                    current_view_id,
-                    widget.id,
-                    "on_hide",
-                    Some(&known_view_ids),
-                    view_reference_index,
-                );
-                emit_lowered_action_graphs(
-                    b,
-                    &lowered,
-                    current_view_id,
-                    view_names,
-                    all_names,
-                    view_field_names,
-                    view_reference_selection_index,
-                    is_main,
-                    callable_method_names,
-                );
-                b.decrease_indent();
-                b.line("}");
-            }
-        }
-        WidgetType::Toggler => {
-            let arm = if has_custom_name {
-                format!("{}(active)", v)
-            } else {
-                format!("{}Toggled(active)", v)
-            };
-            b.line(&format!("Message::{} => {{", arm));
-            b.increase_indent();
-            let lowered = find_flow_graphs(
-                all_flows,
-                current_view_id,
-                widget.id,
-                "on_toggle",
-                Some(&known_view_ids),
-                view_reference_index,
-            );
-            if !emit_lowered_action_graphs(
-                b,
-                &lowered,
-                current_view_id,
-                view_names,
-                all_names,
-                view_field_names,
-                view_reference_selection_index,
-                is_main,
-                callable_method_names,
-            ) {
-                b.line(&format!("self.{}_active = active;", sname));
-            }
-            b.decrease_indent();
-            b.line("}");
-        }
-        // Toast has no toggle to handle — see the message enum above.
-        WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
-            let arm = if has_custom_name {
-                format!("{}(is_open)", v)
-            } else {
-                format!("{}Toggled(is_open)", v)
-            };
-            b.line(&format!("Message::{} => {{", arm));
-            b.increase_indent();
-            b.line(&format!("self.{}_open = is_open;", sname));
-            let lowered = find_flow_graphs(
-                all_flows,
-                current_view_id,
-                widget.id,
-                "on_toggle",
-                Some(&known_view_ids),
-                view_reference_index,
-            );
-            let _ = emit_lowered_action_graphs(
-                b,
-                &lowered,
-                current_view_id,
-                view_names,
-                all_names,
-                view_field_names,
-                view_reference_selection_index,
-                is_main,
-                callable_method_names,
-            );
-            b.decrease_indent();
-            b.line("}");
-        }
-        WidgetType::DatePicker => {
-            b.line(&format!("Message::{}OpenRequested => {{", v));
-            b.increase_indent();
-            b.line(&format!("self.{}_open = true;", sname));
-            b.decrease_indent();
-            b.line("}");
-
-            b.line(&format!("Message::{}Changed(selection) => {{", v));
-            b.increase_indent();
-            b.line(&format!("self.{}_selection = selection;", sname));
-            b.decrease_indent();
-            b.line("}");
-
-            b.line(&format!(
-                "Message::{}ChangedWithTime(selection, time) => {{",
-                v
-            ));
-            b.increase_indent();
-            b.line(&format!("self.{}_selection = selection;", sname));
-            b.line(&format!("self.{}_time = time;", sname));
-            b.decrease_indent();
-            b.line("}");
-
-            b.line(&format!("Message::{}Closed => {{", v));
-            b.increase_indent();
-            b.line(&format!("self.{}_open = false;", sname));
-            b.decrease_indent();
-            b.line("}");
-        }
-        // Storing what the table reported is the whole of these arms: the
-        // widget renders the state and says what it should become, so the app
-        // holds it and hands it back on the next `view`.
-        WidgetType::DataTable => {
-            if props.data_table_row_selection.is_on() {
-                b.line(&format!("Message::{}RowsSelected(rows) => {{", v));
-                b.increase_indent();
-                b.line(&format!("self.{}_selected_rows = rows;", sname));
-                b.decrease_indent();
-                b.line("}");
-            }
-
-            if props.data_table_column_selection.is_on() {
-                b.line(&format!("Message::{}ColumnsSelected(columns) => {{", v));
-                b.increase_indent();
-                b.line(&format!("self.{}_selected_columns = columns;", sname));
-                b.decrease_indent();
-                b.line("}");
-            }
-
-            if props.data_table_cell_selection.is_on() {
-                b.line(&format!("Message::{}CellsSelected(cells) => {{", v));
-                b.increase_indent();
-                b.line(&format!("self.{}_selected_cells = cells;", sname));
-                b.decrease_indent();
-                b.line("}");
-            }
-
-            if props.data_table_sorting {
-                b.line(&format!("Message::{}Sorted(sort) => {{", v));
-                b.increase_indent();
-                b.line(&format!("self.{}_sort = sort;", sname));
-                // The table draws the control and reports the click; it does
-                // not touch the rows. Sorting them is the app's to do, and
-                // has to be, since only the app ever sees the values.
-                b.line(&format!("// TODO: sort `self.{}_rows` to match.", sname));
-                b.decrease_indent();
-                b.line("}");
-            }
-
-            if props.data_table_on_copy {
-                b.line(&format!("Message::{}Copied => {{", v));
-                b.increase_indent();
-                // The table only ever saw the `Element` built from a value,
-                // never the value, so it cannot do the copying itself.
-                b.line("// TODO: write the selection to the clipboard.");
-                b.line("// `advanced_table::selection::grid` lays it out as");
-                b.line("// the rectangle a spreadsheet expects.");
-                b.decrease_indent();
-                b.line("}");
-            }
-
-            if props.data_table_on_right_click {
-                b.line(&format!("Message::{}RightClicked(click) => {{", v));
-                b.increase_indent();
-                b.line("let _ = click;");
-                b.line("// TODO: show a context menu for `click`.");
-                b.decrease_indent();
-                b.line("}");
-            }
-
-            if props.data_table_reorderable && !props.data_table_columns.is_empty() {
-                b.line(&format!("Message::{}Reordered(from, to) => {{", v));
-                b.increase_indent();
-                // Remove and re-insert, which is exactly what the widget's
-                // own helper does and what the two indices mean.
-                b.line(&format!(
-                    "advanced_table::reorder(&mut self.{}_column_order, from, to);",
-                    sname
-                ));
-                b.decrease_indent();
-                b.line("}");
-            }
-        }
-        WidgetType::PickList => {
-            let arm = if has_custom_name {
-                format!("{}(value)", v)
-            } else {
-                format!("{}Selected(value)", v)
-            };
-            b.line(&format!("Message::{} => {{", arm));
-            b.increase_indent();
-            let lowered = find_flow_graphs(
-                all_flows,
-                current_view_id,
-                widget.id,
-                "on_select",
-                Some(&known_view_ids),
-                view_reference_index,
-            );
-            if !emit_lowered_action_graphs(
-                b,
-                &lowered,
-                current_view_id,
-                view_names,
-                all_names,
-                view_field_names,
-                view_reference_selection_index,
-                is_main,
-                callable_method_names,
-            ) {
-                b.line(&format!("self.{}_selected = Some(value);", sname));
-            }
-            b.decrease_indent();
-            b.line("}");
-        }
-        WidgetType::ComboBox => {
-            b.line(&format!(
-                "Message::{}Selected(value) => {{",
-                to_pascal_case(&name)
-            ));
-            b.increase_indent();
-            b.line(&format!("println!(\"{} selected: {{:?}}\", value);", name));
-            b.line(&format!("self.{}_value = value;", to_snake_case(&name)));
-            b.decrease_indent();
-            b.line("}");
-
-            if props.combobox_use_on_input {
-                b.line(&format!(
-                    "Message::{}OnInput(text) => {{",
-                    to_pascal_case(&name)
-                ));
-                b.increase_indent();
-                b.line(&format!("println!(\"{} input text: {{}}\", text);", name));
-                b.line("// You can filter options, update state, etc.");
-                b.decrease_indent();
-                b.line("}");
-            }
-
-            if props.combobox_use_on_option_hovered {
-                b.line(&format!(
-                    "Message::{}OnOptionHovered(option) => {{",
-                    to_pascal_case(&name)
-                ));
-                b.increase_indent();
-                b.line(&format!(
-                    "println!(\"{} option hovered: {{:?}}\", option);",
-                    name
-                ));
-                b.line("// Preview the hovered option, update UI, etc.");
-                b.decrease_indent();
-                b.line("}");
-            }
-
-            if props.combobox_use_on_open {
-                b.line(&format!("Message::{}OnOpen => {{", to_pascal_case(&name)));
-                b.increase_indent();
-                b.line(&format!("println!(\"{} opened!\");", name));
-                b.line("// Refresh data, log analytics, etc.");
-                b.decrease_indent();
-                b.line("}");
-            }
-
-            if props.combobox_use_on_close {
-                b.line(&format!("Message::{}OnClose => {{", to_pascal_case(&name)));
-                b.increase_indent();
-                b.line(&format!("println!(\"{} closed!\");", name));
-                b.line("// Save user choice, validate selection, etc.");
-                b.decrease_indent();
-                b.line("}");
-            }
-        }
-        WidgetType::Markdown => {
-            b.line(&format!(
-                "Message::{}LinkClicked(url) => {{",
-                to_pascal_case(&name)
-            ));
-            b.increase_indent();
-            b.line("// Handle markdown link click");
-            b.line("// url is a markdown::Uri containing the link target");
-            b.decrease_indent();
-            b.line("}");
-        }
-        WidgetType::MouseArea => {
-            if props.mousearea_on_press {
-                b.line(&format!("Message::{}Pressed => {{", to_pascal_case(&name)));
-                b.increase_indent();
-                b.line("// Handle left mouse button press");
-                b.decrease_indent();
-                b.line("}");
-            }
-            if props.mousearea_on_release {
-                b.line(&format!("Message::{}Released => {{", to_pascal_case(&name)));
-                b.increase_indent();
-                b.line("// Handle left mouse button release");
-                b.decrease_indent();
-                b.line("}");
-            }
-            if props.mousearea_on_double_click {
-                b.line(&format!(
-                    "Message::{}DoubleClicked => {{",
-                    to_pascal_case(&name)
-                ));
-                b.increase_indent();
-                b.line("// Handle double click");
-                b.line("// Note: on_press and on_release will also fire");
-                b.decrease_indent();
-                b.line("}");
-            }
-            if props.mousearea_on_right_press {
-                b.line(&format!(
-                    "Message::{}RightPressed => {{",
-                    to_pascal_case(&name)
-                ));
-                b.increase_indent();
-                b.line("// Handle right mouse button press");
-                b.decrease_indent();
-                b.line("}");
-            }
-            if props.mousearea_on_right_release {
-                b.line(&format!(
-                    "Message::{}RightReleased => {{",
-                    to_pascal_case(&name)
-                ));
-                b.increase_indent();
-                b.line("// Handle right mouse button release");
-                b.decrease_indent();
-                b.line("}");
-            }
-            if props.mousearea_on_middle_press {
-                b.line(&format!(
-                    "Message::{}MiddlePressed => {{",
-                    to_pascal_case(&name)
-                ));
-                b.increase_indent();
-                b.line("// Handle middle mouse button press");
-                b.decrease_indent();
-                b.line("}");
-            }
-            if props.mousearea_on_middle_release {
-                b.line(&format!(
-                    "Message::{}MiddleReleased => {{",
-                    to_pascal_case(&name)
-                ));
-                b.increase_indent();
-                b.line("// Handle middle mouse button release");
-                b.decrease_indent();
-                b.line("}");
-            }
-            if props.mousearea_on_scroll {
-                b.line(&format!(
-                    "Message::{}Scrolled(delta) => {{",
-                    to_pascal_case(&name)
-                ));
-                b.increase_indent();
-                b.line("// Handle scroll event");
-                b.line("// delta is mouse::ScrollDelta enum:");
-                b.line("//   Lines { x: f32, y: f32 } - scroll in lines");
-                b.line("//   Pixels { x: f32, y: f32 } - scroll in pixels");
-                b.line("match delta {");
-                b.increase_indent();
-                b.line("mouse::ScrollDelta::Lines { x, y } => {");
-                b.increase_indent();
-                b.line("// Handle line-based scrolling");
-                b.decrease_indent();
-                b.line("}");
-                b.line("mouse::ScrollDelta::Pixels { x, y } => {");
-                b.increase_indent();
-                b.line("// Handle pixel-based scrolling");
-                b.decrease_indent();
-                b.line("}");
-                b.decrease_indent();
-                b.line("}");
-                b.decrease_indent();
-                b.line("}");
-            }
-            if props.mousearea_on_enter {
-                b.line(&format!(
-                    "Message::{}Entered(_point) => {{",
-                    to_pascal_case(&name)
-                ));
-                b.increase_indent();
-                b.line("// Handle mouse entering the area");
-                b.decrease_indent();
-                b.line("}");
-            }
-            if props.mousearea_on_move {
-                b.line(&format!(
-                    "Message::{}Moved(point) => {{",
-                    to_pascal_case(&name)
-                ));
-                b.increase_indent();
-                b.line("// Handle mouse movement within the area");
-                b.line("// point is Point { x: f32, y: f32 } relative to the widget's bounds");
-                b.line("let _x = point.x;");
-                b.line("let _y = point.y;");
-                b.decrease_indent();
-                b.line("}");
-            }
-            if props.mousearea_on_exit {
-                b.line(&format!(
-                    "Message::{}Exited(_point) => {{",
-                    to_pascal_case(&name)
-                ));
-                b.increase_indent();
-                b.line("// Handle mouse leaving the area");
-                b.decrease_indent();
-                b.line("}");
-            }
-        }
-        _ => {}
+    } else {
+        // Nothing asks whether the text changed.
+        lines.retain(|line| {
+            event.guard.as_ref().is_none_or(|guard| !line.starts_with(&format!("let {guard} ")))
+        });
     }
 
-    for child in &widget.children {
-        generate_match_arms(
-            b,
-            child,
-            names,
-            current_view_id,
-            view_names,
-            all_names,
-            view_field_names,
-            all_flows,
-            view_reference_index,
-            view_reference_selection_index,
-            is_main,
-            callable_method_names,
-        );
+    let pattern = event.pattern(&lines.join("\n"));
+    if lines.is_empty() {
+        b.line(&format!("Message::{pattern} => {{}}"));
+        return;
     }
+    b.line(&format!("Message::{pattern} => {{"));
+    b.increase_indent();
+    for line in &lines {
+        b.line(line);
+    }
+    b.decrease_indent();
+    b.line("}");
 }
 
 #[cfg(test)]

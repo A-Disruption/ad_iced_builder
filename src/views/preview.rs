@@ -13,15 +13,15 @@ use uuid::Uuid;
 
 use crate::action_system::node_kinds::ActionValue;
 use crate::action_system::state_ref::{
-    date_picker_open_state_key, overlay_open_state_key, view_reference_selection_state_key,
-    view_selection_state_key,
+    view_reference_selection_state_key, view_selection_state_key,
 };
-use crate::data_structures::properties::messages::PropertyChange;
 use crate::data_structures::types::type_implementations::*;
 use crate::data_structures::types::types::*;
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
 use crate::design_system::moonveil;
 use crate::enum_builder::TypeSystem;
+use crate::logic::Run;
+use crate::logic::run::Arg;
 use crate::preview_runtime::interpreter;
 use crate::views::theme_and_stylefn_builder::{CustomThemes, ThemePaneEnum};
 use widgets::collapsible::{self as collapsible_widget, CollapsibleGroup};
@@ -29,42 +29,53 @@ use widgets::date_picker as date_picker_widget;
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    // Widget Operations
-    PropertyChanged(WidgetId, PropertyChange, Option<Uuid>),
-
-    // Interactive widget messages
+    /// A widget reported something.
+    Event(Event),
+    /// An edit in a text editor, which keeps its cursor to itself.
     TextEditorAction(WidgetId, text_editor::Action, Option<Uuid>),
-    TextInputChanged(WidgetId, String, Option<Uuid>),
-    Submitted(WidgetId, Option<Uuid>),
-    TextPasted(WidgetId, String, Option<Uuid>),
-    CheckboxToggled(WidgetId, bool, Option<Uuid>),
-    RadioSelected(WidgetId, usize, Option<Uuid>),
-    SliderChanged(WidgetId, f32, Option<Uuid>),
-    SplitChanged(WidgetId, f32, Option<Uuid>),
-    SensorShown(WidgetId, f32, f32, Option<Uuid>),
-    SensorResized(WidgetId, f32, f32, Option<Uuid>),
-    SensorHidden(WidgetId, Option<Uuid>),
-    TogglerToggled(WidgetId, bool, Option<Uuid>),
-    PickListSelected(WidgetId, String, Option<Uuid>),
-    OverlayToggled(WidgetId, bool, Option<Uuid>),
-    DatePickerOpenRequested(WidgetId, Option<Uuid>),
-    DatePickerChanged(WidgetId, date_picker_widget::DateSelection, Option<Uuid>),
-    DatePickerChangedWithTime(
-        WidgetId,
-        date_picker_widget::DateSelection,
-        date_picker_widget::TimeSelection,
-        Option<Uuid>,
-    ),
-    DatePickerClosed(WidgetId, Option<Uuid>),
-    ComboBoxOnInput(WidgetId, String, Option<Uuid>),
-    ComboBoxOnOptionHovered(WidgetId, String, Option<Uuid>),
-    ComboBoxOnClose(WidgetId, Option<Uuid>),
-    ComboBoxOnOpen(WidgetId, Option<Uuid>),
+    /// The canvas's own handle on a stack of toasts.
+    ToastsToggled(WidgetId, bool, Option<Uuid>),
+    /// Starts the project over.
+    Restart,
+    /// Shows or hides the state.
+    PanelToggled,
     /// Emitted when a NavigateToView action node fires during preview.
     NavigatedToView(Uuid),
-    /// Button pressed — checked against action graph before defaulting to Noop.
-    ButtonPressed(WidgetId, Option<Uuid>),
     Noop,
+}
+
+/// What a widget of a view reported, by the names in `logic::parts`.
+#[derive(Debug, Clone)]
+pub struct Event {
+    pub view: Uuid,
+    pub widget: WidgetId,
+    pub name: &'static str,
+    pub args: Vec<Arg>,
+}
+
+fn event<const N: usize>(
+    widget: WidgetId,
+    view: Option<Uuid>,
+    name: &'static str,
+    args: [Arg; N],
+) -> Message {
+    match view {
+        Some(view) => Message::Event(Event { view, widget, name, args: args.into() }),
+        None => Message::Noop,
+    }
+}
+
+/// A selection as the script reads it.
+fn selection_arg(selection: &date_picker_widget::DateSelection) -> Arg {
+    let day = |date: &Option<date_picker_widget::Date>| {
+        date.map(|date| date.format("%Y-%m-%d").to_string()).unwrap_or_default()
+    };
+    Arg::Text(match selection {
+        date_picker_widget::DateSelection::Single(date) => format!("single|{}", day(date)),
+        date_picker_widget::DateSelection::Range { start, end } => {
+            format!("range|{}|{}", day(start), day(end))
+        }
+    })
 }
 
 /// Folds an optional upper bound into a [`Length`].
@@ -357,23 +368,16 @@ fn should_use_alternate_style(
         return false;
     }
 
-    match widget.properties.style_condition_field.as_deref() {
-        None => true,
-        Some(field) if field.trim().is_empty() => false,
-        Some(field) => {
-            let Some(expected) = widget
-                .properties
-                .style_condition_value
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-            else {
-                return false;
-            };
-
-            style_condition_matches(current_view_id, all_views, field.trim(), expected)
-        }
+    if widget.properties.style_condition_field.is_none() {
+        return true;
     }
+    let holds = |condition: String| {
+        current_view_id
+            .and_then(|view| all_views.get(&view))
+            .and_then(|view| view.live.get(&condition))
+            .is_some_and(|holds| holds == "true")
+    };
+    crate::logic::script::condition(widget).is_some_and(holds)
 }
 
 fn selected_widget_style_name<'a>(
@@ -392,52 +396,6 @@ fn selected_widget_style_name<'a>(
     } else {
         base_style_name
     }
-}
-
-fn overlay_is_open(
-    current_view_id: Option<Uuid>,
-    all_views: &BTreeMap<Uuid, AppView>,
-    widget_id: WidgetId,
-) -> bool {
-    let Some(view_id) = current_view_id else {
-        return false;
-    };
-    let Some(view) = all_views.get(&view_id) else {
-        return false;
-    };
-
-    let key = overlay_open_state_key(view_id, widget_id);
-    if let Some(ActionValue::Bool(is_open)) = view.custom_state_values.get(&key) {
-        return *is_open;
-    }
-
-    view.hierarchy
-        .get_widget_by_id(widget_id)
-        .map(|widget| widget.properties.overlay_initially_open)
-        .unwrap_or(false)
-}
-
-fn date_picker_is_open(
-    current_view_id: Option<Uuid>,
-    all_views: &BTreeMap<Uuid, AppView>,
-    widget_id: WidgetId,
-) -> bool {
-    let Some(view_id) = current_view_id else {
-        return false;
-    };
-    let Some(view) = all_views.get(&view_id) else {
-        return false;
-    };
-
-    let key = date_picker_open_state_key(view_id, widget_id);
-    if let Some(ActionValue::Bool(is_open)) = view.custom_state_values.get(&key) {
-        return *is_open;
-    }
-
-    view.hierarchy
-        .get_widget_by_id(widget_id)
-        .map(|widget| widget.properties.date_picker_initially_open)
-        .unwrap_or(false)
 }
 
 fn parse_date_picker_date(raw: &str) -> Option<date_picker_widget::Date> {
@@ -518,574 +476,82 @@ fn format_date_picker_button_label(
     }
 }
 
-fn apply_date_picker_selection(widget: &mut Widget, selection: &date_picker_widget::DateSelection) {
-    match selection {
-        date_picker_widget::DateSelection::Single(date) => {
-            widget.properties.date_picker_mode = DatePickerSelectionMode::Single;
-            widget.properties.date_picker_initial_single_date = date
-                .map(|value| value.format("%Y-%m-%d").to_string())
-                .unwrap_or_default();
-            widget.properties.date_picker_initial_range_start.clear();
-            widget.properties.date_picker_initial_range_end.clear();
-        }
-        date_picker_widget::DateSelection::Range { start, end } => {
-            widget.properties.date_picker_mode = DatePickerSelectionMode::Range;
-            widget.properties.date_picker_initial_single_date.clear();
-            widget.properties.date_picker_initial_range_start = start
-                .map(|value| value.format("%Y-%m-%d").to_string())
-                .unwrap_or_default();
-            widget.properties.date_picker_initial_range_end = end
-                .map(|value| value.format("%Y-%m-%d").to_string())
-                .unwrap_or_default();
-        }
-    }
-}
-
-fn apply_date_picker_time(widget: &mut Widget, time: date_picker_widget::TimeSelection) {
-    widget.properties.date_picker_initial_hour = time.hour.min(23);
-    widget.properties.date_picker_initial_minute = time.minute.min(59);
-}
-
-fn style_condition_matches(
-    current_view_id: Option<Uuid>,
-    all_views: &BTreeMap<Uuid, AppView>,
-    field_name: &str,
-    expected: &str,
-) -> bool {
-    let Some(view_id) = current_view_id else {
-        return false;
-    };
-    let Some(view) = all_views.get(&view_id) else {
-        return false;
-    };
-
-    if let Some(custom_field) = view
-        .custom_state
-        .iter()
-        .find(|field| field.name == field_name)
-    {
-        if let Some(value) = view.custom_state_values.get(&custom_field.id) {
-            return action_value_matches_expected(value, expected);
-        }
-    }
-
-    let selection_key = view_selection_state_key(view_id, field_name);
-    view.custom_state_values
-        .get(&selection_key)
-        .is_some_and(|value| action_value_matches_expected(value, expected))
-}
-
-fn action_value_matches_expected(value: &ActionValue, expected: &str) -> bool {
-    let expected = expected.trim();
-    let expected_unquoted = expected
-        .strip_prefix('"')
-        .and_then(|trimmed| trimmed.strip_suffix('"'))
-        .unwrap_or(expected);
-
-    match value {
-        ActionValue::Bool(flag) => {
-            (*flag && expected.eq_ignore_ascii_case("true"))
-                || (!*flag && expected.eq_ignore_ascii_case("false"))
-        }
-        ActionValue::Number(number) => expected
-            .parse::<f64>()
-            .map(|parsed| (*number - parsed).abs() < 0.000_001)
-            .unwrap_or(false),
-        ActionValue::String(text) => {
-            text == expected_unquoted || expected.ends_with(&format!("::{}", text))
-        }
-        ActionValue::EnumVariant { type_name, variant } => {
-            expected == variant || expected == format!("{type_name}::{variant}")
-        }
-    }
-}
-
 pub fn update(
     flows: &[crate::action_system::flow::AppFlow],
-    all_views: &mut BTreeMap<Uuid, AppView>,
-    type_system: &mut TypeSystem,
+    run: &mut Run,
     message: Message,
 ) -> Task<Message> {
-    match message {
-        Message::PropertyChanged(id, change, view_id) => {
-            if let Some(view_id) = view_id {
-                if let Some(view) = all_views.get_mut(&view_id) {
-                    view.hierarchy
-                        .apply_property_change(id, change.clone(), type_system);
-
-                    match view.hierarchy.get_widget_by_id(id) {
-                        Some(widget) => {
-                            if widget.widget_type == WidgetType::Space {
-                                match change {
-                                    PropertyChange::Orientation(Orientation::Horizontal) => {
-                                        view.hierarchy.apply_property_change(
-                                            id,
-                                            PropertyChange::Width(Length::Fill),
-                                            type_system,
-                                        );
-                                        view.hierarchy.apply_property_change(
-                                            id,
-                                            PropertyChange::Height(Length::Shrink),
-                                            type_system,
-                                        );
-                                    }
-                                    PropertyChange::Orientation(Orientation::Vertical) => {
-                                        view.hierarchy.apply_property_change(
-                                            id,
-                                            PropertyChange::Width(Length::Shrink),
-                                            type_system,
-                                        );
-                                        view.hierarchy.apply_property_change(
-                                            id,
-                                            PropertyChange::Height(Length::Fill),
-                                            type_system,
-                                        );
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+    let event = match message {
+        Message::Event(event) => event,
+        Message::TextEditorAction(widget, action, view) => {
+            let Some(view) = view else {
+                return Task::none();
+            };
+            let edited = action.is_edit();
+            let Some(content) = run
+                .views
+                .get_mut(&view)
+                .and_then(|view| view.hierarchy.get_widget_by_id_mut(widget))
+                .map(|widget| &mut widget.properties.text_editor_content)
+            else {
+                return Task::none();
+            };
+            content.perform(action);
+            if !edited {
+                return Task::none();
             }
+            let args = vec![Arg::Text(content.text())];
+            Event { view, widget, name: "on_edit", args }
         }
-
-        Message::TextEditorAction(id, action, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = action.is_edit() && has_action_graph(flows, view_id, id, "on_edit");
-
-                if let Some(view) = all_views.get_mut(&view_id) {
-                    view.hierarchy.apply_property_change(
-                        id,
-                        PropertyChange::TextEditorContent(action.clone()),
-                        type_system,
-                    );
-                }
-
-                if has_graph {
-                    let text = all_views
-                        .get(&view_id)
-                        .and_then(|view| view.hierarchy.get_widget_by_id(id))
-                        .map(|widget| widget.properties.text_editor_content.text())
-                        .unwrap_or_default();
-                    let mut payload = HashMap::new();
-                    payload.insert("text".to_string(), ActionValue::String(text));
-                    if let Some(nav) = interpreter::execute_event(
-                        flows, all_views, view_id, id, "on_edit", payload,
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                }
-            }
-        }
-
-        Message::TextInputChanged(id, value, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = has_action_graph(flows, view_id, id, "on_input");
-                if has_graph {
-                    let mut payload = HashMap::new();
-                    payload.insert("text".to_string(), ActionValue::String(value));
-                    if let Some(nav) = interpreter::execute_event(
-                        flows, all_views, view_id, id, "on_input", payload,
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                } else if let Some(view) = all_views.get_mut(&view_id) {
-                    view.hierarchy.apply_property_change(
-                        id,
-                        PropertyChange::TextInputValue(value),
-                        type_system,
-                    );
-                }
-            }
-        }
-
-        Message::Submitted(id, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = has_action_graph(flows, view_id, id, "on_submit");
-                if has_graph {
-                    if let Some(nav) = interpreter::execute_event(
-                        flows,
-                        all_views,
-                        view_id,
-                        id,
-                        "on_submit",
-                        HashMap::new(),
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                } else {
-                    println!("{:?}, text_input submitted.", id);
-                }
-            }
-        }
-
-        Message::TextPasted(id, value, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = has_action_graph(flows, view_id, id, "on_paste");
-                if has_graph {
-                    let mut payload = HashMap::new();
-                    payload.insert("text".to_string(), ActionValue::String(value));
-                    if let Some(nav) = interpreter::execute_event(
-                        flows, all_views, view_id, id, "on_paste", payload,
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                } else if let Some(view) = all_views.get_mut(&view_id) {
-                    view.hierarchy.apply_property_change(
-                        id,
-                        PropertyChange::TextInputValue(value),
-                        type_system,
-                    );
-                }
-            }
-        }
-
-        Message::CheckboxToggled(id, checked, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = has_action_graph(flows, view_id, id, "on_toggle");
-                if has_graph {
-                    let mut payload = HashMap::new();
-                    payload.insert("checked".to_string(), ActionValue::Bool(checked));
-                    if let Some(nav) = interpreter::execute_event(
-                        flows,
-                        all_views,
-                        view_id,
-                        id,
-                        "on_toggle",
-                        payload,
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                } else if let Some(view) = all_views.get_mut(&view_id) {
-                    view.hierarchy.apply_property_change(
-                        id,
-                        PropertyChange::CheckboxChecked(checked),
-                        type_system,
-                    );
-                }
-            }
-        }
-
-        Message::RadioSelected(id, index, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = has_action_graph(flows, view_id, id, "on_select");
-                if has_graph {
-                    let mut payload = HashMap::new();
-                    payload.insert("selected".to_string(), ActionValue::Number(index as f64));
-                    if let Some(nav) = interpreter::execute_event(
-                        flows,
-                        all_views,
-                        view_id,
-                        id,
-                        "on_select",
-                        payload,
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                } else if let Some(view) = all_views.get_mut(&view_id) {
-                    view.hierarchy.apply_property_change(
-                        id,
-                        PropertyChange::RadioSelectedIndex(index),
-                        type_system,
-                    );
-                }
-            }
-        }
-
-        Message::SliderChanged(id, value, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = has_action_graph(flows, view_id, id, "on_change");
-                if has_graph {
-                    let mut payload = HashMap::new();
-                    payload.insert("value".to_string(), ActionValue::Number(value as f64));
-                    if let Some(nav) = interpreter::execute_event(
-                        flows,
-                        all_views,
-                        view_id,
-                        id,
-                        "on_change",
-                        payload,
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                } else if let Some(view) = all_views.get_mut(&view_id) {
-                    view.hierarchy.apply_property_change(
-                        id,
-                        PropertyChange::SliderValue(value),
-                        type_system,
-                    );
-                }
-            }
-        }
-
-        Message::SplitChanged(id, value, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = has_action_graph(flows, view_id, id, "on_change");
-                if has_graph {
-                    let mut payload = HashMap::new();
-                    payload.insert("value".to_string(), ActionValue::Number(value as f64));
-                    if let Some(nav) = interpreter::execute_event(
-                        flows,
-                        all_views,
-                        view_id,
-                        id,
-                        "on_change",
-                        payload,
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                } else if let Some(view) = all_views.get_mut(&view_id) {
-                    view.hierarchy.apply_property_change(
-                        id,
-                        PropertyChange::SplitAt(value),
-                        type_system,
-                    );
-                }
-            }
-        }
-
-        Message::SensorShown(id, width, height, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = has_action_graph(flows, view_id, id, "on_show");
-                if has_graph {
-                    let mut payload = HashMap::new();
-                    payload.insert("width".to_string(), ActionValue::Number(width as f64));
-                    payload.insert("height".to_string(), ActionValue::Number(height as f64));
-                    if let Some(nav) = interpreter::execute_event(
-                        flows, all_views, view_id, id, "on_show", payload,
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                }
-            }
-        }
-
-        Message::SensorResized(id, width, height, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = has_action_graph(flows, view_id, id, "on_resize");
-                if has_graph {
-                    let mut payload = HashMap::new();
-                    payload.insert("width".to_string(), ActionValue::Number(width as f64));
-                    payload.insert("height".to_string(), ActionValue::Number(height as f64));
-                    if let Some(nav) = interpreter::execute_event(
-                        flows,
-                        all_views,
-                        view_id,
-                        id,
-                        "on_resize",
-                        payload,
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                }
-            }
-        }
-
-        Message::SensorHidden(id, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = has_action_graph(flows, view_id, id, "on_hide");
-                if has_graph {
-                    if let Some(nav) = interpreter::execute_event(
-                        flows,
-                        all_views,
-                        view_id,
-                        id,
-                        "on_hide",
-                        HashMap::new(),
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                }
-            }
-        }
-
-        Message::TogglerToggled(id, active, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = has_action_graph(flows, view_id, id, "on_toggle");
-                if has_graph {
-                    let mut payload = HashMap::new();
-                    payload.insert("checked".to_string(), ActionValue::Bool(active));
-                    if let Some(nav) = interpreter::execute_event(
-                        flows,
-                        all_views,
-                        view_id,
-                        id,
-                        "on_toggle",
-                        payload,
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                } else if let Some(view) = all_views.get_mut(&view_id) {
-                    view.hierarchy.apply_property_change(
-                        id,
-                        PropertyChange::TogglerActive(active),
-                        type_system,
-                    );
-                }
-            }
-        }
-
-        Message::PickListSelected(id, value, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = has_action_graph(flows, view_id, id, "on_select");
-                if has_graph {
-                    let mut payload = HashMap::new();
-                    payload.insert("selected".to_string(), ActionValue::String(value));
-                    if let Some(nav) = interpreter::execute_event(
-                        flows,
-                        all_views,
-                        view_id,
-                        id,
-                        "on_select",
-                        payload,
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                } else if let Some(view) = all_views.get_mut(&view_id) {
-                    view.hierarchy.apply_property_change(
-                        id,
-                        PropertyChange::PickListSelected(Some(value)),
-                        type_system,
-                    );
-                }
-            }
-        }
-
-        Message::OverlayToggled(id, is_open, view_id) => {
-            if let Some(view_id) = view_id {
-                if let Some(view) = all_views.get_mut(&view_id) {
-                    let key = overlay_open_state_key(view_id, id);
-                    view.custom_state_values
-                        .insert(key, ActionValue::Bool(is_open));
-                }
-
-                let has_graph = has_action_graph(flows, view_id, id, "on_toggle");
-                if has_graph {
-                    let mut payload = HashMap::new();
-                    payload.insert("checked".to_string(), ActionValue::Bool(is_open));
-                    if let Some(nav) = interpreter::execute_event(
-                        flows,
-                        all_views,
-                        view_id,
-                        id,
-                        "on_toggle",
-                        payload,
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                }
-            }
-        }
-
-        Message::DatePickerOpenRequested(id, view_id) => {
-            if let Some(view_id) = view_id
-                && let Some(view) = all_views.get_mut(&view_id)
+        Message::ToastsToggled(widget, open, view) => {
+            if let Some(widget) = view
+                .and_then(|view| run.views.get_mut(&view))
+                .and_then(|view| view.hierarchy.get_widget_by_id_mut(widget))
             {
-                let key = date_picker_open_state_key(view_id, id);
-                view.custom_state_values
-                    .insert(key, ActionValue::Bool(true));
+                widget.properties.overlay_initially_open = open;
             }
+            return Task::none();
         }
+        Message::Restart => {
+            run.restart();
+            return Task::none();
+        }
+        Message::PanelToggled => {
+            run.panel_open = !run.panel_open;
+            return Task::none();
+        }
+        Message::NavigatedToView(_) | Message::Noop => return Task::none(),
+    };
 
-        Message::DatePickerChanged(id, selection, view_id) => {
-            if let Some(view_id) = view_id
-                && let Some(view) = all_views.get_mut(&view_id)
-                && let Some(widget) = view.hierarchy.get_widget_by_id_mut(id)
-            {
-                apply_date_picker_selection(widget, &selection);
-            }
-        }
+    run.event((event.view, event.widget, event.name), event.args.clone());
 
-        Message::DatePickerChangedWithTime(id, selection, time, view_id) => {
-            if let Some(view_id) = view_id
-                && let Some(view) = all_views.get_mut(&view_id)
-                && let Some(widget) = view.hierarchy.get_widget_by_id_mut(id)
-            {
-                apply_date_picker_selection(widget, &selection);
-                apply_date_picker_time(widget, time);
-            }
-        }
-
-        Message::DatePickerClosed(id, view_id) => {
-            if let Some(view_id) = view_id
-                && let Some(view) = all_views.get_mut(&view_id)
-            {
-                let key = date_picker_open_state_key(view_id, id);
-                view.custom_state_values
-                    .insert(key, ActionValue::Bool(false));
-            }
-        }
-
-        Message::ComboBoxOnInput(id, value, view_id) => {
-            if let Some(view_id) = view_id {
-                if let Some(view) = all_views.get_mut(&view_id) {
-                    let props = &view.hierarchy.get_widget_by_id(id).unwrap().properties;
-                    if props.combobox_use_on_input {
-                        println!("combobox {:?} input text: {}", id, value);
-                    }
-                }
-            }
-        }
-        Message::ComboBoxOnOpen(id, view_id) => {
-            if let Some(view_id) = view_id {
-                if let Some(view) = all_views.get_mut(&view_id) {
-                    let props = &view.hierarchy.get_widget_by_id(id).unwrap().properties;
-                    if props.combobox_use_on_open {
-                        println!("combobox {:?} opened!", id);
-                    }
-                }
-            }
-        }
-        Message::ComboBoxOnClose(id, view_id) => {
-            if let Some(view_id) = view_id {
-                if let Some(view) = all_views.get_mut(&view_id) {
-                    let props = &view.hierarchy.get_widget_by_id(id).unwrap().properties;
-                    if props.combobox_use_on_close {
-                        println!("combobox {:?} closed!", id);
-                    }
-                }
-            }
-        }
-        Message::ComboBoxOnOptionHovered(id, options, view_id) => {
-            if let Some(view_id) = view_id {
-                if let Some(view) = all_views.get_mut(&view_id) {
-                    let props = &view.hierarchy.get_widget_by_id(id).unwrap().properties;
-                    if props.combobox_use_on_option_hovered {
-                        println!("combobox option hovered: {:?}", options);
-                    }
-                }
-            }
-        }
-        Message::ButtonPressed(id, view_id) => {
-            if let Some(view_id) = view_id {
-                let has_graph = has_action_graph(flows, view_id, id, "on_press");
-                if has_graph {
-                    if let Some(nav) = interpreter::execute_event(
-                        flows,
-                        all_views,
-                        view_id,
-                        id,
-                        "on_press",
-                        HashMap::new(),
-                    ) {
-                        return Task::done(Message::NavigatedToView(nav));
-                    }
-                }
-                // No action graph or no nav result — nothing to do for on_press
-            }
-        }
-
-        Message::NavigatedToView(_) => {
-            // Handled upstream in main.rs — should not reach here
-        }
-
-        Message::Noop => {
-            // Do nothing - for preview-only interactions
+    if has_action_graph(flows, event.view, event.widget, event.name) {
+        let ports = crate::action_system::events::trigger_ports_for_event(event.name);
+        let payload = ports
+            .into_iter()
+            .zip(event.args)
+            .filter_map(|(port, arg)| {
+                let value = match arg {
+                    Arg::Text(text) => ActionValue::String(text),
+                    Arg::Bool(yes) => ActionValue::Bool(yes),
+                    Arg::Whole(n) => ActionValue::Number(n as f64),
+                    Arg::Number(n) => ActionValue::Number(n),
+                    Arg::Wholes(_) => return None,
+                };
+                Some((port.name, value))
+            })
+            .collect();
+        if let Some(view) = interpreter::execute_event(
+            flows,
+            &mut run.views,
+            event.view,
+            event.widget,
+            event.name,
+            payload,
+        ) {
+            return Task::done(Message::NavigatedToView(view));
         }
     }
-
     Task::none()
 }
 
@@ -1950,16 +1416,16 @@ fn build_button_preview<'a>(
     let use_alternate_style = should_use_alternate_style(widget, current_view_id, all_views);
 
     if props.button_on_press_enabled {
-        btn = btn.on_press(Message::ButtonPressed(widget.id, current_view_id));
+        btn = btn.on_press(event(widget.id, current_view_id, "on_press", []));
     }
 
     if props.button_on_press_with_enabled {
         let wid = widget.id;
-        btn = btn.on_press_with(move || Message::ButtonPressed(wid, current_view_id));
+        btn = btn.on_press_with(move || event(wid, current_view_id, "on_press", []));
     }
 
     if props.button_on_press_maybe_enabled {
-        btn = btn.on_press_maybe(Some(Message::ButtonPressed(widget.id, current_view_id)));
+        btn = btn.on_press_maybe(Some(event(widget.id, current_view_id, "on_press", [])));
     }
 
     let moon = hierarchy.looks().moon();
@@ -2127,16 +1593,16 @@ fn build_text_input_preview<'a>(
     let mut input = text_input(&props.text_input_placeholder, &props.text_input_value);
 
     // Always add on_input in preview (using Noop since it's just preview)
-    input = input.on_input(move |text| Message::TextInputChanged(widget.id, text, current_view_id));
+    input = input.on_input(move |text| event(widget.id, current_view_id, "on_input", [Arg::Text(text)]));
 
     // Conditionally add on_submit
     if props.text_input_on_submit {
-        input = input.on_submit(Message::Submitted(widget.id, current_view_id));
+        input = input.on_submit(event(widget.id, current_view_id, "on_submit", []));
     }
 
     // Conditionally add on_paste
     if props.text_input_on_paste {
-        input = input.on_paste(move |text| Message::TextPasted(widget.id, text, current_view_id));
+        input = input.on_paste(move |text| event(widget.id, current_view_id, "on_paste", [Arg::Text(text)]));
     }
 
     // Apply secure mode
@@ -2218,7 +1684,7 @@ fn build_checkbox_preview<'a>(
         .text_size(look.text_size)
         .width(props.width)
         .on_toggle(move |_| {
-            Message::CheckboxToggled(widget.id, !props.checkbox_checked, current_view_id)
+            event(widget.id, current_view_id, "on_toggle", [Arg::Bool(!props.checkbox_checked)])
         });
 
     if let Some(moon) = moon {
@@ -2260,7 +1726,7 @@ fn build_radio_preview<'a>(
                         i,
                         Some(props.radio_selected_index),
                         move |selected_index| {
-                            Message::RadioSelected(widget.id, selected_index, current_view_id)
+                            event(widget.id, current_view_id, "on_select", [Arg::Whole(selected_index as i64)])
                         },
                     );
 
@@ -2299,7 +1765,7 @@ fn build_slider_preview<'a>(
     let mut content = slider(
         props.slider_min..=props.slider_max,
         props.slider_value,
-        move |value| Message::SliderChanged(widget.id, value, current_view_id),
+        move |value| event(widget.id, current_view_id, "on_change", [Arg::Number(value.into())]),
     )
     .step(props.slider_step)
     .height(props.slider_height);
@@ -2329,7 +1795,7 @@ fn build_vertical_slider_preview<'a>(
     let mut content = vertical_slider(
         props.slider_min..=props.slider_max,
         props.slider_value,
-        move |value| Message::SliderChanged(widget.id, value, current_view_id),
+        move |value| event(widget.id, current_view_id, "on_change", [Arg::Number(value.into())]),
     )
     .step(props.slider_step)
     .width(props.slider_width);
@@ -2389,7 +1855,7 @@ fn build_toggler_preview<'a>(
     let props = &widget.properties;
     let mut content = toggler(props.toggler_active)
         .on_toggle(move |_| {
-            Message::TogglerToggled(widget.id, !props.toggler_active, current_view_id)
+            event(widget.id, current_view_id, "on_toggle", [Arg::Bool(!props.toggler_active)])
         })
         .label(&props.toggler_label)
         .size(props.toggler_size)
@@ -2425,7 +1891,7 @@ fn build_pick_list_preview<'a>(
         props.picklist_options.clone(),
         ToString::to_string,
     )
-    .on_select(move |selected| Message::PickListSelected(widget.id, selected, current_view_id))
+    .on_select(move |selected| event(widget.id, current_view_id, "on_select", [Arg::Text(selected)]))
     .placeholder(&props.picklist_placeholder)
     .text_size(look.text_size)
     .padding(look.padding)
@@ -2728,11 +2194,7 @@ fn build_combo_box_preview<'a>(
     let props = &widget.properties;
     let id = widget.id;
     let on_selected = move |selected| {
-        Message::PropertyChanged(
-            id,
-            PropertyChange::ComboBoxSelected(Some(selected)),
-            current_view_id,
-        )
+        event(id, current_view_id, "on_select", [Arg::Text(selected)])
     };
 
     let mut cb = combo_box(
@@ -2741,11 +2203,11 @@ fn build_combo_box_preview<'a>(
         props.combobox_selected.as_ref(),
         on_selected,
     )
-    .on_close(Message::ComboBoxOnClose(id, current_view_id))
-    .on_input(move |search| Message::ComboBoxOnInput(id, search, current_view_id))
-    .on_open(Message::ComboBoxOnOpen(id, current_view_id))
+    .on_close(event(id, current_view_id, "on_close", []))
+    .on_input(move |search| event(id, current_view_id, "on_input", [Arg::Text(search)]))
+    .on_open(event(id, current_view_id, "on_open", []))
     .on_option_hovered(move |hovered| {
-        Message::ComboBoxOnOptionHovered(id, hovered, current_view_id)
+        event(id, current_view_id, "on_option_hovered", [Arg::Text(hovered)])
     })
     .width(props.width);
 
@@ -2811,7 +2273,7 @@ fn build_markdown_preview<'a>(
     _custom_themes: &'a CustomThemes,
     _highlight_selected: bool,
     _all_views: &'a BTreeMap<Uuid, AppView>,
-    _current_view_id: Option<Uuid>,
+    current_view_id: Option<Uuid>,
     _type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
@@ -2820,7 +2282,8 @@ fn build_markdown_preview<'a>(
         markdown::Settings::with_text_size(props.markdown_text_size),
         theme.clone(),
     )
-    .map(|_| Message::Noop).boxed()
+    .map(move |url| event(widget.id, current_view_id, "on_link", [Arg::Text(url)]))
+    .boxed()
 }
 
 fn build_mouse_area_preview<'a>(
@@ -2869,47 +2332,50 @@ fn build_mouse_area_preview<'a>(
 
     // Conditionally add event handlers based on properties
     if props.mousearea_on_press {
-        area = area.on_press(Message::Noop);
+        area = area.on_press(event(widget.id, current_view_id, "on_press", []));
     }
 
     if props.mousearea_on_release {
-        area = area.on_release(Message::Noop);
+        area = area.on_release(event(widget.id, current_view_id, "on_release", []));
     }
 
     if props.mousearea_on_double_click {
-        area = area.on_double_click(Message::Noop);
+        area = area.on_double_click(event(widget.id, current_view_id, "on_double_click", []));
     }
 
     if props.mousearea_on_right_press {
-        area = area.on_right_press(Message::Noop);
+        area = area.on_right_press(event(widget.id, current_view_id, "on_right_press", []));
     }
 
     if props.mousearea_on_right_release {
-        area = area.on_right_release(Message::Noop);
+        area = area.on_right_release(event(widget.id, current_view_id, "on_right_release", []));
     }
 
     if props.mousearea_on_middle_press {
-        area = area.on_middle_press(Message::Noop);
+        area = area.on_middle_press(event(widget.id, current_view_id, "on_middle_press", []));
     }
 
     if props.mousearea_on_middle_release {
-        area = area.on_middle_release(Message::Noop);
+        area = area.on_middle_release(event(widget.id, current_view_id, "on_middle_release", []));
     }
 
     if props.mousearea_on_scroll {
-        area = area.on_scroll(|_delta| Message::Noop);
+        area = area.on_scroll(move |_delta| event(widget.id, current_view_id, "on_scroll", []));
     }
 
     if props.mousearea_on_enter {
-        area = area.on_enter(Message::Noop);
+        area = area.on_enter(event(widget.id, current_view_id, "on_enter", []));
     }
 
     if props.mousearea_on_move {
-        area = area.on_move(|_point| Message::Noop);
+        area = area.on_move(move |point| {
+            let args = [Arg::Number(point.x.into()), Arg::Number(point.y.into())];
+            event(widget.id, current_view_id, "on_move", args)
+        });
     }
 
     if props.mousearea_on_exit {
-        area = area.on_exit(Message::Noop);
+        area = area.on_exit(event(widget.id, current_view_id, "on_exit", []));
     }
 
     // Set mouse interaction if specified
@@ -3124,7 +2590,7 @@ fn build_date_picker_preview<'a>(
     let use_alternate_style = should_use_alternate_style(widget, current_view_id, all_views);
 
     let mut trigger =
-        button(text(label)).on_press(Message::DatePickerOpenRequested(widget.id, current_view_id));
+        button(text(label)).on_press(event(widget.id, current_view_id, "on_open", []));
 
     trigger = trigger.style(move |theme: &Theme, status: button::Status| {
         let selected_style_name = if use_alternate_style {
@@ -3155,22 +2621,23 @@ fn build_date_picker_preview<'a>(
         trigger = trigger.clip(true);
     }
 
-    let is_open = date_picker_is_open(current_view_id, all_views, widget.id);
+    let is_open = props.date_picker_initially_open;
     let picker: Element<'a, Message> = if props.date_picker_show_time {
         date_picker_widget::date_picker(is_open, selection)
             .show_time()
             .initial_time(time)
             .on_change_with_time(move |selection, time| {
-                Message::DatePickerChangedWithTime(widget.id, selection, time, current_view_id)
+                let time = Arg::Whole(i64::from(time.hour * 60 + time.minute));
+                event(widget.id, current_view_id, "on_change", [selection_arg(&selection), time])
             })
-            .on_close(move || Message::DatePickerClosed(widget.id, current_view_id))
+            .on_close(move || event(widget.id, current_view_id, "on_close", []))
             .boxed()
     } else {
         date_picker_widget::date_picker(is_open, selection)
             .on_change(move |selection| {
-                Message::DatePickerChanged(widget.id, selection, current_view_id)
+                event(widget.id, current_view_id, "on_change", [selection_arg(&selection)])
             })
-            .on_close(move || Message::DatePickerClosed(widget.id, current_view_id))
+            .on_close(move || event(widget.id, current_view_id, "on_close", []))
             .boxed()
     };
 
@@ -3229,10 +2696,10 @@ fn build_split_preview<'a>(
 
     let split = match props.orientation {
         Orientation::Vertical => vertical_split(start, end, props.split_at, move |value| {
-            Message::SplitChanged(widget.id, value, current_view_id)
+            event(widget.id, current_view_id, "on_change", [Arg::Number(value.into())])
         }),
         Orientation::Horizontal => horizontal_split(start, end, props.split_at, move |value| {
-            Message::SplitChanged(widget.id, value, current_view_id)
+            event(widget.id, current_view_id, "on_change", [Arg::Number(value.into())])
         }),
     }
     .strategy(props.split_strategy.into())
@@ -3397,17 +2864,19 @@ fn build_sensor_preview<'a>(
     if props.sensor_on_show {
         let widget_id = widget.id;
         sensed = sensed.on_show(move |size| {
-            Message::SensorShown(widget_id, size.width, size.height, current_view_id)
+            let args = [Arg::Number(size.width.into()), Arg::Number(size.height.into())];
+            event(widget_id, current_view_id, "on_show", args)
         });
     }
     if props.sensor_on_resize {
         let widget_id = widget.id;
         sensed = sensed.on_resize(move |size| {
-            Message::SensorResized(widget_id, size.width, size.height, current_view_id)
+            let args = [Arg::Number(size.width.into()), Arg::Number(size.height.into())];
+            event(widget_id, current_view_id, "on_resize", args)
         });
     }
     if props.sensor_on_hide {
-        sensed = sensed.on_hide(Message::SensorHidden(widget.id, current_view_id));
+        sensed = sensed.on_hide(event(widget.id, current_view_id, "on_hide", []));
     }
     if props.sensor_delay_ms > 0 {
         sensed = sensed.delay(std::time::Duration::from_millis(props.sensor_delay_ms));
@@ -3537,7 +3006,7 @@ fn build_popover_preview<'a>(
     };
 
     let mut popover = widgets::popover::popover(trigger, content)
-        .open(overlay_is_open(current_view_id, all_views, widget.id))
+        .open(widget.properties.overlay_initially_open)
         .side(props.overlay_hover_position.into())
         .align(props.overlay_hover_alignment.into())
         // `PositionMode::Inside` is a negative gap on the anchored widgets.
@@ -3551,7 +3020,7 @@ fn build_popover_preview<'a>(
         .radius(props.overlay_radius)
         .safe_corridor(props.overlay_safe_triangle)
         .dismiss_on_outside_press(props.overlay_close_on_click_outside)
-        .on_toggle(move |value| Message::OverlayToggled(widget.id, value, current_view_id));
+        .on_toggle(move |value| event(widget.id, current_view_id, "on_toggle", [Arg::Bool(value)]));
 
     if props.overlay_on_hover {
         popover = popover.on_hover();
@@ -3729,7 +3198,7 @@ fn build_menu_preview<'a>(
         .check_side(props.menu_check_side.into())
         .gutter_spacing(props.menu_gutter_spacing)
         .radius(props.overlay_radius)
-        .on_toggle(move |value| Message::OverlayToggled(widget.id, value, current_view_id));
+        .on_toggle(move |value| event(widget.id, current_view_id, "on_toggle", [Arg::Bool(value)]));
 
     if props.menu_plain_trigger {
         menu = menu.plain_trigger();
@@ -3786,7 +3255,7 @@ fn build_layer_preview<'a>(
     type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
-    let is_open = overlay_is_open(current_view_id, all_views, widget.id);
+    let is_open = widget.properties.overlay_initially_open;
 
     let content: Element<'a, Message> = match widget.children.first() {
         Some(child) => build_widget_preview(
@@ -3814,11 +3283,7 @@ fn build_layer_preview<'a>(
         .dismiss_on_backdrop(props.overlay_close_on_click_outside)
         .dismiss_on_escape(props.layer_dismiss_on_escape)
         .stretch(props.layer_stretch)
-        .on_dismiss(Message::OverlayToggled(
-            widget.id,
-            false,
-            current_view_id,
-        ));
+        .on_dismiss(event(widget.id, current_view_id, "on_toggle", [Arg::Bool(false)]));
 
     if !props.overlay_hide_header {
         layer = layer.title(props.overlay_title.clone());
@@ -3883,11 +3348,7 @@ fn build_layer_preview<'a>(
     row![
         button(text(if is_open { "Layer (open)" } else { "Layer" }))
             .style(button::secondary)
-            .on_press(Message::OverlayToggled(
-                widget.id,
-                !is_open,
-                current_view_id,
-            )),
+            .on_press(event(widget.id, current_view_id, "on_toggle", [Arg::Bool(!is_open)])),
         layer,
     ]
     .boxed()
@@ -3904,7 +3365,7 @@ fn build_toast_preview<'a>(
     type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
-    let is_open = overlay_is_open(current_view_id, all_views, widget.id);
+    let is_open = widget.properties.overlay_initially_open;
 
     // Each child is one notification. Its own properties carry the variant, the
     // timeout and whether it draws a status icon.
@@ -3976,7 +3437,7 @@ fn build_toast_preview<'a>(
             "Toasts"
         }))
         .style(button::secondary)
-        .on_press(Message::OverlayToggled(
+        .on_press(Message::ToastsToggled(
             widget.id,
             !is_open,
             current_view_id,

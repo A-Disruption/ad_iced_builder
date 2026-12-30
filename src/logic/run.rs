@@ -1,0 +1,475 @@
+//! A project while it is being used in the preview.
+//!
+//! The state lives in rawr, in the project's own structs. What the preview
+//! draws is a copy of the project's views with the state's values filled in,
+//! so using the preview never changes the design.
+//!
+//! This and [`super::stand_ins`] are the only places that know about rawr.
+
+use super::script::{EventKey, Origin, Program, Read};
+use crate::code_gen_version_two::CodeGeneratorV2;
+use crate::data_structures::types::type_implementations::DatePickerSelectionMode;
+use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
+use rawr_package::Compiler;
+use rawr_runtime::{AST, CallFnOptions, Dynamic, Engine, Scope};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use uuid::Uuid;
+
+/// How much work one event may be. An endless loop stops here, in about a
+/// twentieth of a second.
+const STEPS: u64 = 2_000_000;
+const DEPTH: usize = 200;
+
+/// How many pieces of a project may be broken before the run gives up on
+/// finding them all.
+const PROBLEMS: usize = 20;
+
+/// A value on its way into the script.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Arg {
+    Text(String),
+    Bool(bool),
+    Whole(i64),
+    Number(f64),
+    Wholes(Vec<i64>),
+}
+
+impl Arg {
+    fn into_dynamic(self) -> Dynamic {
+        match self {
+            Self::Text(text) => text.into(),
+            Self::Bool(yes) => yes.into(),
+            Self::Whole(n) => n.into(),
+            Self::Number(n) => n.into(),
+            Self::Wholes(all) => all.into_iter().map(Dynamic::from).collect::<Vec<_>>().into(),
+        }
+    }
+}
+
+/// Something that does not work.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Problem {
+    /// What it is about, if that is known.
+    pub origin: Option<Origin>,
+    pub text: String,
+}
+
+/// A field of the state and what it holds, for the panel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    pub name: String,
+    pub ty: String,
+    pub value: String,
+}
+
+/// The project as rawr has it.
+struct Live {
+    script: AST,
+    state: Dynamic,
+}
+
+pub struct Run {
+    engine: Engine,
+    /// The project's views, with the state's values in them.
+    pub views: BTreeMap<Uuid, AppView>,
+    /// What each view was copied from.
+    copied: BTreeMap<Uuid, String>,
+    program: Program,
+    live: Option<Live>,
+    /// What does not work and is left out.
+    without: BTreeSet<Origin>,
+    /// What the last compile found.
+    broken: Vec<Problem>,
+    /// What went wrong in the last event.
+    failed: Option<Problem>,
+    /// Whether the project changed since the script was compiled.
+    stale: bool,
+    /// Whether the last change to the project started the run over.
+    pub restarted: bool,
+    values: Vec<String>,
+    pub panel_open: bool,
+}
+
+impl std::fmt::Debug for Run {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Run").field("values", &self.values).finish_non_exhaustive()
+    }
+}
+
+impl Default for Run {
+    fn default() -> Self {
+        let mut engine = Engine::new();
+        engine.export(super::stand_ins::exports()).expect("the stand-ins' functions are sound");
+        engine.set_max_operations(STEPS).set_max_call_levels(DEPTH);
+
+        Self {
+            engine,
+            views: BTreeMap::new(),
+            copied: BTreeMap::new(),
+            program: Program::default(),
+            live: None,
+            without: BTreeSet::new(),
+            broken: Vec::new(),
+            failed: None,
+            stale: false,
+            restarted: false,
+            values: Vec::new(),
+            panel_open: true,
+        }
+    }
+}
+
+impl Run {
+    /// Takes over the project as it is now. The views are there at once; the
+    /// logic follows with [`Self::refresh`], so that typing in the editor
+    /// does not wait for it.
+    pub fn follow(&mut self, views: &BTreeMap<Uuid, AppView>) {
+        self.views.retain(|id, _| views.contains_key(id));
+        for (id, view) in views {
+            let Ok(json) = serde_json::to_string(view) else {
+                continue;
+            };
+            if self.copied.get(id) != Some(&json) {
+                let Ok(mut copy) = serde_json::from_str::<AppView>(&json) else {
+                    continue;
+                };
+                copy.hierarchy.post_load();
+                self.views.insert(*id, copy);
+                self.copied.insert(*id, json);
+            }
+        }
+        self.copied.retain(|id, _| views.contains_key(id));
+        self.follow_selection(views);
+        self.stale = true;
+        self.show_values();
+    }
+
+    /// Highlights what is selected in the editor.
+    pub fn follow_selection(&mut self, views: &BTreeMap<Uuid, AppView>) {
+        for (id, copy) in &mut self.views {
+            if let Some(view) = views.get(id)
+                && view.hierarchy.selected_ids() != copy.hierarchy.selected_ids()
+            {
+                copy.hierarchy.set_selected_ids(view.hierarchy.selected_ids().clone());
+            }
+        }
+    }
+
+    pub fn is_stale(&self) -> bool {
+        self.stale
+    }
+
+    /// Compiles the project's logic. A run goes on with its state if that
+    /// still has the same shape, and starts over if not.
+    pub fn refresh(&mut self, generator: &mut CodeGeneratorV2<'_>) {
+        self.stale = false;
+        self.without.clear();
+        self.broken.clear();
+
+        let mut program = generator.program(&self.without);
+        if self.live.is_some() && program == self.program {
+            return;
+        }
+
+        let mut state = match program.shape == self.program.shape {
+            true => self.live.take().map(|live| live.state),
+            false => None,
+        };
+        let had_state = self.live.take().is_some();
+        self.restarted = had_state && state.is_none();
+        self.failed = None;
+
+        while self.broken.len() < PROBLEMS {
+            let attempt = self.attempt(&program, state.clone());
+            match attempt {
+                Ok((live, values)) => {
+                    self.live = Some(live);
+                    self.values = values;
+                    break;
+                }
+                Err(problem) => {
+                    let origin = problem.origin.clone();
+                    self.broken.push(problem);
+                    // Without knowing what to leave out there is no going on.
+                    match origin {
+                        Some(origin) if self.without.insert(origin.clone()) => {}
+                        _ => break,
+                    }
+                    program = generator.program(&self.without);
+                    state = state.filter(|_| program.shape == self.program.shape);
+                }
+            }
+        }
+        self.program = program;
+        if self.live.is_none() {
+            self.values.clear();
+        }
+        self.show_values();
+    }
+
+    fn attempt(
+        &self,
+        program: &Program,
+        state: Option<Dynamic>,
+    ) -> Result<(Live, Vec<String>), Problem> {
+        let script = Compiler::new(&self.engine)
+            .compile(&program.source)
+            .map_err(|error| problem(program, &error.to_string()))?;
+        let state = match state {
+            Some(state) => state,
+            None => self
+                .engine
+                .call_fn(&mut Scope::new(), &script, "start", ())
+                .map_err(|error| problem(program, &error.to_string()))?,
+        };
+        let mut live = Live { script, state };
+        let values =
+            self.read(&mut live).map_err(|error| problem(program, &error.to_string()))?;
+        Ok((live, values))
+    }
+
+    fn call(&self, live: &mut Live, name: &str, args: Vec<Dynamic>) -> Result<Dynamic, String> {
+        let options = CallFnOptions::new().bind_this_ptr(&mut live.state);
+        self.engine
+            .call_fn_with_options::<Dynamic>(options, &mut Scope::new(), &live.script, name, args)
+            .map_err(|error| error.to_string())
+    }
+
+    fn read(&self, live: &mut Live) -> Result<Vec<String>, String> {
+        self.call(live, "read", Vec::new())?
+            .into_typed_array::<String>()
+            .map_err(|found| format!("the values came back as {found}"))
+    }
+
+    /// Begins again with the starting values.
+    pub fn restart(&mut self) {
+        self.failed = None;
+        self.restarted = false;
+        let Some(mut live) = self.live.take() else {
+            return;
+        };
+        match self.engine.call_fn::<Dynamic>(&mut Scope::new(), &live.script, "start", ()) {
+            Ok(state) => live.state = state,
+            Err(error) => self.failed = Some(problem(&self.program, &error.to_string())),
+        }
+        self.after(live);
+    }
+
+    /// Lets the project handle something a widget reported. If that fails,
+    /// everything is as it was before.
+    pub fn event(&mut self, key: EventKey, args: Vec<Arg>) {
+        let Some(name) = self.program.events.get(&key).cloned() else {
+            return;
+        };
+        let Some(mut live) = self.live.take() else {
+            return;
+        };
+        self.failed = None;
+        self.restarted = false;
+
+        let before = live.state.clone();
+        let args = args.into_iter().map(Arg::into_dynamic).collect();
+        if let Err(error) = self.call(&mut live, &name, args) {
+            live.state = before;
+            self.failed = Some(problem(&self.program, &error));
+        }
+        self.after(live);
+    }
+
+    /// Reads the state back and puts it on screen.
+    fn after(&mut self, mut live: Live) {
+        match self.read(&mut live) {
+            Ok(values) => self.values = values,
+            Err(error) => self.failed = Some(problem(&self.program, &error)),
+        }
+        self.live = Some(live);
+        self.show_values();
+    }
+
+    /// What is wrong with the project, and what went wrong just now.
+    pub fn problems(&self) -> impl Iterator<Item = &Problem> {
+        self.failed.iter().chain(&self.broken)
+    }
+
+    /// The state of each view, for the panel.
+    pub fn state(&self) -> Vec<(&str, Vec<Shown>)> {
+        let mut views: Vec<_> = self.views.values().collect();
+        views.sort_by_key(|view| view.order);
+        views
+            .into_iter()
+            .map(|view| {
+                let fields = self
+                    .read_back()
+                    .filter(|(read, _)| read.view == view.id)
+                    .filter_map(|(read, value)| {
+                        let ty = read.ty.clone()?;
+                        let value = match ty.as_str() {
+                            "String" => format!("{value:?}"),
+                            "widgets::date_picker::DateSelection" => value
+                                .split('|')
+                                .skip(1)
+                                .map(|day| if day.is_empty() { "none" } else { day })
+                                .collect::<Vec<_>>()
+                                .join(" to "),
+                            "widgets::date_picker::TimeSelection" => {
+                                let minutes: u32 = value.parse().unwrap_or_default();
+                                format!("{:02}:{:02}", minutes / 60, minutes % 60)
+                            }
+                            _ => value.to_string(),
+                        };
+                        let ty = ty.replace("std::collections::", "").replace("chrono::", "");
+                        let ty = ty.replace("rust_decimal::", "").replace("uuid::", "");
+                        let ty = ty.replace("widgets::date_picker::", "");
+                        Some(Shown { name: read.key.clone(), ty, value })
+                    })
+                    .collect::<Vec<_>>();
+                (view.name.as_str(), fields)
+            })
+            .filter(|(_, fields)| !fields.is_empty())
+            .collect()
+    }
+
+    fn read_back(&self) -> impl Iterator<Item = (&Read, &str)> {
+        self.program.reads.iter().zip(self.values.iter().map(String::as_str))
+    }
+
+    /// What a field or a piece of Rust in a view came to.
+    #[cfg(test)]
+    pub fn value(&self, view: Uuid, key: &str) -> Option<&str> {
+        self.read_back()
+            .find(|(read, _)| read.view == view && read.key == key)
+            .map(|(_, value)| value)
+    }
+
+    /// Puts the values into the copied views.
+    fn show_values(&mut self) {
+        let mut live: HashMap<Uuid, HashMap<String, String>> = HashMap::new();
+        for (read, value) in self.read_back() {
+            live.entry(read.view).or_default().insert(read.key.clone(), value.to_string());
+        }
+        for (id, view) in &mut self.views {
+            view.live = live.remove(id).unwrap_or_default();
+            if view.live.is_empty() {
+                continue;
+            }
+            let names = crate::code_gen_version_two::unique_names(
+                view.hierarchy.root(),
+                &view.widget_state_names,
+            );
+            fill(view.hierarchy.root_mut(), &names, &view.live);
+        }
+    }
+}
+
+/// Puts a view's state into the widgets that show it.
+fn fill(widget: &mut Widget, names: &HashMap<WidgetId, String>, live: &HashMap<String, String>) {
+    let name = names.get(&widget.id).map(|name| name.to_lowercase()).unwrap_or_default();
+    let get = |suffix: &str| live.get(&format!("{name}{suffix}")).map(String::as_str);
+    let props = &mut widget.properties;
+
+    /// Leaves a value alone that is not there or cannot be read.
+    fn set<T: std::str::FromStr>(place: &mut T, value: Option<&str>) {
+        if let Some(value) = value.and_then(|value| value.parse().ok()) {
+            *place = value;
+        }
+    }
+
+    match widget.widget_type {
+        WidgetType::TextInput => set(&mut props.text_input_value, get("_value")),
+        WidgetType::TextEditor => {
+            // Replacing the content loses the cursor.
+            if let Some(text) = get("_text")
+                && props.text_editor_content.text() != text
+            {
+                props.text_editor_content = iced::widget::text_editor::Content::with_text(text);
+            }
+        }
+        WidgetType::Checkbox => set(&mut props.checkbox_checked, get("_checked")),
+        WidgetType::Radio => set(&mut props.radio_selected_index, get("_selected")),
+        WidgetType::Slider | WidgetType::VerticalSlider => {
+            set(&mut props.slider_value, get("_value"));
+        }
+        WidgetType::Split => set(&mut props.split_at, get("_split_at")),
+        WidgetType::Toggler => set(&mut props.toggler_active, get("_active")),
+        WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
+            set(&mut props.overlay_initially_open, get("_open"));
+        }
+        WidgetType::PickList => {
+            if let Some(value) = get("_selected") {
+                props.picklist_selected = optional_text(value);
+            }
+        }
+        WidgetType::ComboBox => {
+            if let Some(value) = get("_value") {
+                props.combobox_selected = (!value.is_empty()).then(|| value.to_string());
+            }
+        }
+        WidgetType::DatePicker => {
+            set(&mut props.date_picker_initially_open, get("_open"));
+            if let Some(minutes) = get("_time").and_then(|time| time.parse::<u32>().ok()) {
+                props.date_picker_initial_hour = minutes / 60;
+                props.date_picker_initial_minute = minutes % 60;
+            }
+            let selection = get("_selection").unwrap_or_default();
+            match selection.split('|').collect::<Vec<_>>()[..] {
+                ["single", day] => {
+                    props.date_picker_mode = DatePickerSelectionMode::Single;
+                    props.date_picker_initial_single_date = day.to_string();
+                }
+                ["range", start, end] => {
+                    props.date_picker_mode = DatePickerSelectionMode::Range;
+                    props.date_picker_initial_range_start = start.to_string();
+                    props.date_picker_initial_range_end = end.to_string();
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    for child in &mut widget.children {
+        fill(child, names, live);
+    }
+}
+
+/// Reads `Some("text")` or `None` the way Rust writes them.
+fn optional_text(value: &str) -> Option<String> {
+    let quoted = value.strip_prefix("Some(")?.strip_suffix(')')?;
+    // Rust escapes more than JSON does, but only for characters that are not
+    // printed.
+    Some(serde_json::from_str(quoted).unwrap_or_else(|_| quoted.trim_matches('"').to_string()))
+}
+
+/// Says what rawr said, about the piece of the project it is about.
+fn problem(program: &Program, error: &str) -> Problem {
+    let line = line_in(error);
+    let origin = line.and_then(|line| program.origin(line)).cloned();
+    Problem { origin, text: in_short(error) }
+}
+
+/// The line an error names: `--> <script>:3:70`, or `(line 1, position 54)`.
+fn line_in(error: &str) -> Option<usize> {
+    let after = |mark: &str| error.split(mark).nth(1);
+    let digits = after("<script>:").or_else(|| after("(line "))?;
+    digits.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// The sentence of a message, without its position and the code around it.
+fn in_short(error: &str) -> String {
+    let first = error.lines().next().unwrap_or(error);
+    let first = first.split(" (line ").next().unwrap_or(first);
+    let first = first.trim_start_matches("Runtime error: ").trim_start_matches("error: ");
+    let first = match first.strip_prefix("error[") {
+        Some(rest) => rest.split_once("]: ").map_or(first, |(_, text)| text),
+        None => first,
+    };
+    // What follows the arrow under the code says which type it was about.
+    let detail = error
+        .lines()
+        .filter_map(|line| line.split_once('^'))
+        .map(|(_, rest)| rest.trim_start_matches('^').trim())
+        .find(|detail| !detail.is_empty());
+    match detail {
+        Some(detail) if first != detail => format!("{first}: {detail}"),
+        _ => first.to_string(),
+    }
+}

@@ -111,6 +111,9 @@ pub struct AppView {
     /// Live-preview runtime values keyed by stable field key
     /// (custom field IDs plus generated view-selection field keys).
     pub custom_state_values: HashMap<Uuid, ActionValue>,
+    /// While the preview runs, what each field and piece of Rust came to.
+    #[serde(skip)]
+    pub live: HashMap<String, String>,
     /// Flows stored on the view for legacy migration only (loaded from old saves, then moved to app level).
     #[serde(default, skip_serializing)]
     pub flows: Vec<AppFlow>,
@@ -134,6 +137,7 @@ impl AppView {
             _is_component: false,
             custom_state: Vec::new(),
             custom_state_values: HashMap::new(),
+            live: HashMap::new(),
             flows: Vec::new(),
             widget_state_names: HashMap::new(),
             made_from: None,
@@ -151,6 +155,7 @@ impl AppView {
             _is_component: false,
             custom_state: Vec::new(),
             custom_state_values: HashMap::new(),
+            live: HashMap::new(),
             flows: Vec::new(),
             widget_state_names: HashMap::new(),
             made_from: None,
