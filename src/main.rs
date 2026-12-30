@@ -1162,7 +1162,7 @@ impl AdUiBuilder {
             navigation_bar::ViewSelection::Main => self.main_panes(),
             //             navigation_bar::ViewSelection::Code => {}
             navigation_bar::ViewSelection::Design => {
-                design_page::view(&self.design_page, &self.design)
+                design_page::view(&self.design_page, &self.design, &self.custom_styles)
                     .map(|msg| Message::ViewMessages(ViewMessage::DesignPage(msg)))
                     .boxed()
             }
@@ -2069,6 +2069,29 @@ mod tests {
         assert_eq!(sizes(&app), before);
     }
 
+    /// The whole way through: an edit on the Design page reaches the generated
+    /// code, and undo takes it back out.
+    #[test]
+    fn a_changed_step_reaches_the_generated_code_and_can_be_undone() {
+        let (mut app, _) = AdUiBuilder::new();
+        let view = code_gen_version_two::roles_view(&app.design);
+        app.selected_view_id = view.id;
+        app.views = BTreeMap::from([(view.id, view)]);
+        app.regenerate_code();
+        let before = app.generated_files["main.rs"].clone();
+        assert!(!before.contains(".padding(37.0)"));
+
+        let number = design_page::Number::Space(design_system::SpaceStep::Md);
+        let _ = app.update(Message::ViewMessages(ViewMessage::DesignPage(
+            design_page::Message::SetNumber(number, "37".to_string()),
+        )));
+        // The card, on every side.
+        assert!(app.generated_files["main.rs"].contains(".padding(37.0)"));
+
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.generated_files["main.rs"], before);
+    }
+
     /// Draws the editor and the preview to `pictures` in the build folder, to be looked at.
     /// `cargo test pictures -- --ignored`
     #[test]
@@ -2133,10 +2156,10 @@ mod tests {
         app.regenerate_code();
         select(&mut app, &buttons[2..3]);
         shoot("inspector_moonveil", [1400.0, 900.0], app.main_panes(), &app);
-        let page = design_page::view(&app.design_page, &app.design)
+        let page = design_page::view(&app.design_page, &app.design, &app.custom_styles)
             .map(|msg| Message::ViewMessages(ViewMessage::DesignPage(msg)))
             .boxed();
-        shoot("design_page", [900.0, 1400.0], page, &app);
+        shoot("design_page", [900.0, 2000.0], page, &app);
         app.design.system = design_system::DesignSystem::Iced;
         app.regenerate_code();
 

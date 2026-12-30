@@ -221,6 +221,75 @@ pub enum RoleKey {
     ButtonWidth,
 }
 
+impl RoleKey {
+    /// Every line of a role, under the heading the Design page puts it in.
+    pub const SECTIONS: [(&'static str, &'static [Self]); 4] = [
+        (
+            "The section",
+            &[
+                Self::Surface,
+                Self::PadY,
+                Self::PadX,
+                Self::Width,
+                Self::MaxWidth,
+                Self::Height,
+                Self::Spacing,
+                Self::Align,
+            ],
+        ),
+        (
+            "Titles",
+            &[Self::TitleStyle, Self::TitleSize, Self::TitleWeight],
+        ),
+        ("Text", &[Self::TextStyle, Self::TextSize, Self::TextWeight]),
+        (
+            "Buttons",
+            &[
+                Self::MainButton,
+                Self::Button,
+                Self::ButtonPadY,
+                Self::ButtonPadX,
+                Self::ButtonTextSize,
+                Self::ButtonWidth,
+            ],
+        ),
+    ];
+
+    /// The property this line decides, and the kind of widget it is on.
+    pub fn target(self) -> (WidgetType, Prop) {
+        use WidgetType::{Button, Container, Row, Text};
+
+        match self {
+            Self::Surface => (Container, Prop::Style),
+            Self::PadY => (Container, Prop::PadY),
+            Self::PadX => (Container, Prop::PadX),
+            Self::Width => (Container, Prop::Width),
+            Self::MaxWidth => (Container, Prop::MaxWidth),
+            Self::Height => (Container, Prop::Height),
+            Self::Spacing => (Row, Prop::Spacing),
+            Self::Align => (Row, Prop::Align),
+            Self::TitleStyle | Self::TextStyle => (Text, Prop::Style),
+            Self::TitleSize | Self::TextSize => (Text, Prop::TextSize),
+            Self::TitleWeight | Self::TextWeight => (Text, Prop::Weight),
+            Self::MainButton | Self::Button => (Button, Prop::Style),
+            Self::ButtonPadY => (Button, Prop::PadY),
+            Self::ButtonPadX => (Button, Prop::PadX),
+            Self::ButtonTextSize => (Button, Prop::TextSize),
+            Self::ButtonWidth => (Button, Prop::Width),
+        }
+    }
+}
+
+impl fmt::Display for RoleKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MainButton => f.write_str("Main button"),
+            Self::Button => f.write_str("Other buttons"),
+            _ => self.target().1.fmt(f),
+        }
+    }
+}
+
 /// A role, by an ID that survives renaming it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -287,6 +356,53 @@ impl Default for Design {
 }
 
 impl Design {
+    /// Adds a role that starts as a copy of another, in both systems so that
+    /// it is still there after switching.
+    pub fn add_role(&mut self, base: &RoleId) -> RoleId {
+        let id = RoleId(uuid::Uuid::new_v4().to_string());
+
+        for system in [&mut self.iced, &mut self.moonveil] {
+            let values = system.role(base).map(|role| role.values.clone());
+            let name = (1..)
+                .map(|n| match n {
+                    1 => "New role".to_string(),
+                    _ => format!("New role {n}"),
+                })
+                .find(|name| system.roles.iter().all(|role| role.name != *name))
+                .expect("some number is free");
+
+            system.roles.push(Role {
+                id: id.clone(),
+                name,
+                values: values.unwrap_or_default(),
+            });
+        }
+
+        id
+    }
+
+    pub fn rename_role(&mut self, id: &RoleId, name: &str) {
+        for system in [&mut self.iced, &mut self.moonveil] {
+            for role in system.roles.iter_mut().filter(|role| role.id == *id) {
+                role.name = name.to_string();
+            }
+        }
+    }
+
+    pub fn remove_role(&mut self, id: &RoleId) {
+        for system in [&mut self.iced, &mut self.moonveil] {
+            system.roles.retain(|role| role.id != *id);
+        }
+    }
+
+    /// What the system in use starts out with.
+    pub fn preset(&self) -> SystemDesign {
+        match self.system {
+            DesignSystem::Iced => presets::iced(),
+            DesignSystem::Moonveil => presets::moonveil(),
+        }
+    }
+
     pub fn current(&self) -> &SystemDesign {
         match self.system {
             DesignSystem::Iced => &self.iced,
