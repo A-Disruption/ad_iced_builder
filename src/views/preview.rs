@@ -1992,14 +1992,10 @@ fn build_text_preview<'a>(
         });
 
     let user_color = props.text_color; // Only set the color if a color has been set :D
-    t = t.style(move |th: &Theme| {
-        let c = if user_color.a == 0.0 {
-            th.seed().text
-        } else {
-            user_color
-        };
+    t = t.style(move |_: &Theme| {
+        // Nothing chosen: take the color of whatever the text sits in.
         text::Style {
-            color: Some(c),
+            color: (user_color.a > 0.0).then_some(user_color),
             selection: None,
         }
     });

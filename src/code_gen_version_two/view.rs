@@ -28,7 +28,7 @@ pub fn generate_view_method(
     // Generate it directly so all its properties are applied.
     generate_widget_code(b, root, names, true, custom_styles, type_system, view_refs);
 
-    b.push(".into()");
+    b.push(".boxed()");
 
     if let Some(title) = native_frame_title {
         b.push(";");
@@ -44,7 +44,7 @@ pub fn generate_view_method(
             // form, looking the window up the same way `decorate` does.
             Some(title_bar) => {
                 b.line(&format!(
-                    "let title_bar = self.{}.view().map(Message::{});",
+                    "let title_bar = self.{}.view().map(Message::{}).boxed();",
                     title_bar.field_name,
                     title_bar.message_variant()
                 ));

@@ -1,4 +1,4 @@
-use iced::{Color, Element};
+use iced::Color;
 use widgets::anchor::{Align, Side};
 use widgets::popover::{Popover, hover_popover};
 
@@ -15,8 +15,13 @@ pub fn style_fn_name(style_name: &str) -> String {
 /// Format a color value as code, using theme source if available, otherwise RGBA.
 pub fn format_color_with_source(color: Color, source: &Option<String>) -> String {
     if let Some(src) = source {
-        // Strip "theme.palette()." prefix if present
-        let path = src.strip_prefix("theme.palette().").unwrap_or(src);
+        // A source is written `theme.palette().x` or `palette.x`, depending on
+        // where it was picked; the generated function binds `palette`.
+        let path = src.strip_prefix("theme.").unwrap_or(src);
+        let path = path
+            .strip_prefix("palette().")
+            .or_else(|| path.strip_prefix("palette."))
+            .unwrap_or(path);
         format!("palette.{}", path)
     } else {
         format!(
@@ -38,7 +43,7 @@ pub fn format_radius(
     } else {
         let inner = format!("{}    ", indent);
         format!(
-            "Radius {{\n\
+            "iced::border::Radius {{\n\
              {inner}top_left: {:.1},\n\
              {inner}top_right: {:.1},\n\
              {inner}bottom_right: {:.1},\n\

@@ -8,6 +8,9 @@ use iced::{Alignment, Length, Padding};
 pub struct CodeBuilder {
     code: String,
     indent_level: usize,
+    /// The project's theme, for the few widgets that take one by value. A
+    /// sub-view has no `theme` method to ask.
+    pub theme_code: String,
 }
 
 impl CodeBuilder {
@@ -15,6 +18,7 @@ impl CodeBuilder {
         Self {
             code: String::new(),
             indent_level: 0,
+            theme_code: "Theme::Dark".to_string(),
         }
     }
 
@@ -205,7 +209,10 @@ impl CodeBuilder {
     }
 
     pub fn add_placeholder(&mut self, placeholder: &str) {
-        self.dot_method("placeholder", &format!("\"{}\"", placeholder));
+        self.dot_method("placeholder", &format!(
+                "\"{}\"",
+                super::app::escape_rust_string_literal(placeholder)
+            ));
     }
 
     pub fn add_font(&mut self, font_type: FontType) {
@@ -218,8 +225,13 @@ impl CodeBuilder {
 
     pub fn add_lineheight(&mut self, lineheight: &LineHeight) {
         let arg = match lineheight {
-            LineHeight::Absolute(pixels) => format!("{}", pixels.0),
-            LineHeight::Relative(factor) => format!("text::LineHeight::Relative({})", factor),
+            LineHeight::Absolute(pixels) => format!(
+                "iced::widget::text::LineHeight::Absolute({:?}.into())",
+                pixels.0
+            ),
+            LineHeight::Relative(factor) => {
+                format!("iced::widget::text::LineHeight::Relative({:?})", factor)
+            },
         };
         self.dot_method("line_height", &arg);
     }

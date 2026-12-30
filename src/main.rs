@@ -402,6 +402,8 @@ impl AdUiBuilder {
                             .map(|m| Message::ViewMessages(ViewMessage::ThemeBuilder(m)));
                     }
                     ViewMessage::AddWidgets(msg) => {
+                        self.push_undo();
+
                         let view = self
                             .views
                             .get_mut(&self.selected_view_id)
@@ -1898,5 +1900,42 @@ fn handle_event(
             }
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data_structures::properties::messages::PropertyChange;
+    use crate::data_structures::types::types::WidgetType;
+
+    #[test]
+    fn a_mass_edit_can_be_undone() {
+        let (mut app, _) = AdUiBuilder::new();
+        let view = app.views.get_mut(&app.selected_view_id).unwrap();
+        let root = view.hierarchy.root().id;
+        let column = view.hierarchy.add_child(root, WidgetType::Column).unwrap();
+        let texts = [(); 2].map(|_| view.hierarchy.add_child(column, WidgetType::Text).unwrap());
+        view.hierarchy.set_selected_ids(texts.into_iter().collect());
+
+        let sizes = |app: &AdUiBuilder| {
+            texts.map(|id| {
+                app.views[&app.selected_view_id]
+                    .hierarchy
+                    .get_widget_by_id(id)
+                    .unwrap()
+                    .properties
+                    .text_size
+            })
+        };
+        let before = sizes(&app);
+
+        let _ = app.update(Message::ViewMessages(ViewMessage::AddWidgets(
+            add_widgets::Message::BatchPropertyChanged(PropertyChange::TextSize(40.0)),
+        )));
+        assert_eq!(sizes(&app), [40.0; 2]);
+
+        let _ = app.update(Message::Undo);
+        assert_eq!(sizes(&app), before);
     }
 }

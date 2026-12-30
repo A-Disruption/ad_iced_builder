@@ -1089,7 +1089,7 @@ pub fn generate_pick_list_style_code(
     code.push_str("        },\n");
     code.push_str("    };\n\n");
     code.push_str("    match status {\n");
-    code.push_str("        pick_list::Status::Active => base,\n");
+    code.push_str("        pick_list::Status::Active | pick_list::Status::Disabled => base,\n");
     code.push_str("        pick_list::Status::Hovered => ");
     if let Some(ov) = status_hovered {
         let has_text = ov.text_color.is_some() || ov.text_color_source.is_some();

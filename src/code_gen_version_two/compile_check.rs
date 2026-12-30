@@ -1,0 +1,386 @@
+//! Compiles generated projects, rather than reading them for strings.
+//!
+//! The other tests say a project contains what it should. Only `rustc` can say
+//! it builds, and iced's master moves often enough that the two come apart.
+//!
+//! This needs the git checkouts the builder already has and takes a while the
+//! first time, so it is left out of a plain `cargo test`:
+//!
+//! ```text
+//! cargo test generated_projects_compile -- --ignored --nocapture
+//! ```
+
+use super::CodeGeneratorV2;
+use super::tests as fixtures;
+use crate::action_system::flow::{AppFlow, FlowTrigger};
+use crate::data_structures::types::type_implementations::{
+    ContainerAlignX, ContainerSizingMode, FontType,
+};
+use crate::data_structures::types::types::{AppView, WidgetId, WidgetType};
+use crate::enum_builder::TypeSystem;
+use crate::views::theme_and_stylefn_builder::{
+    CustomThemes, EditingStatus, Message as StyleMessage, StatusColorField, ThemePaneEnum,
+};
+use crate::{Window, WindowEnum};
+use iced::{Color, Length};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub(crate) type Files = HashMap<String, String>;
+
+/// Every project the check compiles.
+fn projects() -> Vec<(&'static str, Files)> {
+    vec![
+        ("icons", fixtures::generate_icon_project()),
+        ("data_table", fixtures::generate_data_table_project(false)),
+        (
+            "data_table_reorderable",
+            fixtures::generate_data_table_project(true),
+        ),
+        ("material", fixtures::generate_material_project()),
+        ("menu", fixtures::generate_menu_project()),
+        ("title_bar", fixtures::generate_title_bar_project()),
+        ("lengths", fixtures::generate_length_project()),
+        ("plain", fixtures::generate_project(false)),
+        ("native_frame", fixtures::generate_project(true)),
+        ("gallery", gallery_project()),
+        ("styled", styled_project()),
+        ("flows", flows_project()),
+    ]
+}
+
+pub(crate) fn generate(
+    views: BTreeMap<uuid::Uuid, AppView>,
+    type_system: &TypeSystem,
+    styles: &CustomThemes,
+) -> Files {
+    generate_with_flows(views, type_system, styles, &[])
+}
+
+fn generate_with_flows(
+    views: BTreeMap<uuid::Uuid, AppView>,
+    type_system: &TypeSystem,
+    styles: &CustomThemes,
+    flows: &[AppFlow],
+) -> Files {
+    let windows = BTreeMap::from([(
+        iced::window::Id::unique(),
+        Window::new(iced::window::Id::unique(), WindowEnum::Visualizer),
+    )]);
+    let theme = iced::Theme::Dark;
+
+    CodeGeneratorV2::new(&views, &windows, &theme, type_system, flows)
+        .generate_project_structure(styles)
+}
+
+pub(crate) fn add(view: &mut AppView, parent: WidgetId, kind: WidgetType) -> WidgetId {
+    view.hierarchy
+        .add_child(parent, kind)
+        .unwrap_or_else(|error| panic!("{kind:?}: {error}"))
+}
+
+/// One of every widget, with the content and sizes a user would give them.
+fn gallery_project() -> Files {
+    let main_id = uuid::Uuid::new_v4();
+    let side_id = uuid::Uuid::new_v4();
+
+    let mut side = AppView::with_id(side_id, "Side Panel".to_string(), 1);
+    side.is_main = false;
+    let root = side.hierarchy.root().id;
+    let column = add(&mut side, root, WidgetType::Column);
+    add(&mut side, column, WidgetType::Button);
+    add(&mut side, column, WidgetType::Text);
+
+    let mut main = AppView::with_id(main_id, "Main View".to_string(), 0);
+    let root = main.hierarchy.root().id;
+    let column = add(&mut main, root, WidgetType::Column);
+
+    // `Table` and `DataTable` draw a struct, and have projects of their own.
+    for kind in [
+        WidgetType::Container,
+        WidgetType::Scrollable,
+        WidgetType::Row,
+        WidgetType::Column,
+        WidgetType::Button,
+        WidgetType::Text,
+        WidgetType::TextEditor,
+        WidgetType::TextInput,
+        WidgetType::Checkbox,
+        WidgetType::Radio,
+        WidgetType::Slider,
+        WidgetType::VerticalSlider,
+        WidgetType::ProgressBar,
+        WidgetType::Toggler,
+        WidgetType::PickList,
+        WidgetType::Space,
+        WidgetType::Rule,
+        WidgetType::Image,
+        WidgetType::Svg,
+        WidgetType::Tooltip,
+        WidgetType::ComboBox,
+        WidgetType::Markdown,
+        WidgetType::MouseArea,
+        WidgetType::QRCode,
+        WidgetType::Stack,
+        WidgetType::Collapsible,
+        WidgetType::CollapsibleGroup,
+        WidgetType::Popover,
+        WidgetType::Menu,
+        WidgetType::Layer,
+        WidgetType::Toast,
+        WidgetType::DatePicker,
+        WidgetType::Split,
+        WidgetType::Float,
+        WidgetType::Responsive,
+        WidgetType::Sensor,
+        WidgetType::Themer,
+        WidgetType::Grid,
+        WidgetType::Pin,
+        WidgetType::ViewReference,
+        WidgetType::Icon,
+    ] {
+        let id = add(&mut main, column, kind);
+        let props = &mut main
+            .hierarchy
+            .get_widget_by_id_mut(id)
+            .expect("just added")
+            .properties;
+
+        // Quotes, a backslash and a line break: everything a string literal
+        // has to escape.
+        let awkward = "He said \"hi\" \\ and\nleft".to_string();
+        props.text_content = awkward.clone();
+        props.checkbox_label = awkward.clone();
+        props.toggler_label = awkward.clone();
+        props.text_input_placeholder = awkward.clone();
+        props.combobox_placeholder = awkward.clone();
+        props.tooltip_text = awkward.clone();
+        props.collapsible_title = awkward.clone();
+        props.overlay_title = awkward;
+
+        props.max_width = Some(320.0);
+
+        if kind == WidgetType::ViewReference {
+            props.referenced_view_id = Some(side_id);
+        }
+    }
+
+    // Text with every setting it has.
+    let id = add(&mut main, column, WidgetType::Text);
+    let props = &mut main
+        .hierarchy
+        .get_widget_by_id_mut(id)
+        .expect("just added")
+        .properties;
+    props.text_color = Color::from_rgb(0.2, 0.4, 0.6);
+    props.font = FontType::Monospace;
+    props.line_height = iced::widget::text::LineHeight::Absolute(20.0.into());
+    props.wrap = iced::widget::text::Wrapping::Glyph;
+    props.shaping = iced::widget::text::Shaping::Advanced;
+    props.text_align_x = iced::widget::text::Alignment::Center;
+    props.text_align_y = iced::alignment::Vertical::Center;
+
+    // A centered, bounded container around a relative-line-height text.
+    let id = add(&mut main, column, WidgetType::Container);
+    let props = &mut main
+        .hierarchy
+        .get_widget_by_id_mut(id)
+        .expect("just added")
+        .properties;
+    props.container_sizing_mode = ContainerSizingMode::CenterX;
+    props.container_center_length = Length::Fill;
+    props.max_width = Some(480.0);
+    props.max_height = Some(200.0);
+    props.align_x = ContainerAlignX::Center;
+    let id = add(&mut main, id, WidgetType::Text);
+    main.hierarchy
+        .get_widget_by_id_mut(id)
+        .expect("just added")
+        .properties
+        .line_height = iced::widget::text::LineHeight::Relative(2.0);
+
+    generate(
+        BTreeMap::from([(main_id, main), (side_id, side)]),
+        &TypeSystem::new(),
+        &CustomThemes::new(&iced::Theme::Dark),
+    )
+}
+
+/// Every kind of custom style, on every widget that takes one.
+fn styled_project() -> Files {
+    let mut styles = CustomThemes::new(&iced::Theme::Dark);
+
+    let view_id = uuid::Uuid::new_v4();
+    let mut view = AppView::with_id(view_id, "Main View".to_string(), 0);
+    let root = view.hierarchy.root().id;
+    let column = add(&mut view, root, WidgetType::Column);
+
+    for (pane, kinds) in [
+        (
+            ThemePaneEnum::Button,
+            &[WidgetType::Button, WidgetType::DatePicker][..],
+        ),
+        (ThemePaneEnum::Checkbox, &[WidgetType::Checkbox]),
+        (ThemePaneEnum::Combobox, &[WidgetType::ComboBox]),
+        (ThemePaneEnum::Container, &[WidgetType::Container]),
+        (ThemePaneEnum::Picklist, &[WidgetType::PickList]),
+        (ThemePaneEnum::Progressbar, &[WidgetType::ProgressBar]),
+        (ThemePaneEnum::Radio, &[WidgetType::Radio]),
+        (ThemePaneEnum::Rule, &[WidgetType::Rule]),
+        (
+            ThemePaneEnum::Slider,
+            &[WidgetType::Slider, WidgetType::VerticalSlider],
+        ),
+        (ThemePaneEnum::TextEditor, &[WidgetType::TextEditor]),
+        (ThemePaneEnum::TextInput, &[WidgetType::TextInput]),
+        (ThemePaneEnum::Toggler, &[WidgetType::Toggler]),
+    ] {
+        let _ = styles.update(StyleMessage::ChangeView(pane));
+        let _ = styles.update(StyleMessage::UpdateStyleName("My Brand".to_string()));
+        let _ = styles.update(StyleMessage::SaveStyle);
+
+        // The same again with everything a style can carry.
+        let _ = styles.update(StyleMessage::UpdateStyleName("Every Setting".to_string()));
+        let _ = styles.update(StyleMessage::UpdateShadowEnabled(true));
+        let _ = styles.update(StyleMessage::UpdateBorderRadiusTopLeft(9.0));
+        for status in [
+            EditingStatus::Hovered,
+            EditingStatus::Pressed,
+            EditingStatus::Disabled,
+            EditingStatus::Focused,
+        ] {
+            for field in [
+                StatusColorField::Text,
+                StatusColorField::Background,
+                StatusColorField::Border,
+                StatusColorField::Icon,
+            ] {
+                let _ = styles.update(StyleMessage::UpdateStatusColor {
+                    status,
+                    field,
+                    color: Color::WHITE,
+                    source: Some("theme.palette().danger.base.color".to_string()),
+                });
+            }
+        }
+        let _ = styles.update(StyleMessage::SaveStyle);
+
+        for &kind in kinds {
+            let id = add(&mut view, column, kind);
+            view.hierarchy
+                .get_widget_by_id_mut(id)
+                .expect("just added")
+                .properties
+                .custom_style_name = Some("My Brand".to_string());
+        }
+    }
+
+    generate(
+        BTreeMap::from([(view_id, view)]),
+        &TypeSystem::new(),
+        &styles,
+    )
+}
+
+/// Every trigger that fires without a widget.
+fn flows_project() -> Files {
+    let view_id = uuid::Uuid::new_v4();
+    let view = AppView::with_id(view_id, "Main View".to_string(), 0);
+
+    let flows = [
+        ("Tick", FlowTrigger::Timer { interval_ms: 1000 }),
+        (
+            "Save",
+            FlowTrigger::KeyCombo {
+                ctrl: true,
+                shift: true,
+                alt: false,
+                key: "s".to_string(),
+            },
+        ),
+        ("Begin", FlowTrigger::AppStartup),
+    ]
+    .map(|(name, trigger)| {
+        let mut flow = AppFlow::new(name.to_string(), trigger);
+        flow.sync_trigger_topology();
+        flow
+    });
+
+    generate_with_flows(
+        BTreeMap::from([(view_id, view)]),
+        &TypeSystem::new(),
+        &CustomThemes::new(&iced::Theme::Dark),
+        &flows,
+    )
+}
+
+/// Lays the projects out as one workspace, so iced is compiled once for all of
+/// them, and against the versions this builder's own lockfile names.
+fn write_workspace(dir: &Path, projects: &[(&str, Files)]) {
+    let mut members = Vec::new();
+    let mut patch = None;
+
+    for (name, files) in projects {
+        let package = dir.join(name);
+        // Left over files from an earlier run would be compiled too.
+        let _ = std::fs::remove_dir_all(&package);
+        fixtures::write_project(&package, files);
+
+        let manifest = files.get("Cargo.toml").expect("Cargo.toml is generated");
+        let (head, tail) = manifest
+            .split_once("\n[patch.")
+            .expect("generated projects patch iced");
+        patch.get_or_insert_with(|| format!("\n[patch.{tail}"));
+
+        // Every project is named after its app, and a workspace wants them
+        // told apart.
+        let head = head
+            .lines()
+            .map(|line| match line.starts_with("name = ") {
+                true => format!("name = \"{name}\""),
+                false => line.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(package.join("Cargo.toml"), head + "\n").unwrap();
+        members.push(format!("\"{name}\""));
+    }
+
+    let root = format!(
+        "[workspace]\nresolver = \"3\"\nmembers = [{}]\n{}",
+        members.join(", "),
+        patch.unwrap_or_default()
+    );
+    std::fs::write(dir.join("Cargo.toml"), root).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock"),
+        dir.join("Cargo.lock"),
+    )
+    .expect("the builder has a lockfile");
+}
+
+#[test]
+#[ignore = "compiles every generated project; run it by name"]
+fn generated_projects_compile() {
+    let dir: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/generated-check");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    write_workspace(&dir, &projects());
+
+    let status = Command::new(env!("CARGO"))
+        .args(["check", "--workspace", "--keep-going", "--quiet"])
+        .current_dir(&dir)
+        // No incremental state: it is the bulk of the disk space a check uses.
+        .env("CARGO_INCREMENTAL", "0")
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .env("RUSTFLAGS", "-Awarnings")
+        .status()
+        .expect("cargo runs");
+
+    assert!(
+        status.success(),
+        "a generated project does not compile; the errors are above, the projects in {}",
+        dir.display()
+    );
+}

@@ -25,7 +25,11 @@ fn startup_method_name(flow_id: Uuid) -> String {
 }
 
 pub(crate) fn escape_rust_string_literal(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\r', "\\r")
+        .replace('\n', "\\n")
 }
 
 fn widget_tree_contains_type(widget: &Widget, target: WidgetType) -> bool {
@@ -500,13 +504,13 @@ fn emit_subscription_source(b: &mut CodeBuilder, flow: &AppFlow) {
             let mods_check = {
                 let mut checks = Vec::new();
                 if *ctrl {
-                    checks.push("mods.control()");
+                    checks.push("modifiers.control()");
                 }
                 if *shift {
-                    checks.push("mods.shift()");
+                    checks.push("modifiers.shift()");
                 }
                 if *alt {
-                    checks.push("mods.alt()");
+                    checks.push("modifiers.alt()");
                 }
                 if checks.is_empty() {
                     "true".to_string()
@@ -514,16 +518,19 @@ fn emit_subscription_source(b: &mut CodeBuilder, flow: &AppFlow) {
                     checks.join(" && ")
                 }
             };
-            b.line("iced::keyboard::on_key_press(|key, mods| {");
+            b.line("iced::keyboard::listen().filter_map(|event| match event {");
             b.increase_indent();
+            b.line("iced::keyboard::Event::KeyPressed { key: iced::keyboard::Key::Character(key), modifiers, .. }");
+            b.increase_indent();
+            // Shift reports the capital letter, so case is not part of the match.
             b.line(&format!(
-                "if key == iced::keyboard::Key::Character(\"{}\") && {} {{",
-                key, mods_check
+                "if key.eq_ignore_ascii_case(\"{}\") && {} => Some(Message::{}),",
+                escape_rust_string_literal(key),
+                mods_check,
+                msg_variant
             ));
-            b.increase_indent();
-            b.line(&format!("Some(Message::{})", msg_variant));
             b.decrease_indent();
-            b.line("} else { None }");
+            b.line("_ => None,");
             b.decrease_indent();
             b.line("})");
         }
@@ -1070,10 +1077,8 @@ fn generate_title_method(b: &mut CodeBuilder, window_title: &str) {
     b.line("}");
 }
 
-fn generate_theme_method(b: &mut CodeBuilder, theme: &Theme) {
-    b.line("fn theme(&self) -> Theme {");
-    b.increase_indent();
-
+/// The theme as generated code spells it.
+pub(crate) fn theme_code(theme: &Theme) -> String {
     let variant = match theme {
         Theme::Light => "Light",
         Theme::Dark => "Dark",
@@ -1100,7 +1105,13 @@ fn generate_theme_method(b: &mut CodeBuilder, theme: &Theme) {
         _ => "Dark",
     };
 
-    b.line(&format!("Theme::{}", variant));
+    format!("Theme::{variant}")
+}
+
+fn generate_theme_method(b: &mut CodeBuilder, theme: &Theme) {
+    b.line("fn theme(&self) -> Theme {");
+    b.increase_indent();
+    b.line(&theme_code(theme));
     b.decrease_indent();
     b.line("}");
 }

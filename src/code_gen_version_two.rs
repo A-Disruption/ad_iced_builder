@@ -430,6 +430,7 @@ impl<'a> CodeGeneratorV2<'a> {
         }
 
         let mut b = CodeBuilder::new();
+        b.theme_code = app::theme_code(self.theme);
         let root = view_entry.hierarchy.root();
         let names = &self.widget_names;
 
@@ -727,6 +728,9 @@ impl<'a> CodeGeneratorV2<'a> {
 }
 
 #[cfg(test)]
+mod compile_check;
+
+#[cfg(test)]
 mod tests {
     use super::{generate_icons_toml, generated_view_type_name, icon_fn_name, icon_features};
 
@@ -782,17 +786,11 @@ mod tests {
         );
     }
 
-    /// Writes a generated project to `AD_ICED_BUILDER_DUMP_DIR`, when set.
-    ///
-    /// Set that and run this test to get a project laid out on disk that
-    /// `cargo check` can be pointed at — which is the only way to know the
-    /// generated code really compiles.
-    fn dump_project(files: &std::collections::HashMap<String, String>) {
-        let Ok(dir) = std::env::var("AD_ICED_BUILDER_DUMP_DIR") else {
-            return;
-        };
-
-        let dir = std::path::Path::new(&dir);
+    /// Lays a generated project out on disk, as an export does.
+    pub(super) fn write_project(
+        dir: &std::path::Path,
+        files: &std::collections::HashMap<String, String>,
+    ) {
         let src = dir.join("src");
         std::fs::create_dir_all(&src).unwrap();
 
@@ -816,7 +814,7 @@ mod tests {
     /// them cover every place an icon reaches the generated code: the call
     /// site, the composed row that replaced `text_input::Icon`, `icons.toml`,
     /// and the `iced_lucide` features in `Cargo.toml`.
-    fn generate_icon_project() -> std::collections::HashMap<String, String> {
+    pub(super) fn generate_icon_project() -> std::collections::HashMap<String, String> {
         use super::CodeGeneratorV2;
         use crate::data_structures::types::types::{AppView, WidgetType};
         use crate::views::theme_and_stylefn_builder::{CustomThemes, ThemePaneEnum};
@@ -885,7 +883,6 @@ mod tests {
         let mut generator = CodeGeneratorV2::new(&views, &windows, &theme, &type_system, &[]);
         let files = generator.generate_project_structure(&themes);
 
-        dump_project(&files);
         files
     }
 
@@ -1001,7 +998,7 @@ mod tests {
     /// Grouped headers, all three sizing modes, a frozen leading column, sort
     /// controls, and row, column and cell selection — which between them cover
     /// every field the generated app grows and every message that writes one.
-    fn generate_data_table_project(reorderable: bool) -> std::collections::HashMap<String, String> {
+    pub(super) fn generate_data_table_project(reorderable: bool) -> std::collections::HashMap<String, String> {
         use super::CodeGeneratorV2;
         use crate::data_structures::types::type_implementations::{
             ContainerAlignX, DataTableGroup, DataTableSelection, DataTableSizing,
@@ -1100,7 +1097,6 @@ mod tests {
         let mut generator = CodeGeneratorV2::new(&views, &windows, &theme, &type_system, &[]);
         let files = generator.generate_project_structure(&CustomThemes::new(&theme));
 
-        dump_project(&files);
         files
     }
 
@@ -1125,8 +1121,8 @@ mod tests {
         // The view function is indexed by leaf column, so the arms follow the
         // column order rather than the struct's field order.
         assert!(main.contains("|row: &Contact, column| match column {"));
-        assert!(main.contains("0 => text(&row.name).into(),"));
-        assert!(main.contains("_ => text(row.age.to_string()).into(),"));
+        assert!(main.contains("0 => text(&row.name).boxed(),"));
+        assert!(main.contains("_ => text(row.age.to_string()).boxed(),"));
 
         // The widget keeps no state: what it reports is read back out of the
         // app on the next `view`.
@@ -1199,7 +1195,7 @@ mod tests {
     ///
     /// One of each kind that can take it, so the feature and every style path
     /// are exercised together.
-    fn generate_material_project() -> std::collections::HashMap<String, String> {
+    pub(super) fn generate_material_project() -> std::collections::HashMap<String, String> {
         use super::CodeGeneratorV2;
         use crate::controls::MATERIAL_STYLE;
         use crate::data_structures::types::types::{AppView, WidgetType};
@@ -1250,7 +1246,6 @@ mod tests {
         let mut generator = CodeGeneratorV2::new(&views, &windows, &theme, &type_system, &[]);
         let files = generator.generate_project_structure(&CustomThemes::new(&theme));
 
-        dump_project(&files);
         files
     }
 
@@ -1279,7 +1274,7 @@ mod tests {
     ///
     /// The rows cover what the panel can be told about a row: its kind, its
     /// checkmark, whether it responds, and its gutter icon.
-    fn generate_menu_project() -> std::collections::HashMap<String, String> {
+    pub(super) fn generate_menu_project() -> std::collections::HashMap<String, String> {
         use super::CodeGeneratorV2;
         use crate::data_structures::types::type_implementations::MenuItemKind;
         use crate::data_structures::types::types::{AppView, WidgetType};
@@ -1404,7 +1399,6 @@ mod tests {
         let mut generator = CodeGeneratorV2::new(&views, &windows, &theme, &type_system, &[]);
         let files = generator.generate_project_structure(&CustomThemes::new(&theme));
 
-        dump_project(&files);
         files
     }
 
@@ -1432,7 +1426,7 @@ mod tests {
     }
 
     /// Generates a two-view project whose title bar holds the second view.
-    fn generate_title_bar_project() -> std::collections::HashMap<String, String> {
+    pub(super) fn generate_title_bar_project() -> std::collections::HashMap<String, String> {
         use super::CodeGeneratorV2;
         use crate::data_structures::types::types::{AppView, WidgetType};
         use crate::views::theme_and_stylefn_builder::CustomThemes;
@@ -1468,7 +1462,6 @@ mod tests {
         let mut generator = CodeGeneratorV2::new(&views, &windows, &theme, &type_system, &[]);
         let files = generator.generate_project_structure(&CustomThemes::new(&theme));
 
-        dump_project(&files);
         files
     }
 
@@ -1492,7 +1485,7 @@ mod tests {
     }
 
     /// Generates a project using the two lengths iced master added.
-    fn generate_length_project() -> std::collections::HashMap<String, String> {
+    pub(super) fn generate_length_project() -> std::collections::HashMap<String, String> {
         use super::CodeGeneratorV2;
         use crate::data_structures::types::types::{AppView, WidgetType};
         use crate::views::theme_and_stylefn_builder::CustomThemes;
@@ -1559,7 +1552,6 @@ mod tests {
         let mut generator = CodeGeneratorV2::new(&views, &windows, &theme, &type_system, &[]);
         let files = generator.generate_project_structure(&CustomThemes::new(&theme));
 
-        dump_project(&files);
         files
     }
 
@@ -1581,7 +1573,7 @@ mod tests {
     }
 
     /// Generates a whole one-view project, with the custom frame on or off.
-    fn generate_project(use_native_frame: bool) -> std::collections::HashMap<String, String> {
+    pub(super) fn generate_project(use_native_frame: bool) -> std::collections::HashMap<String, String> {
         use super::CodeGeneratorV2;
         use crate::data_structures::types::types::AppView;
         use crate::views::theme_and_stylefn_builder::CustomThemes;
@@ -1634,7 +1626,6 @@ mod tests {
         assert!(main.contains("Frame(FrameAction),"));
         assert!(main.contains("Message::Frame(action) =>"));
         assert!(main.contains("let installed = app.frame.install_latest().discard();"));
-        dump_project(&files);
         assert!(main.contains("self.frame.subscription().map(Message::Frame)"));
         assert!(main.contains("self.frame.decorate("));
 

@@ -249,11 +249,53 @@ fn generate_text(b: &mut CodeBuilder, widget: &Widget) {
     let props = &widget.properties;
 
     b.indent();
-    b.push(&format!("text(\"{}\")", props.text_content));
+    b.push(&format!(
+        "text(\"{}\")",
+        escape_string_literal(&props.text_content)
+    ));
     b.increase_indent();
 
     if props.text_size != 16.0 {
         b.add_size(props.text_size);
+    }
+
+    if props.font != FontType::Default {
+        b.add_font(props.font);
+    }
+
+    // Transparent means "no color chosen": the text takes the color of
+    // whatever it sits in, as it does in the preview.
+    if props.text_color.a > 0.0 {
+        b.dot_method(
+            "color",
+            &super::helpers::format_color_with_source(props.text_color, &None),
+        );
+    }
+
+    if props.line_height != LineHeight::default() {
+        b.add_lineheight(&props.line_height);
+    }
+
+    if props.wrap != iced::widget::text::Wrapping::default() {
+        b.dot_method("wrapping", wrapping_code(props.wrap));
+    }
+
+    if props.shaping != iced::widget::text::Shaping::default() {
+        b.dot_method("shaping", &format!("text::Shaping::{:?}", props.shaping));
+    }
+
+    if props.text_align_x != iced::widget::text::Alignment::default() {
+        b.dot_method(
+            "align_x",
+            &format!("text::Alignment::{:?}", props.text_align_x),
+        );
+    }
+
+    if props.text_align_y != iced::alignment::Vertical::Top {
+        b.dot_method(
+            "align_y",
+            &format!("iced::alignment::Vertical::{:?}", props.text_align_y),
+        );
     }
 
     if !matches!(props.width, Length::Shrink) {
@@ -265,6 +307,48 @@ fn generate_text(b: &mut CodeBuilder, widget: &Widget) {
     }
 
     b.decrease_indent();
+}
+
+/// A `Wrapping` spelled in full, so no generated file has to import it.
+fn wrapping_code(wrapping: iced::widget::text::Wrapping) -> &'static str {
+    use iced::widget::text::Wrapping;
+
+    match wrapping {
+        Wrapping::None => "iced::widget::text::Wrapping::None",
+        Wrapping::Word => "iced::widget::text::Wrapping::Word",
+        Wrapping::Glyph => "iced::widget::text::Wrapping::Glyph",
+        Wrapping::WordOrGlyph => "iced::widget::text::Wrapping::WordOrGlyph",
+    }
+}
+
+/// Folds an optional upper bound into a length, as the preview does.
+///
+/// iced has no `max_width` or `max_height` on its widgets any more: the bound
+/// is part of the length.
+fn bound_max(length: Length, max: Option<f32>) -> Length {
+    match max {
+        Some(max) => length.max(max),
+        None => length,
+    }
+}
+
+/// Writes `.width(..)` and `.height(..)`, each with its upper bound, leaving
+/// out whichever matches the widget's own default.
+fn add_bounded_size(
+    b: &mut CodeBuilder,
+    props: &Properties,
+    default_width: Length,
+    default_height: Length,
+) {
+    let width = bound_max(props.width, props.max_width);
+    let height = bound_max(props.height, props.max_height);
+
+    if width != default_width {
+        b.add_width(width);
+    }
+    if height != default_height {
+        b.add_height(height);
+    }
 }
 
 fn generate_space(b: &mut CodeBuilder, widget: &Widget) {
@@ -485,7 +569,7 @@ fn resolve_overlay_trigger_style_fn(
         .unwrap_or(false);
 
     if is_custom {
-        return Some(format!("styles::button_{}", style_fn_name(style_name)));
+        return Some(format!("styles::button::{}", style_fn_name(style_name)));
     }
 
     ButtonStyleType::get(style_name).map(|style| match style {
@@ -533,7 +617,7 @@ fn style_condition_code(widget: &Widget) -> (bool, Option<String>) {
 }
 
 fn escape_string_literal(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
+    super::app::escape_rust_string_literal(value)
 }
 
 fn generate_progressbar(b: &mut CodeBuilder, widget: &Widget, custom_styles: &CustomThemes) {
@@ -673,7 +757,7 @@ fn input_icon_expr(family: &str, name: &str, size: f32, color_fn: Option<&str>) 
     };
 
     format!(
-        "{call}.style(|theme: &Theme| iced::widget::text::Style {{ color: Some({color}) }})"
+        "{call}.style(|theme: &Theme| iced::widget::text::Style {{ color: Some({color}), ..Default::default() }})"
     )
 }
 
@@ -782,7 +866,7 @@ fn generate_button(
     if widget.children.is_empty() {
         // No child widget — use the text_content property
         b.indent();
-        b.push(&format!("text(\"{}\")", widget.properties.text_content));
+        b.push(&format!("text(\"{}\")", escape_string_literal(&widget.properties.text_content)));
     } else {
         // Recurse into the single child element
         generate_widget_code(
@@ -828,7 +912,7 @@ fn generate_button(
             .map(|m| m.contains_key(style))
             .unwrap_or(false);
         if is_custom {
-            Some(format!("styles::button_{}", style_fn_name(style)))
+            Some(format!("styles::button::{}", style_fn_name(style)))
         } else if let Some(bst) = ButtonStyleType::get(style) {
             match bst {
                 ButtonStyleType::Secondary => Some("button::secondary".to_string()),
@@ -940,7 +1024,7 @@ fn generate_checkbox(
 
     b.dot_method(
         "label",
-        &format!("\"{}\"", widget.properties.checkbox_label),
+        &format!("\"{}\"", escape_string_literal(&widget.properties.checkbox_label)),
     );
     let toggle_variant = CodeBuilder::msg_variant(&name, "Toggled", has_custom_name);
     b.dot_method("on_toggle", &format!("Message::{}", toggle_variant));
@@ -1036,7 +1120,7 @@ fn generate_toggler(
     }
 
     if !props.toggler_label.is_empty() {
-        b.dot_method("label", &format!("\"{}\"", props.toggler_label));
+        b.dot_method("label", &format!("\"{}\"", escape_string_literal(&props.toggler_label)));
     }
 
     if !matches!(props.width, Length::Shrink) {
@@ -1265,7 +1349,7 @@ fn generate_radio(
         };
         b.push(&format!(
             "radio(\"{}\", {}, {}, {})",
-            option, i, selected, handler
+            escape_string_literal(option), i, selected, handler
         ));
 
         if props.radio_size != 16.0 {
@@ -1320,11 +1404,21 @@ fn generate_picklist(
     b.newline();
     b.increase_indent();
 
+    b.indent();
+    if use_self {
+        b.push(&format!("self.{}_selected.clone(),", to_snake_case(&name)));
+    } else if let Some(ref selected) = props.picklist_selected {
+        b.push(&format!("Some(\"{}\".to_string()),", escape_string_literal(selected)));
+    } else {
+        b.push("None,");
+    }
+    b.newline();
+
     // Options
     b.indent();
     b.push("vec![");
     for (i, option) in props.picklist_options.iter().enumerate() {
-        b.push(&format!("\"{}\".to_string()", option));
+        b.push(&format!("\"{}\".to_string()", escape_string_literal(option)));
         if i < props.picklist_options.len() - 1 {
             b.push(", ");
         }
@@ -1332,29 +1426,18 @@ fn generate_picklist(
     b.push("],");
     b.newline();
 
-    b.indent();
-    if use_self {
-        b.push(&format!("self.{}_selected.clone(),", to_snake_case(&name)));
-    } else if let Some(ref selected) = props.picklist_selected {
-        b.push(&format!("Some(\"{}\".to_string()),", selected));
-    } else {
-        b.push("None,");
-    }
-    b.newline();
-
-    // Handler
-    b.indent();
-    if use_self {
-        let variant = CodeBuilder::msg_variant(&name, "Selected", has_custom_name);
-        b.push(&format!("Message::{}", variant));
-    } else {
-        b.push("|_| Message::Noop");
-    }
-    b.newline();
+    b.line("ToString::to_string,");
 
     b.decrease_indent();
     b.indent();
     b.push(")");
+
+    if use_self {
+        let variant = CodeBuilder::msg_variant(&name, "Selected", has_custom_name);
+        b.dot_method("on_select", &format!("Message::{}", variant));
+    } else {
+        b.dot_method("on_select", "|_| Message::Noop");
+    }
 
     if !props.picklist_placeholder.is_empty() && props.picklist_placeholder != "Choose an option..."
     {
@@ -1434,7 +1517,7 @@ fn generate_text_editor(
         b.push(&format!("text_editor(&self.{}_content)", sname));
     } else {
         let source_text =
-            escape_string_literal(&props.text_editor_content.text()).replace('\n', "\\n");
+            escape_string_literal(&props.text_editor_content.text());
         b.push(&format!(
             "text_editor(&text_editor::Content::with_text(\"{}\"))",
             source_text
@@ -1466,13 +1549,7 @@ fn generate_text_editor(
         b.dot_method("padding", &format!("{:.1}", props.text_editor_padding));
     }
     if props.text_editor_wrapping != iced::widget::text::Wrapping::default() {
-        let wrapping = match props.text_editor_wrapping {
-            iced::widget::text::Wrapping::None => "Wrapping::None",
-            iced::widget::text::Wrapping::Word => "Wrapping::Word",
-            iced::widget::text::Wrapping::Glyph => "Wrapping::Glyph",
-            iced::widget::text::Wrapping::WordOrGlyph => "Wrapping::WordOrGlyph",
-        };
-        b.dot_method("wrapping", wrapping);
+        b.dot_method("wrapping", wrapping_code(props.text_editor_wrapping));
     }
     if let Some(style_name) = props.custom_style_name.as_deref() {
         if let Some(style_fn) = resolve_text_editor_style_fn(custom_styles, style_name) {
@@ -1485,18 +1562,7 @@ fn generate_text_editor(
     b.indent();
     b.push(")");
     b.increase_indent();
-    if !matches!(props.width, Length::Fill) {
-        b.add_width(props.width);
-    }
-    if !matches!(props.height, Length::Shrink) {
-        b.add_height(props.height);
-    }
-    if let Some(max_width) = props.max_width {
-        b.add_max_width(max_width);
-    }
-    if let Some(max_height) = props.max_height {
-        b.add_max_height(max_height);
-    }
+    add_bounded_size(b, props, Length::Fill, Length::Shrink);
     if props.clip {
         b.add_clip();
     }
@@ -1540,7 +1606,7 @@ fn generate_textinput(
     };
     b.push(&format!(
         "text_input(\"{}\", {})",
-        props.text_input_placeholder, value_arg
+        escape_string_literal(&props.text_input_placeholder), value_arg
     ));
     b.increase_indent();
 
@@ -1643,7 +1709,7 @@ fn generate_combobox(
     b.newline();
 
     b.indent();
-    b.push(&format!("\"{}\",", props.combobox_placeholder));
+    b.push(&format!("\"{}\",", escape_string_literal(&props.combobox_placeholder)));
     b.newline();
 
     b.indent();
@@ -1651,7 +1717,7 @@ fn generate_combobox(
         b.push(&format!("Some(&self.{}_value),", to_snake_case(&name)));
     } else {
         if let Some(ref val) = props.combobox_selected {
-            b.push(&format!("Some(\"{}\"),", val));
+            b.push(&format!("Some(\"{}\"),", escape_string_literal(val)));
         } else {
             b.push("None,");
         }
@@ -1793,12 +1859,9 @@ fn generate_column(
         b.add_spacing(widget.properties.spacing);
     }
 
-    if widget.properties.width != Length::Shrink {
-        b.add_width(widget.properties.width);
-    }
-
-    if let Some(max_w) = widget.properties.max_width {
-        b.add_max_width(max_w);
+    let width = bound_max(widget.properties.width, widget.properties.max_width);
+    if width != Length::Shrink {
+        b.add_width(width);
     }
 
     if widget.properties.height != Length::Shrink {
@@ -2043,18 +2106,7 @@ fn generate_split(
     b.indent();
     b.push(")");
 
-    if !matches!(props.width, Length::Shrink) {
-        b.add_width(props.width);
-    }
-    if !matches!(props.height, Length::Shrink) {
-        b.add_height(props.height);
-    }
-    if let Some(max_width) = props.max_width {
-        b.add_max_width(max_width);
-    }
-    if let Some(max_height) = props.max_height {
-        b.add_max_height(max_height);
-    }
+    add_bounded_size(b, props, Length::Shrink, Length::Shrink);
     if props.clip {
         b.add_clip();
     }
@@ -2113,18 +2165,7 @@ fn generate_float(
     b.indent();
     b.push(")");
 
-    if !matches!(props.width, Length::Shrink) {
-        b.add_width(props.width);
-    }
-    if !matches!(props.height, Length::Shrink) {
-        b.add_height(props.height);
-    }
-    if let Some(max_width) = props.max_width {
-        b.add_max_width(max_width);
-    }
-    if let Some(max_height) = props.max_height {
-        b.add_max_height(max_height);
-    }
+    add_bounded_size(b, props, Length::Shrink, Length::Shrink);
     if props.clip {
         b.add_clip();
     }
@@ -2196,11 +2237,8 @@ fn generate_responsive(
     b.indent();
     b.push(")");
 
-    if let Some(max_width) = props.max_width {
-        b.add_max_width(max_width);
-    }
-    if let Some(max_height) = props.max_height {
-        b.add_max_height(max_height);
+    if props.max_width.is_some() || props.max_height.is_some() {
+        add_bounded_size(b, props, Length::Shrink, Length::Shrink);
     }
     if props.clip {
         b.add_clip();
@@ -2286,18 +2324,7 @@ fn generate_sensor(
     b.indent();
     b.push(")");
 
-    if !matches!(props.width, Length::Shrink) {
-        b.add_width(props.width);
-    }
-    if !matches!(props.height, Length::Shrink) {
-        b.add_height(props.height);
-    }
-    if let Some(max_width) = props.max_width {
-        b.add_max_width(max_width);
-    }
-    if let Some(max_height) = props.max_height {
-        b.add_max_height(max_height);
-    }
+    add_bounded_size(b, props, Length::Shrink, Length::Shrink);
     if props.clip {
         b.add_clip();
     }
@@ -2357,12 +2384,7 @@ fn generate_container(
         ContainerSizingMode::Manual => {
             // Shrink = "use iced's fluid default" → skip emission.
             // Any other value (Fill, Fixed, FillPortion) is explicit → always emit.
-            if !matches!(props.width, Length::Shrink) {
-                b.add_width(props.width);
-            }
-            if !matches!(props.height, Length::Shrink) {
-                b.add_height(props.height);
-            }
+            add_bounded_size(b, props, Length::Shrink, Length::Shrink);
             if !matches!(props.align_x, ContainerAlignX::Left) {
                 b.add_align_x(props.align_x.into());
             }
@@ -2371,22 +2393,14 @@ fn generate_container(
             }
         }
         ContainerSizingMode::CenterX => {
-            b.add_center_x(props.container_center_length);
+            b.add_center_x(bound_max(props.container_center_length, props.max_width));
         }
         ContainerSizingMode::CenterY => {
-            b.add_center_y(props.container_center_length);
+            b.add_center_y(bound_max(props.container_center_length, props.max_height));
         }
         ContainerSizingMode::Center => {
             b.add_center(props.container_center_length);
         }
-    }
-
-    if let Some(max_width) = props.max_width {
-        b.add_max_width(max_width);
-    }
-
-    if let Some(max_height) = props.max_height {
-        b.add_max_height(max_height);
     }
 
     if props.padding != Padding::ZERO {
@@ -2399,16 +2413,15 @@ fn generate_container(
 
     // Style generation — only when a named style has been explicitly assigned
     let resolve_container_style = |style: &str| -> Option<String> {
-        let snake = to_snake_case(style);
         let is_custom = custom_styles
             .styles()
             .get(&ThemePaneEnum::Container)
             .map(|m| m.contains_key(style))
             .unwrap_or(false);
         if is_custom {
-            Some(format!("styles::container::{}", snake))
+            Some(format!("styles::container::{}", style_fn_name(style)))
         } else if ContainerStyleType::get(style).is_some() {
-            Some(format!("container::{}", snake))
+            Some(format!("container::{}", to_snake_case(style)))
         } else {
             None
         }
@@ -2618,7 +2631,7 @@ fn generate_collapsible(
     b.increase_indent();
 
     b.indent();
-    b.push(&format!("\"{}\",", props.collapsible_title));
+    b.push(&format!("\"{}\",", escape_string_literal(&props.collapsible_title)));
     b.newline();
 
     if use_self {
@@ -2747,7 +2760,7 @@ fn generate_collapsible_group(
                 type_system,
                 view_refs,
             );
-            b.push(".into()");
+            b.push(".boxed()");
             if index + 1 < widget.children.len() {
                 b.push(",");
             }
@@ -2811,6 +2824,7 @@ fn generate_overlay_child(
             };
 
             b.indent();
+            let label = escape_string_literal(label);
             b.push(&format!("iced::widget::button(iced::widget::text(\"{label}\"))"));
 
             if !matches!(props.width, Length::Fit) {
@@ -3332,7 +3346,7 @@ fn generate_layer(
     }
 
     if !props.overlay_hide_header {
-        b.dot_method("title", &format!("\"{}\"", props.overlay_title));
+        b.dot_method("title", &format!("\"{}\"", escape_string_literal(&props.overlay_title)));
     }
     // `Layer::new` draws a close button, is neither draggable nor resizable,
     // has no backdrop, and dismisses on both the backdrop and Escape.
@@ -3738,16 +3752,18 @@ fn generate_mousearea(
 
     b.increase_indent();
     if use_self {
-        if !widget.children.is_empty() {
+        if let Some(child) = widget.children.first() {
             generate_widget_code(
                 b,
-                &widget.children[0],
+                child,
                 names,
                 use_self,
                 custom_styles,
                 type_system,
                 view_refs,
             );
+        } else {
+            b.line("text(\"Mouse Area Content\")");
         }
     } else {
         b.indent();
@@ -3847,7 +3863,7 @@ fn generate_tooltip(
             );
         } else {
             b.indent();
-            b.push(&format!("text(\"{}\")", props.tooltip_text));
+            b.push(&format!("text(\"{}\")", escape_string_literal(&props.tooltip_text)));
         }
     } else {
         b.indent();
@@ -3897,7 +3913,7 @@ fn generate_grid(
     if use_self {
         if widget.children.is_empty() {
             b.indent();
-            b.push("text(\"Grid Cell\").into(),");
+            b.push("text(\"Grid Cell\").boxed(),");
         } else {
             for (i, child) in widget.children.iter().enumerate() {
                 generate_widget_code(
@@ -3909,7 +3925,7 @@ fn generate_grid(
                     type_system,
                     view_refs,
                 );
-                b.push(".into()");
+                b.push(".boxed()");
                 if i < widget.children.len() - 1 {
                     b.push(",");
                 }
@@ -3951,42 +3967,12 @@ fn generate_themer(
     view_refs: &[ViewRefInfo],
 ) {
     let props = &widget.properties;
-    let name = names
-        .get(&widget.id)
-        .unwrap_or(&"widget".to_string())
-        .clone();
 
     b.indent();
     b.push("themer(");
-    if let Some(theme) = &props.themer_theme {
-        let variant = match theme {
-            Theme::Light => "Light",
-            Theme::Dark => "Dark",
-            Theme::Dracula => "Dracula",
-            Theme::Nord => "Nord",
-            Theme::CatppuccinFrappe => "CatppuccinFrappe",
-            Theme::CatppuccinLatte => "CatppuccinLatte",
-            Theme::CatppuccinMacchiato => "CatppuccinMacchiato",
-            Theme::CatppuccinMocha => "CatppuccinMocha",
-            Theme::Ferra => "Ferra",
-            Theme::GruvboxDark => "GruvboxDark",
-            Theme::GruvboxLight => "GruvboxLight",
-            Theme::KanagawaDragon => "KanagawaDragon",
-            Theme::KanagawaLotus => "KanagawaLotus",
-            Theme::KanagawaWave => "KanagawaWave",
-            Theme::Moonfly => "Moonfly",
-            Theme::Nightfly => "Nightfly",
-            Theme::Oxocarbon => "Oxocarbon",
-            Theme::SolarizedDark => "SolarizedDark",
-            Theme::SolarizedLight => "SolarizedLight",
-            Theme::TokyoNight => "TokyoNight",
-            Theme::TokyoNightLight => "TokyoNightLight",
-            Theme::TokyoNightStorm => "TokyoNightStorm",
-            Theme::Custom(_) => &name,
-        };
-        b.push(&format!("Some(Theme::{})", variant));
-    } else {
-        b.push("None");
+    match &props.themer_theme {
+        Some(theme) => b.push(&format!("Some({})", super::app::theme_code(theme))),
+        None => b.push("None::<Theme>"),
     }
     b.push(", ");
     b.newline();
@@ -4101,39 +4087,24 @@ fn generate_markdown(
         .unwrap_or(&"widget".to_string())
         .clone();
 
-    b.indent();
-    if use_self {
-        if props.markdown_text_size != 16.0 {
-            b.push(&format!(
-                "markdown::view(&self.{}_items, markdown::Settings::with_text_size({}, &self.theme))",
-                to_snake_case(&name),
-                props.markdown_text_size
-            ));
-        } else {
-            b.push(&format!(
-                "markdown::view(&self.{}_items, &self.theme)",
-                to_snake_case(&name)
-            ));
-        }
-        b.increase_indent();
-        b.dot_method(
-            "map",
-            &format!("Message::{}LinkClicked", to_pascal_case(&name)),
-        );
-        b.decrease_indent();
+    let (items, link) = if use_self {
+        (
+            format!("&self.{}_items", to_snake_case(&name)),
+            format!("Message::{}LinkClicked", to_pascal_case(&name)),
+        )
     } else {
-        if props.markdown_text_size != 16.0 {
-            b.push(&format!(
-                "markdown::view(&items, markdown::Settings::with_text_size({}, &self.theme))",
-                props.markdown_text_size
-            ));
-        } else {
-            b.push("markdown::view(&items, &self.theme)");
-        }
-        b.increase_indent();
-        b.dot_method("map", "Message::LinkClicked");
-        b.decrease_indent();
-    }
+        ("&items".to_string(), "Message::LinkClicked".to_string())
+    };
+
+    let theme = b.theme_code.clone();
+    b.indent();
+    b.push(&format!(
+        "markdown::view({items}, markdown::Settings::with_text_size({:.1}), {theme})",
+        props.markdown_text_size,
+    ));
+    b.increase_indent();
+    b.dot_method("map", &link);
+    b.decrease_indent();
 }
 
 fn generate_table(
@@ -4667,13 +4638,13 @@ fn data_table_cell_expr(
 
     match field_type {
         Some(FieldType::CustomEnum(_)) | Some(FieldType::CustomStruct(_)) => {
-            format!("text(row.{field_name}.to_string()).into()")
+            format!("text(row.{field_name}.to_string()).boxed()")
         }
-        Some(FieldType::String) => format!("text(&row.{field_name}).into()"),
-        Some(_) => format!("text(row.{field_name}.to_string()).into()"),
+        Some(FieldType::String) => format!("text(&row.{field_name}).boxed()"),
+        Some(_) => format!("text(row.{field_name}.to_string()).boxed()"),
         // The struct lost the field. Better an empty cell than a reference to
         // something that is not there.
-        None => "text(\"\").into()".to_string(),
+        None => "text(\"\").boxed()".to_string(),
     }
 }
 
@@ -4690,7 +4661,7 @@ fn generate_view_reference(b: &mut CodeBuilder, widget: &Widget, view_refs: &[Vi
             b.increase_indent();
             b.indent();
             b.push(&format!(
-                "{}::{} => self.{}.view().map(|msg| Message::ViewMessages(ViewMessages::{}(msg))),",
+                "{}::{} => self.{}.view().map(|msg| Message::ViewMessages(ViewMessages::{}(msg))).boxed(),",
                 sel_type, sel_variant, vr.field_name, msg_variant
             ));
             b.newline();
@@ -4698,7 +4669,7 @@ fn generate_view_reference(b: &mut CodeBuilder, widget: &Widget, view_refs: &[Vi
                 let ep = to_pascal_case(ef);
                 b.indent();
                 b.push(&format!(
-                    "{}::{} => self.{}.view().map(|msg| Message::ViewMessages(ViewMessages::{}(msg))),",
+                    "{}::{} => self.{}.view().map(|msg| Message::ViewMessages(ViewMessages::{}(msg))).boxed(),",
                     sel_type, ep, ef, ep
                 ));
                 b.newline();
@@ -4709,7 +4680,7 @@ fn generate_view_reference(b: &mut CodeBuilder, widget: &Widget, view_refs: &[Vi
         } else {
             b.indent();
             b.push(&format!(
-                "self.{}.view().map(|msg| Message::ViewMessages(ViewMessages::{}(msg)))",
+                "self.{}.view().map(|msg| Message::ViewMessages(ViewMessages::{}(msg))).boxed()",
                 vr.field_name, msg_variant
             ));
         }

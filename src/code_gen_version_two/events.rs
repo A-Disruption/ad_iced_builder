@@ -15,7 +15,6 @@ use crate::data_structures::types::type_implementations::{
 use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
 use crate::enum_builder::TypeSystem;
 use iced::Alignment;
-use iced::advanced::text;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
@@ -737,10 +736,6 @@ pub struct ImportTracker {
     pub uses_padding: bool,
     pub uses_color: bool,
 
-    pub uses_text_line_height: bool,
-    pub uses_text_wrapping: bool,
-    pub uses_text_shaping: bool,
-    pub uses_text_alignment: bool,
 
     pub uses_mouse: bool,
     pub uses_mouse_interaction: bool,
@@ -763,10 +758,6 @@ impl ImportTracker {
             uses_alignment: false,
             uses_padding: false,
             uses_color: false,
-            uses_text_line_height: false,
-            uses_text_wrapping: false,
-            uses_text_shaping: false,
-            uses_text_alignment: false,
             uses_mouse: false,
             uses_mouse_interaction: false,
             uses_mouse_scroll_delta: false,
@@ -906,6 +897,9 @@ impl ImportTracker {
             }
             WidgetType::MouseArea => {
                 self.used_widgets.insert("mouse_area");
+                if widget.children.is_empty() {
+                    self.used_widgets.insert("text");
+                }
                 self.uses_mouse = true;
             }
             WidgetType::QRCode => {
@@ -999,41 +993,17 @@ impl ImportTracker {
             if props.font != FontType::Default {
                 self.uses_font = true;
             }
-            if props.line_height != text::LineHeight::default() {
-                self.uses_text_line_height = true;
-            }
-            if props.wrap != text::Wrapping::default() {
-                self.uses_text_wrapping = true;
-            }
-            if props.shaping != text::Shaping::default() {
-                self.uses_text_shaping = true;
-            }
-            if props.text_align_x != text::Alignment::default()
-                || props.text_align_y != iced::alignment::Vertical::Top
-            {
-                self.uses_text_alignment = true;
-                self.uses_alignment = true;
-            }
         }
 
         if widget.widget_type == WidgetType::TextEditor {
             if props.text_editor_font != FontType::Default {
                 self.uses_font = true;
             }
-            if props.text_editor_line_height != text::LineHeight::default() {
-                self.uses_text_line_height = true;
-            }
-            if props.text_editor_wrapping != text::Wrapping::default() {
-                self.uses_text_wrapping = true;
-            }
         }
 
         if widget.widget_type == WidgetType::TextInput {
             if props.text_input_font != FontType::Default {
                 self.uses_font = true;
-            }
-            if props.text_input_line_height != text::LineHeight::default() {
-                self.uses_text_line_height = true;
             }
             if props.text_input_alignment != ContainerAlignX::Left {
                 self.uses_alignment = true;
@@ -1175,34 +1145,11 @@ pub fn generate_imports(
         b.newline();
     }
 
-    if tracker.uses_text_line_height
-        || tracker.uses_text_wrapping
-        || tracker.uses_text_shaping
-        || tracker.uses_text_alignment
-    {
-        b.indent();
-        let mut text_items = Vec::new();
-        if tracker.uses_text_line_height {
-            text_items.push("LineHeight");
-        }
-        if tracker.uses_text_wrapping {
-            text_items.push("Wrapping");
-        }
-        if tracker.uses_text_shaping {
-            text_items.push("Shaping");
-        }
-        if tracker.uses_text_alignment {
-            text_items.push("Alignment as TextAlignment");
-        }
-
-        if !text_items.is_empty() {
-            b.push(&format!("widget::text::{{{}}},", text_items.join(", ")));
-        }
-        b.newline();
-    }
-
     b.decrease_indent();
     b.line("};");
+
+    // `boxed` and `map` are methods of this trait.
+    b.line("use iced::Widget as _;");
 
     if tracker.uses_length_constraint {
         b.line("use iced::advanced::graphics::core::length::Constraint;");
