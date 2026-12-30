@@ -1137,15 +1137,14 @@ fn build_container_preview<'a>(
 
     let moon = hierarchy.looks().moon();
     container = container.style(move |theme: &Theme| {
-        if let Some(moon) = moon {
-            return moonveil::container_style(moon, base_style_name.as_deref());
-        }
-
         let selected_style_name = if use_alternate_style {
             alternate_style_name.or(base_style_name.as_deref())
         } else {
             base_style_name.as_deref()
         };
+        if let Some(moon) = moon {
+            return moonveil::container_style(moon, selected_style_name);
+        }
 
         if let Some(style_name) = selected_style_name {
             if let Some(style) = resolve_container_style(custom_themes, theme, style_name) {
@@ -1377,15 +1376,14 @@ fn build_button_preview<'a>(
 
     let moon = hierarchy.looks().moon();
     btn = btn.style(move |theme: &Theme, status: button::Status| {
-        if let Some(moon) = moon {
-            return moonveil::button_style(moon, status, base_style_name.as_deref());
-        }
-
         let selected_style_name = if use_alternate_style {
             alternate_style_name.or(base_style_name.as_deref())
         } else {
             base_style_name.as_deref()
         };
+        if let Some(moon) = moon {
+            return moonveil::button_style(moon, status, selected_style_name);
+        }
 
         if let Some(style_name) = selected_style_name {
             if let Some(style) = resolve_button_style(custom_themes, theme, status, style_name) {
@@ -3955,7 +3953,7 @@ fn build_view_reference_preview<'a>(
 }
 
 /// The page a page switcher is on.
-fn shown_page(
+pub(crate) fn shown_page(
     widget: &Widget,
     current_view_id: Option<Uuid>,
     all_views: &BTreeMap<Uuid, AppView>,

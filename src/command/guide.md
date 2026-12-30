@@ -32,6 +32,20 @@ It has a table, a page for one row with a copy of it, a part that changes with t
 - **A table that filters:** `rows_from` is any Rust that makes a list. `=event.row` is the row that was pressed; `=event.index` counts in what is shown, so find the row by its key. Clear `name_selected_rows` when you leave the page, so that the same row can be pressed again.
 - An `Option` is set with `=Some(…)` or `=None`. Today is `chrono::Local::now().date_naive()`, and `.format("%-d %B %Y")` writes a day out.
 
+## An example with a menu
+
+It has a menu beside its pages, a choice from the rows of another list, a day, and a table with columns that are calculated.
+
+```yaml
+{hours}```
+
+- **The page that is open stands out in the menu:** `active_style_name` is the style while `style_condition_field` is true, or is equal to `style_condition_value`. A `view_reference` named `shown` keeps its page in `shown_selection`, of a type `ShownSelection` with a variant for each page.
+- **A day:** a `date_picker` named `day` keeps it in `day_selection`. `self.day_selection.date()` is an `Option<NaiveDate>`. Nothing is chosen at first; `Begin` shows how to start with today.
+- **A choice from the rows of a list:** `rows_of: Client` offers the rows of the kept list, wherever that is. `name_selected` is an `Option<String>` with the key of the row as text. What is shown is the field `name`, or another one with `shown:` beside the `key` of the type. There is no choice for all of them; put a button beside it that clears `name_selected`.
+- **`Link<Client>`** is the key of a client, an i64 or a Uuid, and a table shows the name for it. It stays when that client is deleted, and then has no name.
+- **Calculated columns:** make a type without a `key` for what a row shows, and fill it in `rows_from`. Rust that begins with `{` goes in parentheses. The rows come from the state of this page, so put the list on the page that has the table, and copy what it needs from other lists when a row is made, as `Add entry` does with the rate.
+- **Numbers written out:** `{format!("{:.2}", self.total)}`; a text cannot have `{self.total:.2}`.
+
 ## The file
 
 - Names of types, pages, flows and state are the keys. Order matters for fields, variants, columns and children, and for nothing else.
@@ -64,7 +78,7 @@ A `column` or `row` is as large as what is in it, unless it has `width: fill` or
 
 - `go to: Help` shows another page in place of this one.
 - To keep something around the pages, such as a menu, write `- view_reference: Orders` in the main page, with `name: shown` and `more_pages: [Customers, Help]`. Then `- go to: Help` with `in: shown` switches it. It works on any page; from another one say `in: Orders/shown`.
-- A flow for a widget that is not on the main page says which page it is on, as in `page: Help`, and `self` is that page. All other flows belong to the main page, also those that are `called`. State of another page is `Help/note`, alone or as `=Help/note`. Rust sees only `self`, the page of the flow, so to calculate with something from another page, `set` it to a field of this one first.
+- A flow for a widget that is not on the main page says which page it is on, as in `page: Help`, and `self` is that page. All other flows belong to the main page, also those that are `called`. State of another page is `Help/note`, alone or as `=Help/note`. Rust sees only `self`, the page of the flow, so to calculate with something from another page, `set` it to a field of this one first, or go through a list with `for each: Clients/clients`.
 
 ## Flows
 

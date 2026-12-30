@@ -80,6 +80,18 @@ pub fn formula(code: &str) -> Result<(), String> {
     match tokens(code).any(|(token, _)| token == Token::Comment) {
         true => Err("A formula has no room for comments".to_string()),
         false => closed(code),
+    }?;
+    // As in `format!`.
+    match code.rsplit_once(':') {
+        Some((value, how))
+            if !value.ends_with(':')
+                && !how.trim().is_empty()
+                && how.trim().chars().all(|c| "<>^+.?0123456789".contains(c)) =>
+        {
+            let value = value.trim();
+            Err(format!("Say how it is written out like this: format!(\"{{:{}}}\", {value})", how.trim()))
+        }
+        _ => Ok(()),
     }
 }
 

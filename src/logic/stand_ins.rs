@@ -47,6 +47,7 @@ pub fn exports() -> Exports {
         .add::<decimal_text>()
         .add::<decimal_new>()
         .add::<decimal_round>()
+        .add::<decimal_normal>()
         .add::<date_new>()
         .add::<date_parse>()
         .add::<date_part>()
@@ -291,6 +292,11 @@ pub fn decimal_new(num: i64, scale: i64) -> Halves {
 }
 
 #[rawr_runtime::export]
+pub fn decimal_normal(high: i64, low: i64) -> Halves {
+    halves(decimal(high, low).normalize())
+}
+
+#[rawr_runtime::export]
 pub fn decimal_round(high: i64, low: i64, places: i64) -> Halves {
     halves(decimal(high, low).round_dp(places.max(0) as u32))
 }
@@ -436,6 +442,7 @@ mod rust_decimal {
         pub fn abs(&self) -> Decimal { if *self < Decimal::ZERO { -*self } else { *self } }
         pub fn round_dp(&self, places: u32) -> Decimal { made(native::decimal_round(self.high, self.low, places as i64)) }
         pub fn round(&self) -> Decimal { self.round_dp(0) }
+        pub fn normalize(&self) -> Decimal { made(native::decimal_normal(self.high, self.low)) }
         pub fn min(self, other: Decimal) -> Decimal { if other < self { other } else { self } }
         pub fn max(self, other: Decimal) -> Decimal { if other > self { other } else { self } }
         pub fn checked_add(self, other: Decimal) -> Option<Decimal> { checked("+", self, other) }

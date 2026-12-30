@@ -757,17 +757,24 @@ fn overlay_alignment_code(alignment: ContainerAlignX) -> &'static str {
 
 fn style_condition_code(widget: &Widget) -> (bool, Option<String>) {
     let uses_condition = widget.properties.style_condition_field.is_some();
-    let condition = match (
-        &widget.properties.style_condition_field,
-        &widget.properties.style_condition_value,
-    ) {
-        (Some(field), Some(value)) if !field.is_empty() && !value.is_empty() => {
-            Some(format!("self.{} == {}", field, value))
-        }
-        _ => None,
-    };
+    let condition = crate::logic::script::condition(widget);
 
     (uses_condition, condition)
+}
+
+/// The same for a style of Moonveil.
+fn moon_class_code(widget: &Widget, style: Option<&str>) -> Option<String> {
+    let class = |name: Option<&str>| moonveil::class_code(widget.widget_type, name);
+    let usual = class(style);
+    let Some(active) = class(widget.properties.active_style_name.as_deref()) else { return usual };
+    match style_condition_code(widget) {
+        (false, _) => Some(active),
+        (true, None) => usual,
+        (true, Some(condition)) => {
+            let usual = usual.unwrap_or_else(|| "Default::default()".to_string());
+            Some(format!("if {condition} {{ {active} }} else {{ {usual} }}"))
+        }
+    }
 }
 
 fn escape_string_literal(value: &str) -> String {
@@ -1095,23 +1102,18 @@ fn generate_button(
         .properties
         .active_style_name
         .as_deref()
-        .and_then(resolve_btn_style);
+        // The one that needs no saying is one that can be switched to.
+        .and_then(|name| match name {
+            "Primary" => Some("button::primary".to_string()),
+            name => resolve_btn_style(name),
+        });
     let uses_condition = widget.properties.style_condition_field.is_some();
-
-    let condition: Option<String> = match (
-        &widget.properties.style_condition_field,
-        &widget.properties.style_condition_value,
-    ) {
-        (Some(field), Some(value)) if !field.is_empty() && !value.is_empty() => {
-            Some(format!("self.{} == {}", field, value))
-        }
-        _ => None,
-    };
+    let condition = crate::logic::script::condition(widget);
 
     let moon_class = b
         .looks
         .moon()
-        .and_then(|_| moonveil::class_code(widget.widget_type, look.style.as_deref()));
+        .and_then(|_| moon_class_code(widget, look.style.as_deref()));
 
     match (&default_style, &active_style, &condition, uses_condition) {
         _ if b.looks.moon().is_some() => {
@@ -2635,7 +2637,7 @@ fn generate_container(
     }
 
     if b.looks.moon().is_some() {
-        if let Some(class) = moonveil::class_code(widget.widget_type, look.style.as_deref()) {
+        if let Some(class) = moon_class_code(widget, look.style.as_deref()) {
             b.dot_method("class", &class);
         }
         return;
@@ -2671,13 +2673,7 @@ fn generate_container(
         .as_deref()
         .and_then(resolve_container_style);
     let uses_condition = props.style_condition_field.is_some();
-    let condition: Option<String> =
-        match (&props.style_condition_field, &props.style_condition_value) {
-            (Some(field), Some(value)) if !field.is_empty() && !value.is_empty() => {
-                Some(format!("self.{} == {}", field, value))
-            }
-            _ => None,
-        };
+    let condition = crate::logic::script::condition(widget);
 
     match (&default_style, &alternate_style, &condition, uses_condition) {
         (_, Some(alternate_fn), Some(cond), true) => {
@@ -4377,20 +4373,24 @@ fn generate_table(
         b.newline();
         b.increase_indent();
 
+        // Rows made just now go into the table; others stay where they are.
+        let made = use_self && crate::logic::parts::makes_rows(widget);
+        let by = if made { "" } else { "&" };
         for field in &sdef.fields {
             b.indent();
-            let cell_expr = format!(
-                "text({})",
-                field.field_type.shown_expr(&format!("row.{}", field.name), type_system)
-            );
+            let value = format!("row.{}", field.name);
+            let cell_expr = match made {
+                true => format!("text({})", field.field_type.text_expr(&value, type_system)),
+                false => format!("text({})", field.field_type.shown_expr(&value, type_system)),
+            };
             if props.table_bold_headers {
                 b.push(&format!(
-                    "table::column(text(\"{}\").font(Font {{ weight: font::Weight::Bold, ..Font::DEFAULT }}), |row: &{}| {}),",
+                    "table::column(text(\"{}\").font(Font {{ weight: font::Weight::Bold, ..Font::DEFAULT }}), |row: {by}{}| {}),",
                     field.name, sdef.name, cell_expr,
                 ));
             } else {
                 b.push(&format!(
-                    "table::column(\"{}\", |row: &{}| {}),",
+                    "table::column(\"{}\", |row: {by}{}| {}),",
                     field.name, sdef.name, cell_expr,
                 ));
             }
@@ -4404,7 +4404,7 @@ fn generate_table(
         // Rows
         b.indent();
         if use_self {
-            b.push(&format!("&{},", crate::logic::parts::rows(widget, &to_snake_case(&name))));
+            b.push(&format!("{by}{},", crate::logic::parts::rows(widget, &to_snake_case(&name))));
         } else {
             b.push("&rows,");
         }
@@ -4507,7 +4507,31 @@ fn generate_data_table(
         "&rows".to_string()
     };
 
-    if reorderable {
+    // Rows that are made just now are gone before the table is drawn, so their
+    // cells hold copies.
+    let made = use_self && crate::logic::parts::makes_rows(widget);
+    let columns = props.data_table_columns.len();
+    if made {
+        b.indent();
+        b.push(&format!("{}.into_iter().fold(", crate::logic::parts::rows(widget, &field)));
+        b.newline();
+        b.increase_indent();
+    }
+
+    if reorderable && made {
+        b.indent();
+        b.push(&format!("advanced_table::data_table(self.{field}_header()),"));
+        b.newline();
+        b.indent();
+        b.push(&format!(
+            "|table, row| table.row((0..{columns}).map(|column| Self::{field}_cell(&row, self.{field}_column_order[column]))),"
+        ));
+        b.newline();
+        b.decrease_indent();
+        b.indent();
+        b.push(")");
+        b.increase_indent();
+    } else if reorderable {
         b.indent();
         b.push(&format!("advanced_table::data_table(self.{field}_header())"));
         b.increase_indent();
@@ -4526,8 +4550,10 @@ fn generate_data_table(
 
         b.decrease_indent();
         b.indent();
-        b.push(")");
-        b.increase_indent();
+        b.push(if made { ")," } else { ")" });
+        if !made {
+            b.increase_indent();
+        }
 
         // ── The body ───────────────────────────────────────────────────────
         // The view function is indexed by *leaf column*, which is the order
@@ -4535,22 +4561,25 @@ fn generate_data_table(
         // its fields in.
         b.newline();
         b.indent();
-        b.push(&format!(
-            ".rows({rows}, |row: &{}, column| match column {{",
-            struct_def.name
-        ));
+        b.push(&match made {
+            true => format!("|table, row: {}| table.row([", struct_def.name),
+            false => format!(".rows({rows}, |row: &{}, column| match column {{", struct_def.name),
+        });
         b.newline();
         b.increase_indent();
 
         let last = props.data_table_columns.len() - 1;
 
         for (index, column) in props.data_table_columns.iter().enumerate() {
-            let cell = data_table_cell_expr(struct_def, &column.field, look.text_size, type_system);
+            let cell =
+                data_table_cell_expr(struct_def, &column.field, look.text_size, type_system, made);
 
             b.indent();
             // The last arm is the catch-all: `column` is a `usize`, so a
             // match on it needs one whatever the column count.
-            if index == last {
+            if made {
+                b.push(&format!("{cell},"));
+            } else if index == last {
                 b.push(&format!("_ => {cell},"));
             } else {
                 b.push(&format!("{index} => {cell},"));
@@ -4560,7 +4589,14 @@ fn generate_data_table(
 
         b.decrease_indent();
         b.indent();
-        b.push("})");
+        b.push(if made { "])," } else { "})" });
+        if made {
+            b.newline();
+            b.decrease_indent();
+            b.indent();
+            b.push(")");
+            b.increase_indent();
+        }
     }
 
     // ── The scalars, each omitted when it matches the widget's own default ──
@@ -4889,11 +4925,19 @@ fn data_table_cell_expr(
     field_name: &str,
     text_size: f32,
     type_system: &TypeSystem,
+    owned: bool,
 ) -> String {
+    let shown = |field: &crate::enum_builder::FieldDef| {
+        let value = format!("row.{field_name}");
+        match owned {
+            true => field.field_type.text_expr(&value, type_system),
+            false => field.field_type.shown_expr(&value, type_system),
+        }
+    };
     match struct_def.fields.iter().find(|field| field.name == field_name) {
         Some(field) => format!(
             "text({}){}.boxed()",
-            field.field_type.shown_expr(&format!("row.{field_name}"), type_system),
+            shown(field),
             text_size_call(text_size)
         ),
         // The struct lost the field. Better an empty cell than a reference to
@@ -5180,10 +5224,12 @@ pub fn generate_data_table_order_methods(
     b.newline();
 
     // ── One cell ───────────────────────────────────────────────────────────
+    let made = crate::logic::parts::makes_rows(widget);
     b.line("/// One cell, by the index its column was authored at.");
     b.line(&format!(
-        "fn {field}_cell(row: &{}, column: usize) -> Element<'_, Message> {{",
-        struct_def.name
+        "fn {field}_cell(row: &{}, column: usize) -> Element<'{}, Message> {{",
+        struct_def.name,
+        if made { "static" } else { "_" }
     ));
     b.increase_indent();
     b.line("match column {");
@@ -5198,7 +5244,7 @@ pub fn generate_data_table_order_methods(
 
         b.line(&format!(
             "{pattern} => {},",
-            data_table_cell_expr(struct_def, &column.field, look.text_size, type_system)
+            data_table_cell_expr(struct_def, &column.field, look.text_size, type_system, made)
         ));
     }
 

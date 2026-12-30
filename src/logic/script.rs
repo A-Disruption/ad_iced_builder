@@ -83,7 +83,18 @@ pub struct Program {
 
 impl Program {
     pub fn origin(&self, line: usize) -> Option<&Origin> {
-        self.origins.get(line.checked_sub(1)?)?.as_ref()
+        let at = line.checked_sub(1)?;
+        self.origins.get(at)?.as_ref().or_else(|| {
+            // An event brings a row of the list a table shows.
+            let line = self.source.lines().nth(at)?;
+            self.origins.iter().flatten().find(|origin| match origin {
+                Origin::Shown { code, .. } => {
+                    let code = code.trim();
+                    code.len() > 12 && code.split("self.").all(|part| line.contains(part))
+                }
+                _ => false,
+            })
+        })
     }
 }
 
@@ -741,6 +752,9 @@ pub fn condition(widget: &Widget) -> Option<String> {
         text.as_deref().map(str::trim).filter(|text| !text.is_empty()).map(str::to_string)
     };
     let field = filled(&props.style_condition_field)?;
-    let value = filled(&props.style_condition_value)?;
-    Some(format!("self.{field} == {value}"))
+    let field = field.strip_prefix("self.").unwrap_or(&field);
+    Some(match filled(&props.style_condition_value) {
+        Some(value) => format!("self.{field} == {value}"),
+        None => format!("self.{field}"),
+    })
 }

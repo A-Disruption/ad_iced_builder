@@ -154,6 +154,13 @@ pub fn rows(widget: &Widget, name: &str) -> String {
     }
 }
 
+/// Whether that Rust makes a list while drawing, rather than naming one that
+/// is in the state. Nothing can borrow from such a list for long.
+pub fn makes_rows(widget: &Widget) -> bool {
+    let code = widget.properties.rows_from.trim();
+    !code.chars().all(|c| c.is_alphanumeric() || "_.".contains(c))
+}
+
 /// A piece of a text that has values in it, as in `Total: {self.total}`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Piece {
@@ -761,7 +768,7 @@ pub fn events(
                 let first = format!("self.{name}_selected_rows.iter().next()");
                 if let Some(def) = item(widget, types) {
                     let list = rows(widget, &name);
-                    let from = format!("{first}.and_then(|at| {list}.get(*at)).cloned()");
+                    let from = format!("{first}.and_then(|at| {list}.get(*at).cloned())");
                     chosen = chosen.with_maybe("row", &def.name, from);
                 }
                 let from = format!("{first}.copied()");

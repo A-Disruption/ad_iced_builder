@@ -1359,7 +1359,7 @@ impl Reader<'_, '_> {
                     });
                 }
                 if arms.is_empty() {
-                    self.troubles.note(line, "`match` needs `cases:` with steps for each value");
+                    self.troubles.note(line, "`match` needs `cases:` with steps for at least one value beside `otherwise`");
                 }
                 ways.push(rest);
                 NodeKind::Match { on, arms }

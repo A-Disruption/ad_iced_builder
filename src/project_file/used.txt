@@ -13,6 +13,7 @@ button
   menu_item_kind in a menu
   padding
   style_condition_field active_style_name: Secondary
+  style_condition_value active_style_name: Secondary, style_condition_field: self.list
   text_content without children
   text_size without children
   toast_timeout_secs in a toast
@@ -33,6 +34,7 @@ checkbox
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
   style_condition_field active_style_name: Secondary
+  style_condition_value active_style_name: Secondary, style_condition_field: self.list
   text_size
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -132,6 +134,7 @@ container
   menu_item_kind in a menu
   padding
   style_condition_field active_style_name: Secondary
+  style_condition_value active_style_name: Secondary, style_condition_field: self.list
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -194,6 +197,7 @@ date_picker
   padding
   padding_mode
   style_condition_field active_style_name: Secondary
+  style_condition_value active_style_name: Secondary, style_condition_field: self.list
   text_content
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -375,6 +379,7 @@ pick_list
   picklist_selected
   referenced_enum
   style_condition_field active_style_name: My Brand
+  style_condition_value active_style_name: My Brand, style_condition_field: self.list
   text_size
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -437,6 +442,7 @@ progress_bar
   progress_value
   progress_vertical
   style_condition_field active_style_name: Secondary
+  style_condition_value active_style_name: Secondary, style_condition_field: self.list
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -463,6 +469,7 @@ radio
   radio_selected_index
   radio_size
   style_condition_field active_style_name: My Brand
+  style_condition_value active_style_name: My Brand, style_condition_field: self.list
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -559,6 +566,7 @@ slider
   slider_step
   slider_value
   style_condition_field active_style_name: My Brand
+  style_condition_value active_style_name: My Brand, style_condition_field: self.list
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -745,6 +753,7 @@ toggler
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
   style_condition_field active_style_name: My Brand
+  style_condition_value active_style_name: My Brand, style_condition_field: self.list
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -779,6 +788,7 @@ vertical_slider
   slider_value
   slider_width
   style_condition_field active_style_name: My Brand
+  style_condition_value active_style_name: My Brand, style_condition_field: self.list
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast

@@ -243,7 +243,10 @@ impl Run {
                 }
                 Err(problem) => {
                     let origin = problem.origin.clone();
-                    self.broken.push(problem);
+                    // What is left out in one place can be there in another.
+                    if !self.broken.iter().any(|known| known.text == problem.text) {
+                        self.broken.push(problem);
+                    }
                     // Without knowing what to leave out there is no going on.
                     match origin {
                         Some(origin) if self.without.insert(origin.clone()) => {}
@@ -751,7 +754,7 @@ fn in_short(error: &str) -> String {
     let detail = error
         .lines()
         .filter_map(|line| line.split_once('^'))
-        .map(|(_, rest)| rest.trim_start_matches('^').trim())
+        .map(|(_, rest)| rest.trim_start_matches(['^', '.']).trim())
         .find(|detail| !detail.is_empty());
     match detail {
         Some(detail)

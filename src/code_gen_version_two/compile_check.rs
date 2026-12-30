@@ -69,6 +69,10 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("order_app", order_app().files()),
         ("kept_app", kept_app().files()),
         ("order_screen", order_screen().files()),
+        ("books", books_app().files()),
+        ("hours", hours_app(DesignSystem::Iced).files()),
+        ("hours_moonveil", hours_app(DesignSystem::Moonveil).files()),
+        ("made_rows", made_rows_app().files()),
         ("fields_iced", made_pages(true, DesignSystem::Iced).files()),
         ("fields_moonveil", made_pages(true, DesignSystem::Moonveil).files()),
         ("templates_iced", templates_app(DesignSystem::Iced).files()),
@@ -994,6 +998,63 @@ pub(crate) fn order_screen_project() -> Parts {
 
 /// The screen everything was planned around: an order with its items, a total
 /// that follows them and whether it is paid.
+/// The same with its rows in both kinds of table, and columns that move.
+fn made_rows_app() -> Compared {
+    let text = include_str!("../command/books.adui").replace("\r\n", "\n");
+    let rows = text.lines().find(|line| line.contains("rows_from: ")).unwrap();
+    let table = "              row_selection: Single\n";
+    let both = format!("{table}              reorderable: true\n");
+    let next = "\n  Book details:\n";
+    let plain = format!("            - table:\n              of: Book\n{rows}\n{next}");
+    books_from(&text.replacen(table, &both, 1).replacen(next, &plain, 1))
+}
+
+/// The second example in the guide for an AI, from its file.
+fn books_app() -> Compared {
+    books_from(include_str!("../command/books.adui"))
+}
+
+/// The third.
+fn hours_app(system: DesignSystem) -> Compared {
+    let mut data = crate::project_file::read(include_str!("../command/hours.adui")).unwrap().data;
+    let design = data.design.get_or_insert_default();
+    design.system = system;
+    data.views.values_mut().for_each(|view| view.hierarchy.refresh_looks(design));
+    let presses = ["Clients", "Name<Ann", "Rate<80.5", "Add", "Entries", "Add"];
+    Compared {
+        design: data.design.unwrap(),
+        main: data.selected_view_id,
+        views: data.views,
+        flows: data.flows,
+        types: data.type_system,
+        size: [900.0, 600.0],
+        presses: presses.map(String::from).to_vec(),
+        exported: Exported::default(),
+        starting: None,
+    }
+}
+
+fn books_from(text: &str) -> Compared {
+    let data = crate::project_file::read(text).unwrap_or_else(|wrong| panic!("{wrong:?}\n{text}")).data;
+    let schema = crate::database::Schema::of(&data.type_system);
+    let row = |id: &str, title: &str| {
+        vec![Some(id.to_string()), Some(title.to_string()), Some(String::new()), None]
+    };
+    let starting = Starting { rows: vec![vec![row("1", "Momo"), row("2", "Dune")]], schema };
+    let presses = ["Dune", "Lend", "Delete…", "Keep", "Delete…", "Delete", "Momo", "Back", "!!"];
+    Compared {
+        design: data.design.unwrap(),
+        main: data.selected_view_id,
+        views: data.views,
+        flows: data.flows,
+        types: data.type_system,
+        size: [700.0, 600.0],
+        presses: presses.map(String::from).to_vec(),
+        exported: Exported::default(),
+        starting: Some(starting),
+    }
+}
+
 fn order_screen() -> Compared {
     use crate::templates::{Node as Part, builtin, insert_page};
 
@@ -2420,9 +2481,12 @@ fn generated_projects_compile() {
     took("projects written");
     let pictures = dir.join("pictures");
     let _ = std::fs::remove_dir_all(&pictures);
-    let compared: [(&str, fn() -> Compared); 12] = [
+    let compared: [(&str, fn() -> Compared); 15] = [
         // The ones that take longest come first.
         ("order_screen", order_screen),
+        ("books", books_app),
+        ("hours", || hours_app(DesignSystem::Iced)),
+        ("hours_moonveil", || hours_app(DesignSystem::Moonveil)),
         ("kept_app", kept_app),
         ("order_app", order_app),
         ("actions", actions_app),

@@ -66,8 +66,17 @@ fn takes(kind: WidgetType, key: &str) -> String {
                  under min_width). align: Left, Center, Right"
             );
         }
-        "custom_style_name" => return format!("a style; {}", styles_of(kind)),
-        "active_style_name" => return "the style while style_condition_field has style_condition_value".to_string(),
+        "custom_style_name" => {
+            return match styles_of(kind) {
+                none if none.is_empty() => "a style, of your own only".to_string(),
+                styles => format!("a style; {styles}"),
+            };
+        }
+        "style_condition_field" => return "what decides about active_style_name: state, such as is_open".to_string(),
+        "style_condition_value" => {
+            return "Rust the state has to be equal to, such as Level::High; not needed for a yes or no".to_string();
+        }
+        "active_style_name" => return "the style while style_condition_field is true, or is style_condition_value".to_string(),
         key if key.ends_with("icon_name") => {
             return "an icon; `describe icons word` finds one".to_string();
         }

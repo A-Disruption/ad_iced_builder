@@ -11,6 +11,7 @@ pub fn text() -> String {
         .replace("{program}", &program())
         .replace("{example}", &include_str!("../project_file/sample.adui").replace("\r\n", "\n"))
         .replace("{books}", &include_str!("books.adui").replace("\r\n", "\n"))
+        .replace("{hours}", &include_str!("hours.adui").replace("\r\n", "\n"))
         .replace("{press}", crate::command::HOW_TO_PRESS)
         .replace("{types}", describe::TYPES)
         .replace("{design}", &describe::design(&Design::default()))
@@ -81,7 +82,7 @@ mod tests {
     #[test]
     fn the_guide_is_complete() {
         let text = text();
-        for left in ["{books}", "{press}", "{program}", "{example}", "{types}", "{design}", "{steps}", "{widgets}"] {
+        for left in ["{books}", "{hours}", "{press}", "{program}", "{example}", "{types}", "{design}", "{steps}", "{widgets}"] {
             assert!(!text.contains(left), "{left}");
         }
         assert!(text.contains("pick_list: one of several") && text.contains("- for each: tickets"));

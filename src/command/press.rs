@@ -1,8 +1,6 @@
 //! Uses a project the way a person would, and says or draws what comes of it.
 
 use super::{Headless, Said, finished, pump};
-
-
 use crate::action_system::flow::Trigger;
 use crate::code_gen_version_two::builder::to_snake_case;
 use crate::data_structures::types::types::{WidgetId, WidgetType};
@@ -10,7 +8,9 @@ use crate::database::test_db::TestDatabase;
 use crate::design_system::{Design, DesignSystem};
 use crate::logic::parts::{self, WidgetEvent};
 use crate::logic::run::Arg;
+use crate::data_structures::types::type_implementations::DatePickerSelectionMode;
 use crate::project_file::tree::closest;
+use crate::views::preview::shown_page;
 use crate::views::theme_and_stylefn_builder::CustomThemes;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -179,16 +179,17 @@ impl Open {
         good
     }
 
-    /// The pages that are in the window: the open one, and those inside it.
+    /// The pages that are to be seen: the open one, and those inside it.
     fn pages(&self) -> Vec<Uuid> {
         let mut all: Vec<Uuid> = self.it.run.page.into_iter().collect();
         let mut at = 0;
         while let Some(view) = all.get(at).and_then(|page| self.it.run.views.get(page)) {
             crate::schema::each_widget(view.hierarchy.root(), &mut |widget| {
-                let props = &widget.properties;
-                if widget.widget_type == WidgetType::ViewReference {
-                    let inside = props.referenced_view_id.iter().chain(&props.extra_view_ids);
-                    inside.for_each(|page| if !all.contains(page) { all.push(*page) });
+                if widget.widget_type == WidgetType::ViewReference
+                    && let Some(page) = shown_page(widget, Some(view.id), &self.it.run.views)
+                    && !all.contains(&page)
+                {
+                    all.push(page);
                 }
             });
             at += 1;
@@ -309,6 +310,26 @@ impl Open {
                 }
                 "String" | "markdown::Uri" => Arg::Text(text),
                 _ if types.enums.values().any(|def| def.name == carried.ty) => Arg::Text(text),
+                "widgets::date_picker::DateSelection" => {
+                    let days = text.split_whitespace().filter(|day| day.contains('-'));
+                    let days: Result<Vec<chrono::NaiveDate>, _> = days.map(str::parse).collect();
+                    let is_range = props.date_picker_mode == DatePickerSelectionMode::Range;
+                    Arg::Text(match (&days.unwrap_or_default()[..], is_range) {
+                        ([day], false) => format!("single|{day}"),
+                        ([from, to], true) => format!("range|{from}|{to}"),
+                        (_, false) => return Err(wants("a day, such as 2026-02-03")),
+                        (_, true) => return Err(wants("two days, such as 2026-02-03 to 2026-02-05")),
+                    })
+                }
+                "widgets::date_picker::TimeSelection" => {
+                    let time = text.split_whitespace().find_map(|part| part.split_once(':'));
+                    let time = time.and_then(|(hour, minute)| Some((hour.parse().ok()?, minute.parse().ok()?)));
+                    let (hour, minute): (u32, u32) = match time {
+                        Some(time) => time,
+                        None => (props.date_picker_initial_hour, props.date_picker_initial_minute),
+                    };
+                    Arg::Whole(i64::from(hour.min(23) * 60 + minute.min(59)))
+                }
                 other => return Err(format!("`{name}` brings a {other}, which cannot be said here")),
             });
         }
@@ -357,9 +378,9 @@ impl Open {
         }
         if let Some((view, _)) = views.keys().filter(fits).find_map(on) {
             return Err(format!(
-                "`{name}` is on the page {}, and the page that is open is {}",
+                "`{name}` is on the page {}, and what is open is {}",
                 views[&view].name,
-                self.page_name()
+                pages.iter().map(|page| views[page].name.as_str()).collect::<Vec<_>>().join(", ")
             ));
         }
         let known: Vec<String> =
@@ -430,6 +451,7 @@ impl Open {
         // Its name gets what drew it at the end, and what is there already is
         // compared rather than written over.
         let folder = std::env::temp_dir().join(format!("adui-picture-{}", Uuid::new_v4()));
+        #[cfg(test)]
         super::draw_without_graphics_card();
         let mut window = iced_test::Simulator::with_size(settings, self.size, preview);
         // What opens slowly is open by the second time.
@@ -517,6 +539,25 @@ mod tests {
             let (out, good) = said(&file, &[what]);
             assert!(!good && out.contains(says), "{what}: {out}");
         }
+    }
+
+    /// The third example in the guide, with pages in a menu and days.
+    #[test]
+    fn hours_are_billed() {
+        let (_folder, file) = Folder::new(include_str!("hours.adui"));
+        let read = crate::command::read(Path::new(&file)).unwrap().unwrap();
+        assert!(read.hints.is_empty() && read.notes.is_empty(), "{:?} {:?}", read.hints, read.notes);
+        let (out, good) = said(&file, &["to_clients", "name=Ann", "rate=80.5", "add"]);
+        assert!(good && out.contains("name: Ann, rate: 80.5"), "{out}");
+        let all = ["to_clients", "name=Ann", "rate=80.5", "add", "to_entries", "add", "client=Ann"];
+        let (out, good) = said(&file, &[&all[..], &["day=2026-02-03", "hours=2", "add"]].concat());
+        assert!(good && out.contains("note = \"Choose a client"), "{out}");
+        assert!(out.contains("client: 1, day: 2026-02-03, hours: 2, rate: 80.5"), "{out}");
+        // On the page that is not to be seen.
+        let (out, good) = said(&file, &["name=Ann"]);
+        assert!(!good && out.contains("on the page Clients, and what is open is Main, Entries"), "{out}");
+        let (out, _) = said(&file, &["day=tomorrow"]);
+        assert!(out.contains("a day, such as"), "{out}");
     }
 
     /// The second example in the guide, which has a bit of everything.

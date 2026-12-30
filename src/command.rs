@@ -29,8 +29,9 @@ pub const HOW_TO_PRESS: &str = "What to use is said by the names of the widgets:
   save               presses the button save, or switches the checkbox
   customer=Ann       types into a field, picks from a list, or moves a slider
   items=2            selects a row of a table, from 0
+  day=2026-02-03     picks a day; two for a range, and a time after it if it has one
   title.on_submit    any event by its name, with =value if it brings one
-  Help/back          a widget on the page Help, where another one that is open has a widget of that name
+  Help/back          a widget on the page Help, where another one that is shown has a widget of that name
   \"flow:Every day\"   runs a flow, as when its time has come
   restart            closes the application and opens it again
   after.png          draws the page at that point
@@ -47,7 +48,6 @@ pub fn run() -> Option<ExitCode> {
     if project_to_open().is_some() {
         return None;
     }
-    draw_without_graphics_card();
     let result = match *command {
         "check" => one_project(rest).and_then(check),
         "describe" => describe_words(rest),
@@ -74,8 +74,11 @@ pub fn run() -> Option<ExitCode> {
     })
 }
 
-/// What is drawn without a window from now on needs no graphics card. That
-/// starts faster, and graphics drivers have crashed when several drew at once.
+/// What is drawn without a window from now on needs no graphics card. Tests
+/// draw several at once, which has crashed a driver. What is open above a page
+/// has no background this way: iced clips it to an area without an end, and
+/// this renderer cannot.
+#[cfg(test)]
 pub fn draw_without_graphics_card() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {

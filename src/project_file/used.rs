@@ -276,6 +276,10 @@ mod tests {
                 }
                 starts = next;
             }
+            // It takes three others to see this one.
+            if let Some(when) = used.get("style_condition_field").cloned() {
+                used.insert("style_condition_value".to_string(), format!("{when}, style_condition_field: self.list"));
+            }
             used
         }
     }

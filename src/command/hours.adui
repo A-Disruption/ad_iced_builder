@@ -1,0 +1,184 @@
+app: Hours
+
+types:
+  Client:
+    key: id
+    fields:
+      id: i64
+      name: String
+      rate: Decimal
+  Entry:
+    key: id
+    fields:
+      id: i64
+      client: Link<Client>
+      day: Date
+      hours: Decimal
+      rate: Decimal
+  Line:
+    fields:
+      day: String
+      client: Link<Client>
+      hours: Decimal
+      amount: String
+
+pages:
+  Main:
+    main: true
+    layout:
+      row:
+      width: fill
+      height: fill
+      children:
+        - container:
+          role: sidebar
+          children:
+            - column:
+              children:
+                - button: Entries
+                  name: to entries
+                  style: Text
+                  active_style_name: Primary
+                  style_condition_field: shown_selection
+                  style_condition_value: ShownSelection::Entries
+                - button: Clients
+                  name: to clients
+                  style: Text
+                  active_style_name: Primary
+                  style_condition_field: shown_selection
+                  style_condition_value: ShownSelection::Clients
+        - view_reference: Entries
+          name: shown
+          more_pages: [Clients]
+
+  Entries:
+    state:
+      entries: { type: Vec<Entry>, kept: true }
+      rate: Decimal
+      note: String
+    layout:
+      container:
+      role: page
+      width: fill
+      height: fill
+      children:
+        - column:
+          width: fill
+          height: fill
+          children:
+            - text: Entries
+              lead: true
+            - row:
+              children:
+                - pick_list: Client
+                  name: client
+                  rows_of: Client
+                - date_picker:
+                  name: day
+                  text: Day
+                - text_input: Hours
+                  name: hours
+                - button: Add
+                  name: add
+                  lead: true
+            - text: "{self.note}"
+            - data_table:
+              name: list
+              of: Line
+              rows_from: "self.entries.iter().map(|e| Line { day: e.day.to_string(), client: e.client, hours: e.hours, amount: format!(\"{:.2}\", e.hours * e.rate) }).collect::<Vec<_>>()"
+              columns:
+                - { field: day, header: Day }
+                - { field: client, header: Client, sizing: Fill }
+                - { field: hours, header: Hours, align: Right }
+                - { field: amount, header: Amount, align: Right }
+
+  Clients:
+    state:
+      clients: { type: Vec<Client>, kept: true }
+    layout:
+      container:
+      role: page
+      width: fill
+      height: fill
+      children:
+        - column:
+          width: fill
+          height: fill
+          children:
+            - text: Clients
+              lead: true
+            - row:
+              children:
+                - text_input: Name
+                  name: name
+                - text_input: Rate
+                  name: rate
+                - button: Add
+                  name: add
+                  lead: true
+            - data_table:
+              name: list
+              of: Client
+              rows_from: self.clients
+              columns:
+                - { field: name, header: Name, sizing: Fill }
+                - { field: rate, header: Rate, align: Right }
+
+flows:
+  Begin:
+    when: start
+    do:
+      - set:
+          Entries/day_selection: "=widgets::date_picker::DateSelection::with_date(chrono::Local::now().date_naive())"
+
+  Show entries:
+    when: to_entries.on_press
+    do:
+      - go to: Entries
+        in: shown
+
+  Show clients:
+    when: to_clients.on_press
+    do:
+      - go to: Clients
+        in: shown
+
+  Add client:
+    page: Clients
+    when: add.on_press
+    do:
+      - if: "=!self.name_value.trim().is_empty() && self.rate_value.parse::<rust_decimal::Decimal>().is_ok()"
+        then:
+          - make: Client
+            as: new_client
+            with:
+              name: "=self.name_value.trim().to_string()"
+              rate: "=self.rate_value.parse::<rust_decimal::Decimal>().unwrap_or_default()"
+          - add: =new_client
+            to: clients
+          - set: { name_value: "", rate_value: "" }
+
+  Add entry:
+    page: Entries
+    when: add.on_press
+    do:
+      - if: "=self.client_selected.is_some() && self.day_selection.date().is_some() && self.hours_value.parse::<rust_decimal::Decimal>().is_ok()"
+        then:
+          - for each: Clients/clients
+            as: client
+            do:
+              - if: "=Some(client.id.to_string()) == self.client_selected"
+                then:
+                  - set: { rate: =client.rate }
+          - make: Entry
+            as: new_entry
+            with:
+              client: =client_selected
+              day: "=self.day_selection.date().unwrap_or_default()"
+              hours: "=self.hours_value.parse::<rust_decimal::Decimal>().unwrap_or_default()"
+              rate: =rate
+          - add: =new_entry
+            to: entries
+          - set: { hours_value: "", note: "" }
+        else:
+          - set: { note: "Choose a client and a day, and say how many hours" }
