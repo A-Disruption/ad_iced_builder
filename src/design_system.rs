@@ -9,6 +9,7 @@
 //! Nothing here writes a role's values into a widget's `Properties`. Those hold
 //! what the user set by hand, and [`resolve`] decides between the two.
 
+pub mod moonveil;
 pub mod presets;
 pub mod resolve;
 
@@ -270,6 +271,8 @@ pub struct Design {
     pub iced: SystemDesign,
     #[serde(default = "presets::moonveil")]
     pub moonveil: SystemDesign,
+    #[serde(default)]
+    pub moon_theme: moonveil::MoonTheme,
 }
 
 impl Default for Design {
@@ -278,6 +281,7 @@ impl Default for Design {
             system: DesignSystem::default(),
             iced: presets::iced(),
             moonveil: presets::moonveil(),
+            moon_theme: moonveil::MoonTheme::default(),
         }
     }
 }

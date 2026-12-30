@@ -1,0 +1,426 @@
+//! Moonveil: its styles by name, and the theme a project draws them in.
+//!
+//! Each style is one line of a table: what the inspector calls it, how the
+//! preview draws it, and what a generated project writes. The preview runs on
+//! iced's theme, so it asks Moonveil for the finished appearance; a generated
+//! project runs on Moonveil's own theme and only names the variant.
+
+use iced::widget::{button, container, text};
+use moonveil::token::Intent;
+use moonveil::widget::button::Variant as ButtonVariant;
+use moonveil::widget::container::Variant as ContainerVariant;
+use moonveil::widget::text::Variant as TextVariant;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
+
+use crate::data_structures::types::types::WidgetType;
+
+#[path = "moonveil_host.rs"]
+mod host;
+pub use host::host_theme;
+
+macro_rules! table {
+    ($table:ident: $kind:ty { $($name:literal => $variant:expr),+ $(,)? }) => {
+        /// Name, variant, and the variant as code.
+        const $table: &[(&str, $kind, &str)] = &[$(($name, $variant, stringify!($variant))),+];
+    };
+}
+
+table!(CONTAINERS: ContainerVariant {
+    "Transparent" => ContainerVariant::Transparent,
+    "Canvas" => ContainerVariant::Canvas,
+    "Surface" => ContainerVariant::Surface,
+    "Sunken" => ContainerVariant::Sunken,
+    "Inset" => ContainerVariant::Inset,
+    "Raised" => ContainerVariant::Raised,
+    "Raised, floating" => ContainerVariant::Raised,
+    "Overlay" => ContainerVariant::Overlay,
+    "Popover" => ContainerVariant::Popover,
+    "Modal" => ContainerVariant::Modal,
+});
+
+table!(TEXTS: TextVariant {
+    "Default" => TextVariant::Inherited,
+    "Primary" => TextVariant::Primary,
+    "Secondary" => TextVariant::Secondary,
+    "Muted" => TextVariant::Muted,
+    "Accent" => TextVariant::Semantic(Intent::Accent),
+    "Success" => TextVariant::Semantic(Intent::Success),
+    "Warning" => TextVariant::Semantic(Intent::Warning),
+    "Danger" => TextVariant::Semantic(Intent::Danger),
+});
+
+table!(BUTTONS: ButtonVariant {
+    "Primary" => ButtonVariant::Primary,
+    "Secondary" => ButtonVariant::Secondary,
+    "Outline" => ButtonVariant::Outline,
+    "Ghost" => ButtonVariant::Ghost,
+});
+
+/// The one style that is a variant plus a border and shadow.
+const FLOATING: &str = "Raised, floating";
+
+fn find<V: Copy>(table: &[(&str, V, &'static str)], name: Option<&str>) -> Option<(V, &'static str)> {
+    let name = name?;
+    table
+        .iter()
+        .find(|(candidate, ..)| *candidate == name)
+        .map(|(_, variant, code)| (*variant, *code))
+}
+
+/// Every style a widget kind can be given.
+pub fn style_names(kind: WidgetType) -> Vec<String> {
+    fn names<V>(table: &[(&str, V, &str)]) -> Vec<String> {
+        table.iter().map(|(name, ..)| name.to_string()).collect()
+    }
+
+    match kind {
+        WidgetType::Container => names(CONTAINERS),
+        WidgetType::Text => names(TEXTS),
+        WidgetType::Button => names(BUTTONS),
+        _ => Vec::new(),
+    }
+}
+
+pub fn container_style(theme: &moonveil::Theme, name: Option<&str>) -> container::Style {
+    use moonveil::widget::container::{appearance, floating_appearance};
+
+    match find(CONTAINERS, name) {
+        Some((variant, _)) if name == Some(FLOATING) => floating_appearance(theme, variant),
+        Some((variant, _)) => appearance(theme, variant),
+        None => appearance(theme, ContainerVariant::default()),
+    }
+}
+
+pub fn text_style(theme: &moonveil::Theme, name: Option<&str>) -> text::Style {
+    let variant = find(TEXTS, name).map_or(TextVariant::default(), |(variant, _)| variant);
+    moonveil::widget::text::appearance(theme, variant)
+}
+
+pub fn button_style(
+    theme: &moonveil::Theme,
+    status: button::Status,
+    name: Option<&str>,
+) -> button::Style {
+    let variant = find(BUTTONS, name).map_or(ButtonVariant::default(), |(variant, _)| variant);
+    moonveil::widget::button::appearance(theme, status, variant)
+}
+
+/// What a generated project passes to `.class(..)`, or nothing for a default.
+pub fn class_code(kind: WidgetType, name: Option<&str>) -> Option<String> {
+    let (module, code) = match kind {
+        WidgetType::Container => ("container", find(CONTAINERS, name)?.1),
+        WidgetType::Text => ("text", find(TEXTS, name)?.1),
+        WidgetType::Button => ("button", find(BUTTONS, name)?.1),
+        _ => return None,
+    };
+
+    // The table's own aliases, spelled the way another crate would.
+    let code = code
+        .split_once("::")
+        .map(|(_, variant)| variant.replace("Intent::", "moonveil::token::Intent::"))?;
+    let floating = if name == Some(FLOATING) { ".floating()" } else { "" };
+
+    Some(format!("moonveil::widget::{module}::Variant::{code}{floating}"))
+}
+
+/// The theme a project starts from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Base {
+    #[default]
+    Dark,
+    Light,
+    HighContrast,
+}
+
+impl Base {
+    pub const ALL: [Self; 3] = [Self::Dark, Self::Light, Self::HighContrast];
+
+    fn definition(self) -> moonveil::Definition {
+        use moonveil::{Definition, Polarity};
+
+        match self {
+            Self::Dark => Definition::default_for(Polarity::Dark),
+            Self::Light => Definition::default_for(Polarity::Light),
+            Self::HighContrast => Definition::high_contrast(),
+        }
+    }
+
+    fn code(self) -> &'static str {
+        match self {
+            Self::Dark => "moonveil::Definition::default_for(moonveil::Polarity::Dark)",
+            Self::Light => "moonveil::Definition::default_for(moonveil::Polarity::Light)",
+            Self::HighContrast => "moonveil::Definition::high_contrast()",
+        }
+    }
+}
+
+impl fmt::Display for Base {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+            Self::HighContrast => "High contrast",
+        })
+    }
+}
+
+/// One of the colors the rest of a theme is worked out from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Seed {
+    Background,
+    Foreground,
+    Tint,
+    Shade,
+    Accent,
+    Success,
+    Warning,
+    Danger,
+}
+
+impl Seed {
+    pub const ALL: [Self; 8] = [
+        Self::Background,
+        Self::Foreground,
+        Self::Tint,
+        Self::Shade,
+        Self::Accent,
+        Self::Success,
+        Self::Warning,
+        Self::Danger,
+    ];
+
+    fn field(self) -> &'static str {
+        match self {
+            Self::Background => "background",
+            Self::Foreground => "foreground",
+            Self::Tint => "tint",
+            Self::Shade => "shade",
+            Self::Accent => "accent",
+            Self::Success => "success",
+            Self::Warning => "warning",
+            Self::Danger => "danger",
+        }
+    }
+
+    fn of(self, seed: &mut moonveil::Seed) -> &mut moonveil::Color {
+        match self {
+            Self::Background => &mut seed.background,
+            Self::Foreground => &mut seed.foreground,
+            Self::Tint => &mut seed.tint,
+            Self::Shade => &mut seed.shade,
+            Self::Accent => &mut seed.accent,
+            Self::Success => &mut seed.success,
+            Self::Warning => &mut seed.warning,
+            Self::Danger => &mut seed.danger,
+        }
+    }
+}
+
+impl fmt::Display for Seed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Background => "Background",
+            Self::Foreground => "Text",
+            Self::Tint => "Tint",
+            Self::Shade => "Shade",
+            Self::Accent => "Accent",
+            Self::Success => "Success",
+            Self::Warning => "Warning",
+            Self::Danger => "Danger",
+        })
+    }
+}
+
+/// An opaque color, saved as `#rrggbb`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Hex(pub [u8; 3]);
+
+impl FromStr for Hex {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let digits = text.trim().trim_start_matches('#');
+
+        // Checked first, because parsing a number would accept a sign.
+        if digits.len() != 6 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+            return Err(format!("{text:?} is not a color like #26728f"));
+        }
+
+        let number = u32::from_str_radix(digits, 16).expect("six hex digits");
+        let [_, r, g, b] = number.to_be_bytes();
+        Ok(Self([r, g, b]))
+    }
+}
+
+impl TryFrom<String> for Hex {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        text.parse()
+    }
+}
+
+impl From<Hex> for String {
+    fn from(hex: Hex) -> Self {
+        hex.to_string()
+    }
+}
+
+impl fmt::Display for Hex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [r, g, b] = self.0;
+        write!(f, "#{r:02x}{g:02x}{b:02x}")
+    }
+}
+
+/// A project's Moonveil theme: a built-in one, with any colors changed.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MoonTheme {
+    #[serde(default)]
+    pub base: Base,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub colors: BTreeMap<Seed, Hex>,
+}
+
+impl MoonTheme {
+    /// Works the theme out, or says why Moonveil will not have it: it refuses
+    /// colors that would leave something unreadable or two surfaces alike.
+    pub fn build(&self) -> Result<moonveil::Theme, String> {
+        let mut definition = self.base.definition();
+
+        for (seed, Hex([r, g, b])) in &self.colors {
+            *seed.of(&mut definition.seed) = moonveil::Color::from_rgb8(*r, *g, *b);
+        }
+
+        moonveil::Theme::new(definition).map_err(|error| error.to_string())
+    }
+
+    /// The theme to draw with. Colors are only kept once they build, so the
+    /// fallback is for a file edited by hand or a stricter Moonveil.
+    pub fn theme(&self) -> moonveil::Theme {
+        self.build().unwrap_or_else(|_| {
+            moonveil::Theme::new(self.base.definition()).expect("Moonveil's own themes build")
+        })
+    }
+
+    pub fn color(&self, seed: Seed) -> Hex {
+        self.colors.get(&seed).copied().unwrap_or_else(|| {
+            let color: iced::Color = (*seed.of(&mut self.base.definition().seed)).into();
+            let [r, g, b, _] = color.into_rgba8();
+            Hex([r, g, b])
+        })
+    }
+
+    /// `moonveil_theme.rs` in a generated project.
+    pub fn module_code(&self) -> String {
+        let colors = if self.build().is_ok() {
+            self.colors
+                .iter()
+                .map(|(seed, hex)| {
+                    format!(
+                        "    definition.seed.{} = moonveil::color!(0x{});\n",
+                        seed.field(),
+                        hex.to_string().trim_start_matches('#')
+                    )
+                })
+                .collect()
+        } else {
+            String::new()
+        };
+        let mutable = if colors.is_empty() { "" } else { "mut " };
+
+        format!(
+            r#"#![allow(dead_code)]
+{host}
+use std::sync::LazyLock;
+
+static THEME: LazyLock<moonveil::Theme> = LazyLock::new(|| {{
+    let {mutable}definition = {base};
+{colors}
+    moonveil::Theme::new(definition).expect("a readable theme")
+}});
+
+static HOST: LazyLock<iced::Theme> = LazyLock::new(|| host_theme(&THEME));
+
+/// This application's theme.
+pub fn theme() -> moonveil::Theme {{
+    THEME.clone()
+}}
+
+/// The iced theme that goes with it.
+pub fn host() -> iced::Theme {{
+    HOST.clone()
+}}
+
+/// Places a widget that only knows iced's theme among Moonveil's.
+pub fn hosted<'a, M: 'a>(
+    content: impl iced::advanced::Widget<M, iced::Theme, iced::Renderer> + 'a,
+) -> moonveil::Element<'a, M> {{
+    moonveil::Widget::boxed(iced::widget::themer(Some(host()), content))
+}}
+
+/// Goes back to Moonveil's theme inside one of those.
+pub fn native<'a, M: 'a>(
+    content: impl iced::advanced::Widget<M, moonveil::Theme, iced::Renderer> + 'a,
+) -> iced::Element<'a, M> {{
+    iced::Widget::boxed(iced::widget::themer(Some(theme()), content))
+}}
+"#,
+            host = include_str!("moonveil_host.rs"),
+            base = self.base.code(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A preset naming a style that is not in the table would silently be
+    /// drawn as the default one.
+    #[test]
+    fn every_style_the_presets_name_exists() {
+        use crate::design_system::{RoleKey as K, Value, presets};
+
+        for role in presets::moonveil().roles {
+            for (key, value) in role.values {
+                let Value::Style(name) = value else { continue };
+                let kind = match key {
+                    K::Surface => WidgetType::Container,
+                    K::TitleStyle | K::TextStyle => WidgetType::Text,
+                    _ => WidgetType::Button,
+                };
+
+                assert!(
+                    class_code(kind, Some(&name)).is_some(),
+                    "{}: {name} is not a {kind:?} style",
+                    role.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_theme_that_does_not_work_is_refused_with_a_reason() {
+        let mut theme = MoonTheme::default();
+        // Raised surfaces are the background, tinted. This leaves them flat.
+        theme.colors.insert(Seed::Tint, theme.color(Seed::Background));
+
+        assert!(!theme.build().unwrap_err().is_empty());
+        // Something can still be drawn.
+        assert_eq!(theme.theme().to_string(), "Moonveil Dark");
+    }
+
+    #[test]
+    fn colors_survive_being_written_down() {
+        let hex: Hex = "#26728F".parse().unwrap();
+
+        assert_eq!(hex.to_string(), "#26728f");
+        assert!("#+12345".parse::<Hex>().is_err());
+        assert!("26728".parse::<Hex>().is_err());
+    }
+}

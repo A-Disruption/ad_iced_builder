@@ -20,6 +20,7 @@ use crate::data_structures::types::type_implementations::ContainerSizingMode;
 use crate::data_structures::types::types::{Widget, WidgetId, WidgetType};
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
 use crate::design_system::resolve::{Auto, Looks};
+use crate::design_system::moonveil;
 use crate::design_system::{
     Across, Design, DesignSystem, Prop, RoleId, SpaceStep, SystemDesign, TypeStep, Value, Weight,
 };
@@ -73,6 +74,13 @@ fn each(hierarchy: &mut WidgetHierarchy, ids: Vec<WidgetId>, edit: impl Fn(&mut 
 /// Not while a role or a named step decides it, and never for a property whose
 /// row here already lists everything it can be.
 pub fn shows_own_control(looks: &Looks, widget: &Widget, prop: Prop) -> bool {
+    // iced's styles mean nothing on another system. A text's own color does,
+    // as long as no style is chosen.
+    if prop == Prop::Style && looks.system() != DesignSystem::Iced {
+        return widget.widget_type == WidgetType::Text
+            && !is_decided(looks, widget, Prop::MoonStyle);
+    }
+
     !is_decided(looks, widget, prop)
         || (!is_a_list(prop) && widget.design.overrides.get(&prop) == Some(&Value::Own))
 }
@@ -175,6 +183,7 @@ pub fn style_names(
         (DesignSystem::Iced, WidgetType::Text) => names(&[
             "Default", "Primary", "Secondary", "Success", "Warning", "Danger",
         ]),
+        (DesignSystem::Moonveil, _) => moonveil::style_names(kind),
         _ => Vec::new(),
     }
 }
@@ -246,7 +255,9 @@ pub fn view<'a>(
 
     for prop in Prop::governed(kind, design.system) {
         let shown = widgets.iter().any(|widget| {
-            applies(widget, prop) && (prop == Prop::Weight || is_decided(looks, widget, prop))
+            applies(widget, prop)
+                && (matches!(prop, Prop::Weight | Prop::MoonStyle)
+                    || is_decided(looks, widget, prop))
         });
 
         if shown {
@@ -392,7 +403,8 @@ fn prop_field<'a>(
     // Marked only where there is something to go back to.
     let is_override = widgets.iter().any(|widget| {
         widget.design.overrides.contains_key(&prop)
-            && (looks.auto(widget.id, prop).is_some() || prop == Prop::Weight)
+            && (looks.auto(widget.id, prop).is_some()
+                || matches!(prop, Prop::Weight | Prop::MoonStyle))
     });
 
     let label = text(prop.to_string()).size(LABEL_SIZE).style(if is_override {

@@ -51,6 +51,11 @@ iced_nodegraph = { git = "https://github.com/A-Disruption/iced_nodegraph.git", b
 #iced_lucide = { path = "C:/Users/ktwinam/Documents/GitHub/iced_lucide", features = ["all"] }
 iced_lucide = { git = "https://github.com/A-Disruption/iced_lucide.git", features = ["all"] }
 
+# Moonveil, the other design system a project can be drawn in. It and
+# `iced_anim` ask for iced by its GitHub address, which the second patch block
+# below answers.
+moonveil = { git = "https://github.com/bradysimon/moonveil", rev = "a324acb" }
+
 uuid = { version = "1.21.0", features = ["v4", "serde"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.149"
@@ -82,8 +87,18 @@ action_editor = []
 # here. `iced_widget` and `iced_wgpu` are listed because `iced_nodegraph` asks
 # for them by version -- cargo honours `[patch]` only in the manifest being
 # built, so its own copy does nothing for us.
-iced = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
-iced_runtime = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
-iced_widget = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
-iced_wgpu = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
-iced_test = { git = "https://github.com/iced-rs/iced.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
+#
+# The address is a local copy of iced, unchanged. It has to differ from
+# GitHub's: Moonveil asks for iced's master from there, and cargo will not
+# patch an address with itself. Any copy that holds this commit will do:
+#     git clone --bare https://github.com/iced-rs/iced.git "C:/Rust Projects/iced-pinned.git"
+iced = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
+iced_core = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
+iced_runtime = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
+iced_widget = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
+iced_wgpu = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
+iced_test = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
+
+[patch."https://github.com/iced-rs/iced"]
+iced_core = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
+iced_widget = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }

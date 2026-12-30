@@ -45,6 +45,8 @@ macro_rules! chrome_icons {
 }
 
 chrome_icons! {
+    /// The project's design system.
+    swatch_book => "swatch-book",
     /// Swap two things over.
     arrow_right_left => "arrow-right-left",
     /// The widget palette.

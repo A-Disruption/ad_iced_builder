@@ -1109,6 +1109,15 @@ pub(crate) fn theme_code(theme: &Theme) -> String {
 }
 
 fn generate_theme_method(b: &mut CodeBuilder, theme: &Theme) {
+    if b.looks.moon().is_some() {
+        b.line("fn theme(&self) -> moonveil::Theme {");
+        b.increase_indent();
+        b.line("crate::moonveil_theme::theme()");
+        b.decrease_indent();
+        b.line("}");
+        return;
+    }
+
     b.line("fn theme(&self) -> Theme {");
     b.increase_indent();
     b.line(&theme_code(theme));

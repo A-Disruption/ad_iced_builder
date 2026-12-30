@@ -4,7 +4,7 @@ use super::events::ViewRefInfo;
 use crate::data_structures::types::type_implementations::*;
 use crate::data_structures::properties::properties::Properties;
 use crate::data_structures::types::types::{Widget, WidgetId, WidgetType};
-use crate::design_system::Weight;
+use crate::design_system::{Weight, moonveil};
 use crate::enum_builder::TypeSystem;
 use crate::views::theme_and_stylefn_builder::{CustomThemes, ThemePaneEnum};
 use iced::widget::text::LineHeight;
@@ -13,6 +13,64 @@ use iced::{Alignment, Length, Padding, Point, Theme};
 use std::collections::HashMap;
 
 pub fn generate_widget_code(
+    b: &mut CodeBuilder,
+    widget: &Widget,
+    names: &HashMap<WidgetId, String>,
+    use_self: bool,
+    custom_styles: &CustomThemes,
+    type_system: &TypeSystem,
+    view_refs: &[ViewRefInfo],
+) {
+    let mut generate = |b: &mut CodeBuilder| {
+        generate_bare_widget_code(
+            b,
+            widget,
+            names,
+            use_self,
+            custom_styles,
+            type_system,
+            view_refs,
+        )
+    };
+
+    // On Moonveil, two themes share the tree: anything with no Moonveil look
+    // of its own is drawn in an iced theme made from Moonveil's colors, and
+    // whatever is inside it switches back.
+    let wants_host = !matches!(
+        widget.widget_type,
+        WidgetType::Container
+            | WidgetType::Row
+            | WidgetType::Column
+            | WidgetType::Text
+            | WidgetType::Button
+            | WidgetType::Space
+            | WidgetType::ViewReference
+    );
+    let is_hosted = b.hosted;
+
+    if b.looks.moon().is_none() || wants_host == is_hosted {
+        generate(b);
+        return;
+    }
+
+    b.indent();
+    b.push(if wants_host {
+        "crate::moonveil_theme::hosted("
+    } else {
+        "crate::moonveil_theme::native("
+    });
+    b.newline();
+    b.increase_indent();
+    b.hosted = wants_host;
+    generate(b);
+    b.hosted = is_hosted;
+    b.newline();
+    b.decrease_indent();
+    b.indent();
+    b.push(")");
+}
+
+fn generate_bare_widget_code(
     b: &mut CodeBuilder,
     widget: &Widget,
     names: &HashMap<WidgetId, String>,
@@ -277,7 +335,11 @@ fn generate_text(b: &mut CodeBuilder, widget: &Widget) {
         b.add_font(props.font);
     }
 
-    if let Some(style) = look.style.as_deref().and_then(resolve_text_style_fn) {
+    if b.looks.moon().is_some() {
+        if let Some(class) = moonveil::class_code(widget.widget_type, look.style.as_deref()) {
+            b.dot_method("class", &class);
+        }
+    } else if let Some(style) = look.style.as_deref().and_then(resolve_text_style_fn) {
         b.dot_method("style", style);
     }
 
@@ -991,7 +1053,17 @@ fn generate_button(
         _ => None,
     };
 
+    let moon_class = b
+        .looks
+        .moon()
+        .and_then(|_| moonveil::class_code(widget.widget_type, look.style.as_deref()));
+
     match (&default_style, &active_style, &condition, uses_condition) {
+        _ if b.looks.moon().is_some() => {
+            if let Some(class) = moon_class {
+                b.dot_method("class", &class);
+            }
+        }
         (_, Some(active_fn), Some(cond), true) => {
             // Conditional style: if condition use active, else use default (or built-in primary)
             let default_fn = default_style.as_deref().unwrap_or("button::primary");
@@ -2462,6 +2534,13 @@ fn generate_container(
 
     if props.clip {
         b.add_clip();
+    }
+
+    if b.looks.moon().is_some() {
+        if let Some(class) = moonveil::class_code(widget.widget_type, look.style.as_deref()) {
+            b.dot_method("class", &class);
+        }
+        return;
     }
 
     // Style generation — only when a named style has been explicitly assigned

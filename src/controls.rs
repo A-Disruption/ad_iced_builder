@@ -256,16 +256,24 @@ pub fn container_controls<'a>(
     let own = |prop| shows_own_control(h.looks(), widget, prop);
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Container, own(Prop::Style)),
-        conditional_style_section(
-            widget_id,
-            props,
-            theme,
-            view_id,
-            h.root(),
-            views,
-            type_system
-        ),
+        if h.looks().moon().is_some() {
+            nothing()
+        } else {
+            custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Container, own(Prop::Style))
+        },
+        if h.looks().moon().is_some() {
+            nothing()
+        } else {
+            conditional_style_section(
+                widget_id,
+                props,
+                theme,
+                view_id,
+                h.root(),
+                views,
+                type_system
+            )
+        },
         section(
             "Sizing",
             column![
@@ -636,8 +644,16 @@ pub fn button_controls<'a>(
         } else {
             nothing()
         },
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Button, own(Prop::Style)),
-        conditional_style_section(widget_id, props, theme, view_id, h.root(), views, type_system),
+        if h.looks().moon().is_some() {
+            nothing()
+        } else {
+            custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Button, own(Prop::Style))
+        },
+        if h.looks().moon().is_some() {
+            nothing()
+        } else {
+            conditional_style_section(widget_id, props, theme, view_id, h.root(), views, type_system)
+        },
         column![
             text("Events").size(SECTION_SIZE),
             rule::horizontal(1),

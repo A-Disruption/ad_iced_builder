@@ -14,7 +14,7 @@ use iced::{Alignment, Color, Length, Padding};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{
-    Across, Design, DesignSystem, Prop, RoleKey, SystemDesign, Value, Weight,
+    Across, Design, DesignSystem, Prop, RoleKey, SpaceStep, SystemDesign, TypeStep, Value, Weight,
 };
 use crate::data_structures::types::type_implementations::PaddingMode;
 use crate::data_structures::types::types::{Widget, WidgetId, WidgetType};
@@ -32,6 +32,8 @@ pub struct Auto {
 pub struct Looks {
     system: DesignSystem,
     scales: Option<SystemDesign>,
+    /// What Moonveil's styles are drawn in, while the project is on it.
+    moon: Option<moonveil::Theme>,
     auto: HashMap<WidgetId, BTreeMap<Prop, Auto>>,
     /// Widgets with a role somewhere above them.
     in_section: HashSet<WidgetId>,
@@ -171,6 +173,10 @@ impl Looks {
         self.system
     }
 
+    pub fn moon(&self) -> Option<&moonveil::Theme> {
+        self.moon.as_ref()
+    }
+
     /// What `prop` would be if this widget left it alone, and why.
     pub fn auto(&self, id: WidgetId, prop: Prop) -> Option<&Auto> {
         self.auto.get(&id)?.get(&prop)
@@ -294,6 +300,7 @@ impl Looks {
         let mut looks = Self {
             system: design.system,
             scales: Some(design.current().clone()),
+            moon: (design.system == DesignSystem::Moonveil).then(|| design.moon_theme.theme()),
             ..Self::default()
         };
 
@@ -492,21 +499,41 @@ fn button_keys(prop: Prop, is_main: bool) -> &'static [RoleKey] {
 
 /// What a widget is in this system when no section has a say.
 ///
-/// iced needs none: its defaults are what `Properties` start out as.
+/// iced needs none: its defaults are what `Properties` start out as. Moonveil
+/// draws its controls smaller and tighter, and a widget dropped outside any
+/// section should still look like one of its own.
 fn system_default(
-    _system: DesignSystem,
-    _kind: WidgetType,
-    _prop: Prop,
-    _place: &Place,
+    system: DesignSystem,
+    kind: WidgetType,
+    prop: Prop,
+    place: &Place,
 ) -> Option<Auto> {
-    None
+    if system == DesignSystem::Iced {
+        return None;
+    }
+
+    let value = match (kind, prop) {
+        (WidgetType::Button, Prop::MoonStyle) => Value::style("Primary"),
+        (WidgetType::Button, Prop::PadY) => Value::Space(SpaceStep::Xs),
+        (WidgetType::Button, Prop::PadX) => Value::Space(SpaceStep::Sm),
+        (WidgetType::Button, Prop::TextSize) => Value::Type(TypeStep::Body),
+        (WidgetType::Text, Prop::TextSize) if place.button.is_none() => {
+            Value::Type(TypeStep::Body)
+        }
+        _ => return None,
+    };
+
+    Some(Auto {
+        value,
+        from: system.to_string(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::data_structures::widget_hierarchy::WidgetHierarchy;
-    use crate::design_system::{RoleId, SpaceStep};
+    use crate::design_system::RoleId;
 
     struct Tree {
         view: WidgetHierarchy,

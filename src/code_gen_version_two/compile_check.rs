@@ -49,6 +49,8 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("styled", styled_project()),
         ("flows", flows_project()),
         ("roles_iced", roles_project(DesignSystem::Iced)),
+        ("roles_moonveil", roles_project(DesignSystem::Moonveil)),
+        ("hosted_moonveil", hosted_project()),
     ]
 }
 
@@ -84,6 +86,14 @@ pub(crate) fn add(view: &mut AppView, parent: WidgetId, kind: WidgetType) -> Wid
 
 /// One of every widget, with the content and sizes a user would give them.
 fn gallery_project() -> Files {
+    generate(
+        gallery_views().into_iter().map(|view| (view.id, view)).collect(),
+        &TypeSystem::new(),
+        &CustomThemes::new(&iced::Theme::Dark),
+    )
+}
+
+fn gallery_views() -> Vec<AppView> {
     let main_id = uuid::Uuid::new_v4();
     let side_id = uuid::Uuid::new_v4();
 
@@ -202,11 +212,7 @@ fn gallery_project() -> Files {
         .properties
         .line_height = iced::widget::text::LineHeight::Relative(2.0);
 
-    generate(
-        BTreeMap::from([(main_id, main), (side_id, side)]),
-        &TypeSystem::new(),
-        &CustomThemes::new(&iced::Theme::Dark),
-    )
+    vec![main, side]
 }
 
 /// Every kind of custom style, on every widget that takes one.
@@ -368,18 +374,146 @@ fn roles_project(system: DesignSystem) -> Files {
     let design = Design { system, ..Design::default() };
     let view = roles_view(&design);
 
-    generate(
-        BTreeMap::from([(view.id, view)]),
-        &TypeSystem::new(),
-        &CustomThemes::new(&iced::Theme::Dark),
+    in_design(&design, vec![view], &BTreeMap::new())
+}
+
+/// The other projects' widgets, on Moonveil: everything that has to be drawn
+/// in iced's theme, with Moonveil's inside it, and a frame around the lot.
+fn hosted_project() -> Files {
+    let mut design = Design {
+        system: DesignSystem::Moonveil,
+        ..Design::default()
+    };
+    design.moon_theme.colors.insert(
+        crate::design_system::moonveil::Seed::Accent,
+        "#33aa77".parse().unwrap(),
+    );
+
+    let mut views = gallery_views();
+
+    for view in &mut views {
+        let column = &view.hierarchy.root().children[0];
+        let ids: Vec<_> = column.children.iter().map(|widget| widget.id).collect();
+
+        for id in ids {
+            // Moonveil's own again, inside whatever takes a child.
+            if let Ok(row) = view.hierarchy.add_child(id, WidgetType::Row) {
+                add(view, row, WidgetType::Button);
+                add(view, row, WidgetType::Checkbox);
+            }
+        }
+        view.hierarchy.refresh_looks(&design);
+    }
+
+    let mut window = Window::new(iced::window::Id::unique(), WindowEnum::Visualizer);
+    window.config.use_native_frame = true;
+
+    in_design(
+        &design,
+        views,
+        &BTreeMap::from([(iced::window::Id::unique(), window)]),
     )
+}
+
+/// The size both sides are drawn at when they are compared.
+const PICTURE: [f32; 2] = [900.0, 1000.0];
+
+/// Draws the project the way the builder's preview does, to `path`.
+fn draw_preview(system: DesignSystem, path: &Path) {
+    let design = Design { system, ..Design::default() };
+    let view = roles_view(&design);
+    let theme = match system {
+        DesignSystem::Iced => iced::Theme::Dark,
+        DesignSystem::Moonveil => {
+            crate::design_system::moonveil::host_theme(&design.moon_theme.theme())
+        }
+    };
+    let styles = CustomThemes::new(&theme);
+    let views = BTreeMap::new();
+    let type_system = TypeSystem::new();
+    let preview = crate::views::preview::view(
+        &view.hierarchy,
+        &theme,
+        &styles,
+        false,
+        &views,
+        Some(view.id),
+        &type_system,
+    );
+
+    iced_test::Simulator::with_size(Default::default(), PICTURE, preview)
+        .snapshot(&theme)
+        .expect("the preview draws")
+        .matches_image(path)
+        .expect("the picture is saved");
+}
+
+/// Has a generated project draw itself and compare that with the preview.
+fn add_picture_test(package: &Path, picture: &Path) {
+    let main = package.join("src/main.rs");
+    let code = std::fs::read_to_string(&main).unwrap();
+    let picture = picture.to_string_lossy().replace('\\', "/");
+    let [width, height] = PICTURE;
+
+    std::fs::write(
+        main,
+        format!(
+            r#"{code}
+#[test]
+fn looks_like_the_preview() {{
+    let (app, _) = App::new();
+    let drawn = iced_test::Simulator::with_size(
+        Default::default(),
+        [{width:?}, {height:?}],
+        app.view(),
+    )
+    .snapshot(&app.theme())
+    .unwrap();
+
+    if !drawn.matches_image("{picture}").unwrap() {{
+        drawn.matches_image("{picture}-generated").unwrap();
+        panic!("the application and the preview differ; compare {picture}*");
+    }}
+}}
+"#
+        ),
+    )
+    .unwrap();
+
+    let manifest = package.join("Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        manifest,
+        text + "\n[dev-dependencies]\niced_test = \"0.15.0-dev\"\n",
+    )
+    .unwrap();
+}
+
+fn in_design(
+    design: &Design,
+    views: Vec<AppView>,
+    windows: &BTreeMap<iced::window::Id, Window>,
+) -> Files {
+    let views = views.into_iter().map(|view| (view.id, view)).collect();
+    let type_system = TypeSystem::new();
+    let theme = iced::Theme::Dark;
+    let mut generator = CodeGeneratorV2::new(&views, windows, &theme, &type_system, &[]);
+    generator.set_design(design);
+    generator.generate_project_structure(&CustomThemes::new(&theme))
+}
+
+/// Where cargo is putting this build, which need not be under the project.
+pub(crate) fn build_dir() -> PathBuf {
+    // <build folder>/debug/deps/<this test>
+    let test = std::env::current_exe().expect("a test has a path");
+    test.ancestors().nth(3).expect("cargo's layout").to_path_buf()
 }
 
 /// Lays the projects out as one workspace, so iced is compiled once for all of
 /// them, and against the versions this builder's own lockfile names.
 fn write_workspace(dir: &Path, projects: &[(&str, Files)]) {
     let mut members = Vec::new();
-    let mut patch = None;
+    let mut patch = String::new();
 
     for (name, files) in projects {
         let package = dir.join(name);
@@ -391,7 +525,17 @@ fn write_workspace(dir: &Path, projects: &[(&str, Files)]) {
         let (head, tail) = manifest
             .split_once("\n[patch.")
             .expect("generated projects patch iced");
-        patch.get_or_insert_with(|| format!("\n[patch.{tail}"));
+        // Moonveil's patches everything the others do and more, with the same
+        // commit of iced, and a workspace can only have one.
+        if tail.len() > patch.len() {
+            patch = format!("\n[patch.{tail}");
+            // The picture tests draw with this; no project depends on it.
+            let iced = tail.lines().find_map(|line| line.strip_prefix("iced = "));
+            patch.insert_str(
+                "\n[patch.crates-io]\n".len(),
+                &format!("iced_test = {}\n", iced.expect("iced is patched")),
+            );
+        }
 
         // Every project is named after its app, and a workspace wants them
         // told apart.
@@ -410,7 +554,7 @@ fn write_workspace(dir: &Path, projects: &[(&str, Files)]) {
     let root = format!(
         "[workspace]\nresolver = \"3\"\nmembers = [{}]\n{}",
         members.join(", "),
-        patch.unwrap_or_default()
+        patch
     );
     std::fs::write(dir.join("Cargo.toml"), root).unwrap();
     std::fs::copy(
@@ -423,24 +567,43 @@ fn write_workspace(dir: &Path, projects: &[(&str, Files)]) {
 #[test]
 #[ignore = "compiles every generated project; run it by name"]
 fn generated_projects_compile() {
-    let dir: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/generated-check");
+    let dir = build_dir().join("generated-check");
     std::fs::create_dir_all(&dir).unwrap();
 
     write_workspace(&dir, &projects());
 
-    let status = Command::new(env!("CARGO"))
-        .args(["check", "--workspace", "--keep-going", "--quiet"])
-        .current_dir(&dir)
-        // No incremental state: it is the bulk of the disk space a check uses.
-        .env("CARGO_INCREMENTAL", "0")
-        .env("CARGO_TARGET_DIR", dir.join("target"))
-        .env("RUSTFLAGS", "-Adead_code")
-        .status()
-        .expect("cargo runs");
+    let pictures = dir.join("pictures");
+    let _ = std::fs::remove_dir_all(&pictures);
+    for (name, system) in [
+        ("roles_iced", DesignSystem::Iced),
+        ("roles_moonveil", DesignSystem::Moonveil),
+    ] {
+        draw_preview(system, &pictures.join(name));
+        add_picture_test(&dir.join(name), &pictures.join(name));
+    }
+
+    let cargo = |args: &[&str]| {
+        Command::new(env!("CARGO"))
+            .args(args)
+            .current_dir(&dir)
+            // No incremental state: it is the bulk of the disk space a check
+            // uses.
+            .env("CARGO_INCREMENTAL", "0")
+            .env("CARGO_TARGET_DIR", dir.join("target"))
+            .env("RUSTFLAGS", "-Adead_code -Cdebuginfo=0")
+            .status()
+            .expect("cargo runs")
+            .success()
+    };
 
     assert!(
-        status.success(),
+        cargo(&["check", "--workspace", "--keep-going", "--quiet"]),
         "a generated project does not compile; the errors are above, the projects in {}",
         dir.display()
+    );
+    assert!(
+        cargo(&["test", "--quiet", "-p", "roles_iced", "-p", "roles_moonveil"]),
+        "a generated application does not look like its preview; see {}",
+        pictures.display()
     );
 }

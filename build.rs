@@ -19,31 +19,45 @@ pub fn main() {
     iced_lucide::build_index(&[], "icon_lucide").expect("Build icon index");
 
     println!("cargo::rerun-if-changed=Cargo.lock");
-    println!("cargo::rustc-env=ICED_REVISION={}", iced_revision());
+    let (address, revision) = locked("iced");
+    println!("cargo::rustc-env=ICED_SOURCE={address}");
+    println!("cargo::rustc-env=ICED_REVISION={revision}");
+
+    let (_, revision) = locked("moonveil");
+    println!("cargo::rustc-env=MOONVEIL_REVISION={revision}");
 }
 
-/// The `iced` commit `Cargo.lock` resolved.
+/// Where `Cargo.lock` found a package, and the commit it resolved.
 ///
-/// Generated projects pin this rather than tracking `branch = "master"`, which
+/// Generated projects pin these rather than tracking `branch = "master"`, which
 /// is not reproducible: master moves, and when it does a generated project
 /// stops compiling against the same `widgets`, `iced_lucide` and
 /// `iced-native-frame` this builder works with. Moving the builder forward
 /// moves what it generates forward with it.
-fn iced_revision() -> String {
-    const FALLBACK: &str = "master";
-
-    let Ok(lock) = fs::read_to_string("Cargo.lock") else {
-        return FALLBACK.to_string();
-    };
-
+fn locked(name: &str) -> (String, String) {
     // The entry looks like:
     //   name = "iced"
     //   version = "0.15.0-dev"
-    //   source = "git+https://github.com/iced-rs/iced.git?branch=master#<sha>"
-    lock.split("[[package]]")
-        .find(|package| package.contains("name = \"iced\"\n"))
-        .and_then(|package| package.lines().find(|line| line.starts_with("source = ")))
-        .and_then(|source| source.rsplit_once('#'))
-        .map(|(_, sha)| sha.trim_end_matches('"').to_string())
-        .unwrap_or_else(|| FALLBACK.to_string())
+    //   source = "git+https://github.com/iced-rs/iced.git?rev=<sha>#<sha>"
+    let find = || {
+        let lock = fs::read_to_string("Cargo.lock").ok()?.replace("\r\n", "\n");
+        let source = lock
+            .split("[[package]]")
+            .find(|package| package.contains(&format!("name = \"{name}\"\n")))?
+            .lines()
+            .find_map(|line| line.strip_prefix("source = \"git+"))?
+            .trim_end_matches('"')
+            .to_string();
+        let (address, revision) = source.rsplit_once('#')?;
+        let address = address.split_once('?').map_or(address, |(address, _)| address);
+
+        Some((address.to_string(), revision.to_string()))
+    };
+
+    find().unwrap_or_else(|| {
+        (
+            "https://github.com/iced-rs/iced.git".to_string(),
+            "master".to_string(),
+        )
+    })
 }

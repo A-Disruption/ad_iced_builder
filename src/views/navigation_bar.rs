@@ -52,6 +52,14 @@ pub fn navigation_bar<'a>(
                     button::text
                 })
                 .on_press(Message::ActiveView(ViewSelection::EnumBuilder)),
+            button(icon::swatch_book().center())
+                .width(35)
+                .style(if *selected_view == ViewSelection::Design {
+                    styles::button::selected_text
+                } else {
+                    button::text
+                })
+                .on_press(Message::ActiveView(ViewSelection::Design)),
             button(icon::palette().center())
                 .width(35)
                 .style(if *selected_view == ViewSelection::ThemeBuilder {
@@ -130,6 +138,8 @@ pub enum ViewSelection {
     Main,
     Actions,
     Code,
+    /// Which design system the project is on, and its settings.
+    Design,
     ThemeBuilder,
     EnumBuilder,
     Settings,

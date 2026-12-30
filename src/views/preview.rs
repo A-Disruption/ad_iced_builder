@@ -20,6 +20,7 @@ use crate::data_structures::properties::messages::PropertyChange;
 use crate::data_structures::types::type_implementations::*;
 use crate::data_structures::types::types::*;
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
+use crate::design_system::moonveil;
 use crate::enum_builder::TypeSystem;
 use crate::preview_runtime::interpreter;
 use crate::views::theme_and_stylefn_builder::{CustomThemes, ThemePaneEnum};
@@ -1707,7 +1708,12 @@ fn build_container_preview<'a>(
         }
     }
 
+    let moon = hierarchy.looks().moon();
     container = container.style(move |theme: &Theme| {
+        if let Some(moon) = moon {
+            return moonveil::container_style(moon, base_style_name.as_deref());
+        }
+
         let selected_style_name = if use_alternate_style {
             alternate_style_name.or(base_style_name.as_deref())
         } else {
@@ -1942,7 +1948,12 @@ fn build_button_preview<'a>(
         btn = btn.on_press_maybe(Some(Message::ButtonPressed(widget.id, current_view_id)));
     }
 
+    let moon = hierarchy.looks().moon();
     btn = btn.style(move |theme: &Theme, status: button::Status| {
+        if let Some(moon) = moon {
+            return moonveil::button_style(moon, status, base_style_name.as_deref());
+        }
+
         let selected_style_name = if use_alternate_style {
             alternate_style_name.or(base_style_name.as_deref())
         } else {
@@ -2003,7 +2014,9 @@ fn build_text_preview<'a>(
 
     let user_color = look.text_color; // Only set the color if a color has been set :D
     let style_name = look.style;
+    let moon = hierarchy.looks().moon();
     t = t.style(move |theme: &Theme| match style_name.as_deref() {
+        Some(_) if let Some(moon) = moon => moonveil::text_style(moon, style_name.as_deref()),
         Some("Primary") => text::primary(theme),
         Some("Secondary") => text::secondary(theme),
         Some("Success") => text::success(theme),

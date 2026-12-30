@@ -14,6 +14,9 @@ pub struct CodeBuilder {
     pub theme_code: String,
     /// What each widget looks like once its section has had its say.
     pub looks: Looks,
+    /// Whether what is being written sits inside a widget drawn in the iced
+    /// theme that goes with a Moonveil one.
+    pub hosted: bool,
 }
 
 impl CodeBuilder {
@@ -23,6 +26,7 @@ impl CodeBuilder {
             indent_level: 0,
             theme_code: "Theme::Dark".to_string(),
             looks: Looks::default(),
+            hosted: false,
         }
     }
 

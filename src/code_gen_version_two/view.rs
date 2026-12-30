@@ -16,11 +16,15 @@ pub fn generate_view_method(
     native_frame_title: Option<&str>,
     title_bar: Option<&TitleBarInfo>,
 ) {
-    b.line("pub fn view<'a>(&'a self) -> Element<'a, Message> {");
+    let on_moonveil = b.looks.moon().is_some();
+    // `Element` on its own is iced's, for the widgets that are drawn in it.
+    let element = if on_moonveil { "moonveil::Element" } else { "Element" };
+
+    b.line(&format!("pub fn view<'a>(&'a self) -> {element}<'a, Message> {{"));
     b.increase_indent();
 
     if native_frame_title.is_some() {
-        b.line("let content: Element<'a, Message> =");
+        b.line(&format!("let content: {element}<'a, Message> ="));
         b.increase_indent();
     }
 
@@ -38,13 +42,24 @@ pub fn generate_view_method(
 
         let title = super::app::escape_rust_string_literal(title);
 
+        // The frame is drawn in iced's theme, and the project inside it.
+        if on_moonveil {
+            b.line("let content = crate::moonveil_theme::native(content);");
+            b.line("crate::moonveil_theme::hosted({");
+            b.increase_indent();
+        }
+        let (native, native_end) = match on_moonveil {
+            true => ("crate::moonveil_theme::native(", ")"),
+            false => ("", ".boxed()"),
+        };
+
         match title_bar {
             // `decorate` is the single-window shorthand, but it passes no
             // title-bar content — so a project with content takes the long
             // form, looking the window up the same way `decorate` does.
             Some(title_bar) => {
                 b.line(&format!(
-                    "let title_bar = self.{}.view().map(Message::{}).boxed();",
+                    "let title_bar = {native}self.{}.view().map(Message::{}){native_end};",
                     title_bar.field_name,
                     title_bar.message_variant()
                 ));
@@ -71,6 +86,11 @@ pub fn generate_view_method(
                     "self.frame.decorate(\"{title}\", content, Message::Frame)"
                 ));
             }
+        }
+
+        if on_moonveil {
+            b.decrease_indent();
+            b.line("})");
         }
     } else {
         b.newline();

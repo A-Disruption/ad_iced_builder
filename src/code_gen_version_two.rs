@@ -5,6 +5,7 @@ use uuid::Uuid;
 use crate::action_system::semantic::build_view_reference_index;
 use crate::data_structures::types::types::*;
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
+use crate::design_system::{Design, DesignSystem};
 use crate::enum_builder::TypeSystem;
 use crate::views::theme_and_stylefn_builder::CustomThemes;
 use crate::{Window, WindowEnum};
@@ -35,6 +36,7 @@ fn generated_view_type_name(view_name: &str) -> String {
 }
 
 pub struct CodeGeneratorV2<'a> {
+    design: Option<&'a Design>,
     views: Option<&'a BTreeMap<Uuid, AppView>>,
     windows: Option<&'a BTreeMap<window::Id, Window>>,
     current_hierarchy: Option<&'a WidgetHierarchy>,
@@ -64,6 +66,7 @@ impl<'a> CodeGeneratorV2<'a> {
             widget_names: HashMap::new(),
             type_system,
             theme,
+            design: None,
         }
     }
 
@@ -82,9 +85,15 @@ impl<'a> CodeGeneratorV2<'a> {
             widget_names: HashMap::new(),
             type_system,
             theme,
+            design: None,
         };
         generator.collect_widget_names(hierarchy.root());
         generator
+    }
+
+    /// The design the project is drawn in. Without one it is iced's.
+    pub fn set_design(&mut self, design: &'a Design) {
+        self.design = Some(design);
     }
 
     pub fn set_app_name(&mut self, name: String) {
@@ -227,6 +236,11 @@ impl<'a> CodeGeneratorV2<'a> {
             );
         }
 
+        let moon_theme = self
+            .design
+            .filter(|design| design.system == DesignSystem::Moonveil)
+            .map(|design| &design.moon_theme);
+
         // 3. Generate Cargo.toml, build.rs, icons.toml if icons are used
         if any_icons {
             files.insert("build.rs".to_string(), generate_build_rs());
@@ -246,8 +260,13 @@ impl<'a> CodeGeneratorV2<'a> {
                 needs_iced_split,
                 needs_advanced_table,
                 &widget_features,
+                moon_theme.is_some(),
             ),
         );
+
+        if let Some(theme) = moon_theme {
+            files.insert("moonveil_theme.rs".to_string(), theme.module_code());
+        }
 
         // 3b. Generate styles.rs if any custom styles are defined
         let has_styles = if let Some(styles_code) = styles::generate_all_styles_file(custom_styles)
@@ -433,6 +452,9 @@ impl<'a> CodeGeneratorV2<'a> {
         let mut b = CodeBuilder::new();
         b.theme_code = app::theme_code(self.theme);
         b.looks = view_entry.hierarchy.looks().clone();
+        if b.looks.moon().is_some() {
+            b.theme_code = "crate::moonveil_theme::host()".to_string();
+        }
         let root = view_entry.hierarchy.root();
         let names = &self.widget_names;
 
@@ -463,6 +485,10 @@ impl<'a> CodeGeneratorV2<'a> {
         // -- Imports --
         let tracker =
             events::generate_imports(&mut b, root, view_entry.is_main, uses_native_frame);
+
+        if b.looks.moon().is_some() && view_entry.is_main {
+            b.line("mod moonveil_theme;");
+        }
 
         if has_types {
             if view_entry.is_main {
@@ -732,7 +758,7 @@ impl<'a> CodeGeneratorV2<'a> {
 #[cfg(test)]
 mod compile_check;
 #[cfg(test)]
-pub(crate) use compile_check::roles_view;
+pub(crate) use compile_check::{build_dir, roles_view};
 
 #[cfg(test)]
 mod tests {
@@ -1863,6 +1889,7 @@ fn generate_cargo_toml(
     needs_iced_split: bool,
     needs_advanced_table: bool,
     widget_features: &BTreeSet<&'static str>,
+    needs_moonveil: bool,
 ) -> String {
     // `lazy` is not on this list: iced dropped the feature on the way to 0.15,
     // and asking for it fails resolution outright.
@@ -1952,22 +1979,50 @@ fn generate_cargo_toml(
     // to be: master moves, and a project that follows it will one day resolve
     // an iced the widget crates no longer compile against. `ICED_REVISION` is
     // whatever this builder itself resolved — see `build.rs`.
-    let patch = format!(
+    let moonveil_dep = if needs_moonveil {
+        format!(
+            "moonveil = {{ git = \"https://github.com/bradysimon/moonveil\", rev = \"{}\" }}\n",
+            env!("MOONVEIL_REVISION")
+        )
+    } else {
+        String::new()
+    };
+
+    let patch = if needs_moonveil {
+        // Moonveil asks for iced's master by its GitHub address. Cargo will
+        // not patch an address with itself, so everything is pointed at the
+        // same copy of iced this builder uses.
+        let copy = format!(
+            "{{ git = \"{}\", rev = \"{}\" }}",
+            env!("ICED_SOURCE"),
+            env!("ICED_REVISION")
+        );
+        format!(
+            "\n[patch.crates-io]\n\
+             # An unchanged copy of iced, at the revision this project was \
+             generated against.\n\
+             # Any copy at an address other than GitHub's will do.\n\
+             iced = {copy}\niced_core = {copy}\niced_widget = {copy}\n\n\
+             [patch.\"https://github.com/iced-rs/iced\"]\n\
+             iced_core = {copy}\niced_widget = {copy}\n"
+        )
+    } else { format!(
         "\n[patch.crates-io]\n\
          # The revision this project was generated against. Bump it when the \
          crates below move.\n\
          iced = {{ git = \"https://github.com/iced-rs/iced.git\", rev = \"{}\" }}\n",
         env!("ICED_REVISION"),
-    );
+    ) };
 
     format!(
-        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\niced = {{ version = \"0.15.0-dev\", features = [\n{}\n] }}\n{}{}{}{}{}{}",
+        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\niced = {{ version = \"0.15.0-dev\", features = [\n{}\n] }}\n{}{}{}{}{}{}{}",
         to_snake_case(app_name),
         features_str,
         iced_split_dep,
         advanced_table_dep,
         native_frame_dep,
         widgets_dep,
+        moonveil_dep,
         build_deps,
         patch,
     )

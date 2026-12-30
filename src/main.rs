@@ -121,6 +121,10 @@ struct AdUiBuilder {
 
     /// The project's design system, roles and named steps.
     design: Design,
+    /// What is typed on the Design page but not in the design yet.
+    design_page: design_page::State,
+    /// The iced theme the project is drawn in while it is on Moonveil.
+    moon_host: Option<Theme>,
 
     /// The tree row the keyboard is on, reported by the tree.
     ///
@@ -213,6 +217,8 @@ enum ViewMessage {
     InspectorSplit(inspector::Divider, f32),
     /// What a widget follows, or decides for itself.
     Design(design_controls::Message),
+    /// The project's design as a whole.
+    DesignPage(design_page::Message),
     Preview(preview::Message),
     WindowSettings(settings_views::window_settings::Message),
     /// The action editor reported an edit.
@@ -259,6 +265,8 @@ impl AdUiBuilder {
             widget_clipboard: None,
             undo_stack: Vec::new(),
             design: Design::default(),
+            design_page: Default::default(),
+            moon_host: None,
             panes: views::editor_panes::new_state(),
             #[cfg(feature = "action_editor")]
             action_editor: views::action_editor::ActionEditorState::default(),
@@ -283,8 +291,18 @@ impl AdUiBuilder {
         )
     }
 
-    fn theme(&self, _window_id: window::Id) -> Theme {
-        self.theme.clone()
+    fn theme(&self, window_id: window::Id) -> Theme {
+        match self.windows.get(&window_id) {
+            Some(window) if window.windowtype != WindowEnum::Editor => {
+                self.project_theme().clone()
+            }
+            _ => self.theme.clone(),
+        }
+    }
+
+    /// The theme the project is drawn in, as opposed to the builder.
+    fn project_theme(&self) -> &Theme {
+        self.moon_host.as_ref().unwrap_or(&self.theme)
     }
 
     fn title(&self, window_id: window::Id) -> String {
@@ -540,6 +558,16 @@ impl AdUiBuilder {
                             design_controls::update(msg, &mut view.hierarchy);
                         }
                         self.regenerate_code();
+                        return Task::none();
+                    }
+                    ViewMessage::DesignPage(msg) => {
+                        if let Some(design) =
+                            design_page::update(&mut self.design_page, &self.design, msg)
+                        {
+                            self.push_undo();
+                            self.design = design;
+                            self.regenerate_code();
+                        }
                         return Task::none();
                     }
                     ViewMessage::Preview(preview::Message::NavigatedToView(view_id)) => {
@@ -1133,6 +1161,11 @@ impl AdUiBuilder {
         let view = match self.selected_view {
             navigation_bar::ViewSelection::Main => self.main_panes(),
             //             navigation_bar::ViewSelection::Code => {}
+            navigation_bar::ViewSelection::Design => {
+                design_page::view(&self.design_page, &self.design)
+                    .map(|msg| Message::ViewMessages(ViewMessage::DesignPage(msg)))
+                    .boxed()
+            }
             navigation_bar::ViewSelection::ThemeBuilder => self
                 .custom_styles
                 .view(&self.theme)
@@ -1247,7 +1280,7 @@ impl AdUiBuilder {
 
                 preview::view(
                     &view_to_render.hierarchy,
-                    &self.theme,
+                    self.project_theme(),
                     &self.custom_styles,
                     selected_view.show_widget_bounds,
                     &self.views,
@@ -1280,7 +1313,7 @@ impl AdUiBuilder {
                     .map(|title_view| {
                         preview::view(
                             &title_view.hierarchy,
-                            &self.theme,
+                            self.project_theme(),
                             &self.custom_styles,
                             false,
                             &self.views,
@@ -1356,6 +1389,8 @@ impl AdUiBuilder {
         for view in self.views.values_mut() {
             view.hierarchy.refresh_looks(&self.design);
         }
+        self.moon_host = (self.design.system == design_system::DesignSystem::Moonveil)
+            .then(|| design_system::moonveil::host_theme(&self.design.moon_theme.theme()));
 
         // The node bodies pick from these, and every change that can move them
         // also regenerates.
@@ -1380,6 +1415,7 @@ impl AdUiBuilder {
         );
 
         generator.set_app_name(self.app_name.clone());
+        generator.set_design(&self.design);
 
         self.generated_files = generator.generate_project_structure(&self.custom_styles);
         self.update_code_view_content();
@@ -1831,6 +1867,8 @@ impl AdUiBuilder {
             widget_clipboard: None,
             undo_stack: Vec::new(),
             design,
+            design_page: Default::default(),
+            moon_host: None,
             panes: views::editor_panes::new_state(),
             #[cfg(feature = "action_editor")]
             action_editor: views::action_editor::ActionEditorState::default(),
@@ -2031,12 +2069,12 @@ mod tests {
         assert_eq!(sizes(&app), before);
     }
 
-    /// Draws the editor and the preview to `target/pictures`, to be looked at.
+    /// Draws the editor and the preview to `pictures` in the build folder, to be looked at.
     /// `cargo test pictures -- --ignored`
     #[test]
     #[ignore = "draws pictures for a person to look at"]
     fn pictures() {
-        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pictures");
+        let folder = code_gen_version_two::build_dir().join("pictures");
         let _ = std::fs::remove_dir_all(&folder);
 
         let shoot = |name: &str, size: [f32; 2], element: Element<'_, Message>, app: &AdUiBuilder| {
@@ -2090,6 +2128,17 @@ mod tests {
             select(&mut app, ids);
             shoot(name, [1400.0, 900.0], app.main_panes(), &app);
         }
+
+        app.design.system = design_system::DesignSystem::Moonveil;
+        app.regenerate_code();
+        select(&mut app, &buttons[2..3]);
+        shoot("inspector_moonveil", [1400.0, 900.0], app.main_panes(), &app);
+        let page = design_page::view(&app.design_page, &app.design)
+            .map(|msg| Message::ViewMessages(ViewMessage::DesignPage(msg)))
+            .boxed();
+        shoot("design_page", [900.0, 1400.0], page, &app);
+        app.design.system = design_system::DesignSystem::Iced;
+        app.regenerate_code();
 
         let view = &app.views[&app.selected_view_id];
         shoot(
