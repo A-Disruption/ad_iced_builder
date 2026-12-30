@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use crate::data_structures::properties::messages::*;
 use crate::data_structures::properties::properties::CommonProperties;
 use crate::data_structures::types::types::*;
-use crate::design_system::{self, Value};
+use crate::design_system::Design;
+use crate::design_system::resolve::{Look, Looks};
 use crate::enum_builder::TypeSystem;
 
 /// Central widget hierarchy manager - Simplified to use only IDs
@@ -21,6 +22,9 @@ pub struct WidgetHierarchy {
     /// Transient — UI editing cache.
     #[serde(skip, default)]
     pub common_properties: Option<CommonProperties>,
+    /// Transient — see [`Self::refresh_looks`].
+    #[serde(skip, default)]
+    looks: Looks,
 }
 
 impl WidgetHierarchy {
@@ -33,6 +37,7 @@ impl WidgetHierarchy {
             selected_ids,
             next_id: 1,
             common_properties: None,
+            looks: Looks::default(),
         }
     }
 
@@ -392,29 +397,6 @@ impl WidgetHierarchy {
         change: PropertyChange,
         type_system: &TypeSystem,
     ) {
-        let Some(before) = self.get_widget_by_id(id).map(design_system::own_values) else {
-            return;
-        };
-
-        self.apply_change(id, change, type_system);
-
-        let Some(widget) = self.get_widget_by_id_mut(id) else {
-            return;
-        };
-
-        for (prop, value) in design_system::own_values(widget) {
-            if before.get(&prop) != Some(&value) {
-                widget.design.overrides.insert(prop, Value::Own);
-            }
-        }
-    }
-
-    fn apply_change(
-        &mut self,
-        id: WidgetId,
-        change: PropertyChange,
-        type_system: &TypeSystem,
-    ) {
         // Special handling for scrollable direction changes
         if let PropertyChange::ScrollableDirection(new_dir) = change.clone() {
             if let Some(widget) = self.get_widget_by_id_mut(id) {
@@ -467,9 +449,28 @@ impl WidgetHierarchy {
             }
         }
 
+        let looks = std::mem::take(&mut self.looks);
         if let Some(widget) = self.get_widget_by_id_mut(id) {
-            apply_property_change(&mut widget.properties, change, type_system);
+            looks.edit(widget, |widget| {
+                apply_property_change(&mut widget.properties, change, type_system)
+            });
         }
+        self.looks = looks;
+    }
+
+    /// Works out again what every widget looks like. Called after any edit to
+    /// the tree or the design.
+    pub fn refresh_looks(&mut self, design: &Design) {
+        self.looks = Looks::resolve(&self.root, design);
+    }
+
+    pub fn looks(&self) -> &Looks {
+        &self.looks
+    }
+
+    /// What one widget looks like, once its section has had its say.
+    pub fn look(&self, widget: &Widget) -> Look {
+        self.looks.look(widget)
     }
 
     pub fn move_widget(

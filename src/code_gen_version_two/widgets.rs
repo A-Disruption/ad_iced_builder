@@ -4,6 +4,7 @@ use super::events::ViewRefInfo;
 use crate::data_structures::types::type_implementations::*;
 use crate::data_structures::properties::properties::Properties;
 use crate::data_structures::types::types::{Widget, WidgetId, WidgetType};
+use crate::design_system::Weight;
 use crate::enum_builder::TypeSystem;
 use crate::views::theme_and_stylefn_builder::{CustomThemes, ThemePaneEnum};
 use iced::widget::text::LineHeight;
@@ -247,6 +248,7 @@ pub fn generate_widget_code(
 
 fn generate_text(b: &mut CodeBuilder, widget: &Widget) {
     let props = &widget.properties;
+    let look = b.looks.look(widget);
 
     b.indent();
     b.push(&format!(
@@ -255,20 +257,39 @@ fn generate_text(b: &mut CodeBuilder, widget: &Widget) {
     ));
     b.increase_indent();
 
-    if props.text_size != 16.0 {
-        b.add_size(props.text_size);
+    if look.text_size != 16.0 {
+        b.add_size(look.text_size);
     }
 
-    if props.font != FontType::Default {
+    if look.weight != Weight::Normal {
+        let family = match props.font {
+            FontType::Monospace => "MONOSPACE",
+            FontType::Default => "DEFAULT",
+        };
+        b.dot_method(
+            "font",
+            &format!(
+                "iced::Font {{ weight: iced::font::Weight::{:?}, ..iced::Font::{family} }}",
+                look.weight
+            ),
+        );
+    } else if props.font != FontType::Default {
         b.add_font(props.font);
+    }
+
+    if let Some(style) = look.style.as_deref().and_then(resolve_text_style_fn) {
+        b.dot_method("style", style);
     }
 
     // Transparent means "no color chosen": the text takes the color of
     // whatever it sits in, as it does in the preview.
-    if props.text_color.a > 0.0 {
+    if look.text_color.a > 0.0 {
         b.dot_method(
             "color",
-            &super::helpers::format_color_with_source(props.text_color, &None),
+            &format!(
+                "iced::{}",
+                super::helpers::format_color_with_source(look.text_color, &None)
+            ),
         );
     }
 
@@ -307,6 +328,19 @@ fn generate_text(b: &mut CodeBuilder, widget: &Widget) {
     }
 
     b.decrease_indent();
+}
+
+/// One of iced's named text colors. The default one takes the color of whatever
+/// the text sits in, which is what writing nothing does.
+fn resolve_text_style_fn(style_name: &str) -> Option<&'static str> {
+    Some(match style_name {
+        "Primary" => "text::primary",
+        "Secondary" => "text::secondary",
+        "Success" => "text::success",
+        "Warning" => "text::warning",
+        "Danger" => "text::danger",
+        _ => return None,
+    })
 }
 
 /// A `Wrapping` spelled in full, so no generated file has to import it.
@@ -814,7 +848,7 @@ fn close_input_icon_row(b: &mut CodeBuilder, icon: &str, side: TextInputIconSide
     b.push("]");
     b.increase_indent();
     b.dot_method("spacing", &format!("{spacing:.1}"));
-    b.dot_method("align_y", "Alignment::Center");
+    b.dot_method("align_y", "iced::Alignment::Center");
     b.decrease_indent();
 }
 
@@ -858,6 +892,8 @@ fn generate_button(
         .clone();
     let has_custom_name = !widget.properties.widget_name.trim().is_empty();
 
+    let look = b.looks.look(widget);
+
     b.indent();
     b.push("button(");
     b.newline();
@@ -866,7 +902,13 @@ fn generate_button(
     if widget.children.is_empty() {
         // No child widget — use the text_content property
         b.indent();
-        b.push(&format!("text(\"{}\")", escape_string_literal(&widget.properties.text_content)));
+        b.push(&format!(
+            "text(\"{}\")",
+            escape_string_literal(&widget.properties.text_content)
+        ));
+        if look.text_size != 16.0 {
+            b.push(&format!(".size({})", look.text_size));
+        }
     } else {
         // Recurse into the single child element
         generate_widget_code(
@@ -928,9 +970,8 @@ fn generate_button(
         }
     };
 
-    let default_style = widget
-        .properties
-        .custom_style_name
+    let default_style = look
+        .style
         .as_deref()
         .and_then(resolve_btn_style);
     let active_style = widget
@@ -969,15 +1010,15 @@ fn generate_button(
         _ => {}
     }
 
-    if widget.properties.width != Length::Shrink {
-        b.add_width(widget.properties.width);
+    if look.width != Length::Shrink {
+        b.add_width(look.width);
     }
 
     if widget.properties.height != Length::Shrink {
         b.add_height(widget.properties.height);
     }
 
-    if widget.properties.padding
+    if look.padding
         != (Padding {
             top: 5.0,
             bottom: 5.0,
@@ -985,7 +1026,7 @@ fn generate_button(
             left: 10.0,
         })
     {
-        b.add_padding(&widget.properties.padding, widget.properties.padding_mode);
+        b.add_padding(&look.padding, look.padding_mode);
     }
 
     if widget.properties.clip {
@@ -1819,6 +1860,8 @@ fn generate_column(
     type_system: &TypeSystem,
     view_refs: &[ViewRefInfo],
 ) {
+    let look = b.looks.look(widget);
+
     b.indent();
     b.push("column![");
     b.newline();
@@ -1855,8 +1898,8 @@ fn generate_column(
     b.indent();
     b.push("]");
 
-    if widget.properties.spacing != 0.0 {
-        b.add_spacing(widget.properties.spacing);
+    if look.spacing != 0.0 {
+        b.add_spacing(look.spacing);
     }
 
     let width = bound_max(widget.properties.width, widget.properties.max_width);
@@ -1868,8 +1911,8 @@ fn generate_column(
         b.add_height(widget.properties.height);
     }
 
-    if widget.properties.align_items != Alignment::Start {
-        b.add_align_x(widget.properties.align_items);
+    if look.align_items != Alignment::Start {
+        b.add_align_x(look.align_items);
     }
 
     if widget.properties.padding != Padding::ZERO {
@@ -1891,6 +1934,8 @@ fn generate_row(
     view_refs: &[ViewRefInfo],
 ) {
     let props = &widget.properties;
+
+    let look = b.looks.look(widget);
 
     b.indent();
     b.push("row![");
@@ -1929,12 +1974,12 @@ fn generate_row(
     b.indent();
     b.push("]");
 
-    if props.spacing != 0.0 {
-        b.add_spacing(props.spacing);
+    if look.spacing != 0.0 {
+        b.add_spacing(look.spacing);
     }
 
-    if !matches!(props.align_items, Alignment::Start) {
-        b.add_align_y(props.align_items);
+    if !matches!(look.align_items, Alignment::Start) {
+        b.add_align_y(look.align_items);
     }
 
     if !matches!(props.width, Length::Shrink) {
@@ -2340,6 +2385,7 @@ fn generate_container(
     view_refs: &[ViewRefInfo],
 ) {
     let props = &widget.properties;
+    let look = b.looks.look(widget);
 
     b.indent();
     b.push("container(");
@@ -2384,7 +2430,14 @@ fn generate_container(
         ContainerSizingMode::Manual => {
             // Shrink = "use iced's fluid default" → skip emission.
             // Any other value (Fill, Fixed, FillPortion) is explicit → always emit.
-            add_bounded_size(b, props, Length::Shrink, Length::Shrink);
+            let width = bound_max(look.width, look.max_width);
+            let height = bound_max(look.height, props.max_height);
+            if width != Length::Shrink {
+                b.add_width(width);
+            }
+            if height != Length::Shrink {
+                b.add_height(height);
+            }
             if !matches!(props.align_x, ContainerAlignX::Left) {
                 b.add_align_x(props.align_x.into());
             }
@@ -2393,7 +2446,7 @@ fn generate_container(
             }
         }
         ContainerSizingMode::CenterX => {
-            b.add_center_x(bound_max(props.container_center_length, props.max_width));
+            b.add_center_x(bound_max(props.container_center_length, look.max_width));
         }
         ContainerSizingMode::CenterY => {
             b.add_center_y(bound_max(props.container_center_length, props.max_height));
@@ -2403,8 +2456,8 @@ fn generate_container(
         }
     }
 
-    if props.padding != Padding::ZERO {
-        b.add_padding(&props.padding, props.padding_mode);
+    if look.padding != Padding::ZERO {
+        b.add_padding(&look.padding, look.padding_mode);
     }
 
     if props.clip {
@@ -2420,15 +2473,20 @@ fn generate_container(
             .unwrap_or(false);
         if is_custom {
             Some(format!("styles::container::{}", style_fn_name(style)))
-        } else if ContainerStyleType::get(style).is_some() {
-            Some(format!("container::{}", to_snake_case(style)))
         } else {
-            None
+            Some(match ContainerStyleType::get(style)? {
+                // The one that takes a color rather than the theme.
+                ContainerStyleType::Background => {
+                    "|theme: &Theme| container::background(theme.palette().background.base.color)"
+                        .to_string()
+                }
+                _ => format!("container::{}", to_snake_case(style)),
+            })
         }
     };
 
-    let default_style = props
-        .custom_style_name
+    let default_style = look
+        .style
         .as_deref()
         .and_then(resolve_container_style);
     let alternate_style = props
@@ -2448,7 +2506,7 @@ fn generate_container(
         (_, Some(alternate_fn), Some(cond), true) => {
             let default_fn = default_style.as_deref().unwrap_or("container::transparent");
             b.dot_method("style", &format!(
-                "{{ let _use_alternate = {}; move |theme: &Theme| if _use_alternate {{ {}(theme) }} else {{ {}(theme) }} }}",
+                "{{ let _use_alternate = {}; move |theme: &Theme| if _use_alternate {{ ({})(theme) }} else {{ ({})(theme) }} }}",
                 cond, alternate_fn, default_fn
             ));
         }
@@ -2674,8 +2732,8 @@ fn generate_collapsible(
     }
     match props.align_x {
         ContainerAlignX::Left => {}
-        ContainerAlignX::Center => b.dot_method("title_alignment", "Alignment::Center"),
-        ContainerAlignX::Right => b.dot_method("title_alignment", "Alignment::End"),
+        ContainerAlignX::Center => b.dot_method("title_alignment", "iced::Alignment::Center"),
+        ContainerAlignX::Right => b.dot_method("title_alignment", "iced::Alignment::End"),
     }
     if !props.collapsible_header_clickable {
         b.dot_method("header_clickable", "false");

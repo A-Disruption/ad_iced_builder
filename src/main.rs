@@ -1343,6 +1343,10 @@ impl AdUiBuilder {
     fn regenerate_code(&mut self) {
         self.unsaved_changes = true;
 
+        for view in self.views.values_mut() {
+            view.hierarchy.refresh_looks(&self.design);
+        }
+
         // The node bodies pick from these, and every change that can move them
         // also regenerates.
         #[cfg(not(feature = "action_editor"))]

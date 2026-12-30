@@ -732,9 +732,6 @@ pub struct ImportTracker {
     pub uses_length: bool,
     /// Whether any length is a `Length::Fluid`, which names a `Constraint`.
     pub uses_length_constraint: bool,
-    pub uses_alignment: bool,
-    pub uses_padding: bool,
-    pub uses_color: bool,
 
 
     pub uses_mouse: bool,
@@ -755,9 +752,6 @@ impl ImportTracker {
             used_widgets: HashSet::new(),
             uses_length: false,
             uses_length_constraint: false,
-            uses_alignment: false,
-            uses_padding: false,
-            uses_color: false,
             uses_mouse: false,
             uses_mouse_interaction: false,
             uses_mouse_scroll_delta: false,
@@ -965,54 +959,15 @@ impl ImportTracker {
             self.uses_length_constraint = true;
         }
 
-        if matches!(widget.widget_type, WidgetType::Row | WidgetType::Column) {
-            if props.align_items != Alignment::Start {
-                self.uses_alignment = true;
-            }
-        }
-
-        if props.padding_mode == PaddingMode::Individual {
-            self.uses_padding = true;
-        }
-
-        if widget.widget_type == WidgetType::Container {
-            // A container's border, background and shadow reach the generated
-            // code only through a style in `styles.rs`, which carries its own
-            // imports -- the view file never spells `Border`, `Background` or
-            // `Shadow`, so claiming it does only leaves unused imports in
-            // every generated project.
-            if props.align_x != ContainerAlignX::Left || props.align_y != ContainerAlignY::Top {
-                self.uses_alignment = true;
-            }
-        }
-
-        if widget.widget_type == WidgetType::Text {
-            if props.text_color.a > 0.0 {
-                self.uses_color = true;
-            }
-            if props.font != FontType::Default {
-                self.uses_font = true;
-            }
-        }
-
-        if widget.widget_type == WidgetType::TextEditor {
-            if props.text_editor_font != FontType::Default {
-                self.uses_font = true;
-            }
-        }
+        // Alignment, padding, colors and fonts are spelled in full where they
+        // are written. A role can bring any of them in, so nothing here could
+        // tell from a widget's own properties whether a file needs the import.
 
         if widget.widget_type == WidgetType::TextInput {
-            if props.text_input_font != FontType::Default {
-                self.uses_font = true;
-            }
-            if props.text_input_alignment != ContainerAlignX::Left {
-                self.uses_alignment = true;
-            }
             if props.text_input_icon_enabled {
                 // The icon is composed into a `row` beside the field; iced
                 // master has no `text_input::Icon` to put inside its border.
                 self.uses_icon = true;
-                self.uses_alignment = true;
                 self.used_widgets.insert("row");
             }
         }
@@ -1020,7 +975,6 @@ impl ImportTracker {
         if widget.widget_type == WidgetType::ComboBox {
             if props.combobox_icon_enabled {
                 self.uses_icon = true;
-                self.uses_alignment = true;
                 self.used_widgets.insert("row");
             }
         }
@@ -1029,18 +983,6 @@ impl ImportTracker {
         // user put in the menu — so there is no widget type to key it to.
         if props.menu_item_icon_enabled {
             self.uses_icon = true;
-        }
-
-        if widget.widget_type == WidgetType::Collapsible {
-            if props.align_x != ContainerAlignX::Left {
-                self.uses_alignment = true;
-            }
-            if props.font != FontType::Default {
-                self.uses_font = true;
-            }
-            if props.padding_mode == PaddingMode::Individual {
-                self.uses_padding = true;
-            }
         }
 
         if widget.widget_type == WidgetType::Pin {
@@ -1089,15 +1031,6 @@ pub fn generate_imports(
     let mut core_imports = Vec::new();
     if tracker.uses_length {
         core_imports.push("Length");
-    }
-    if tracker.uses_alignment {
-        core_imports.push("Alignment");
-    }
-    if tracker.uses_color {
-        core_imports.push("Color");
-    }
-    if tracker.uses_padding {
-        core_imports.push("Padding");
     }
     if tracker.uses_font {
         core_imports.push("Font");

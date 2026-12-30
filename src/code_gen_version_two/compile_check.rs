@@ -16,7 +16,8 @@ use crate::action_system::flow::{AppFlow, FlowTrigger};
 use crate::data_structures::types::type_implementations::{
     ContainerAlignX, ContainerSizingMode, FontType,
 };
-use crate::data_structures::types::types::{AppView, WidgetId, WidgetType};
+use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
+use crate::design_system::{Design, DesignSystem, Prop, TypeStep, Value, Weight};
 use crate::enum_builder::TypeSystem;
 use crate::views::theme_and_stylefn_builder::{
     CustomThemes, EditingStatus, Message as StyleMessage, StatusColorField, ThemePaneEnum,
@@ -47,6 +48,7 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("gallery", gallery_project()),
         ("styled", styled_project()),
         ("flows", flows_project()),
+        ("roles_iced", roles_project(DesignSystem::Iced)),
     ]
 }
 
@@ -315,6 +317,64 @@ fn flows_project() -> Files {
     )
 }
 
+/// Every role, holding a title, a line of text, both kinds of button, a button
+/// with a label of its own, and a widget that decides something for itself.
+pub(crate) fn roles_view(design: &Design) -> AppView {
+    let mut view = AppView::with_id(uuid::Uuid::new_v4(), "Main View".to_string(), 0);
+    let root = view.hierarchy.root().id;
+    let column = add(&mut view, root, WidgetType::Column);
+
+    fn set(view: &mut AppView, id: WidgetId, edit: impl FnOnce(&mut Widget)) {
+        edit(view.hierarchy.get_widget_by_id_mut(id).expect("just added"));
+    }
+
+    for (index, role) in design.current().roles.iter().enumerate() {
+        let section = add(&mut view, column, WidgetType::Container);
+        set(&mut view, section, |widget| {
+            widget.design.role = Some(role.id.clone());
+            // Five sections share one window, so none may take all of it.
+            widget.design.overrides.insert(Prop::Height, Value::Fit);
+        });
+
+        // One of each, so `Align` is seen on both.
+        let kind = if index % 2 == 0 { WidgetType::Row } else { WidgetType::Column };
+        let inner = add(&mut view, section, kind);
+
+        let title = add(&mut view, inner, WidgetType::Text);
+        set(&mut view, title, |widget| {
+            widget.design.lead = true;
+            widget.design.overrides.insert(Prop::Weight, Value::Weight(Weight::Bold));
+            widget.properties.text_content = role.name.clone();
+        });
+        add(&mut view, inner, WidgetType::Text);
+
+        let main = add(&mut view, inner, WidgetType::Button);
+        set(&mut view, main, |widget| widget.design.lead = true);
+        add(&mut view, inner, WidgetType::Button);
+
+        let labelled = add(&mut view, inner, WidgetType::Button);
+        set(&mut view, labelled, |widget| {
+            widget.design.overrides.insert(Prop::TextSize, Value::Type(TypeStep::Title));
+            widget.design.overrides.insert(Prop::PadY, Value::Px(9.0));
+        });
+        add(&mut view, labelled, WidgetType::Text);
+    }
+
+    view.hierarchy.refresh_looks(design);
+    view
+}
+
+fn roles_project(system: DesignSystem) -> Files {
+    let design = Design { system, ..Design::default() };
+    let view = roles_view(&design);
+
+    generate(
+        BTreeMap::from([(view.id, view)]),
+        &TypeSystem::new(),
+        &CustomThemes::new(&iced::Theme::Dark),
+    )
+}
+
 /// Lays the projects out as one workspace, so iced is compiled once for all of
 /// them, and against the versions this builder's own lockfile names.
 fn write_workspace(dir: &Path, projects: &[(&str, Files)]) {
@@ -374,7 +434,7 @@ fn generated_projects_compile() {
         // No incremental state: it is the bulk of the disk space a check uses.
         .env("CARGO_INCREMENTAL", "0")
         .env("CARGO_TARGET_DIR", dir.join("target"))
-        .env("RUSTFLAGS", "-Awarnings")
+        .env("RUSTFLAGS", "-Adead_code")
         .status()
         .expect("cargo runs");
 

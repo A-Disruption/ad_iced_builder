@@ -1643,6 +1643,7 @@ fn build_container_preview<'a>(
     type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
+    let look = hierarchy.look(widget);
     let mut container = container(if widget.children.is_empty() {
         text("Empty Container").boxed()
     } else {
@@ -1657,21 +1658,23 @@ fn build_container_preview<'a>(
             type_system,
         )
     });
-    let base_style_name = props.custom_style_name.as_deref();
+    let base_style_name = look.style;
     let alternate_style_name = props.active_style_name.as_deref();
     let use_alternate_style = should_use_alternate_style(widget, current_view_id, all_views);
 
     // Apply all container properties
     container = match props.container_sizing_mode {
         ContainerSizingMode::Manual => {
-            // Match codegen: skip Shrink so iced uses its fluid (child-based) default.
-            // Shrink = "let iced decide"; Fill and Fixed are emitted explicitly.
+            // The same rules the generated code follows: a bound is part of the
+            // length, and `Shrink` leaves the size to iced.
+            let width = bound_max(look.width, look.max_width);
+            let height = bound_max(look.height, props.max_height);
             let mut c = container;
-            if !matches!(props.width, Length::Shrink) {
-                c = c.width(props.width);
+            if width != Length::Shrink {
+                c = c.width(width);
             }
-            if !matches!(props.height, Length::Shrink) {
-                c = c.height(props.height);
+            if height != Length::Shrink {
+                c = c.height(height);
             }
             if !matches!(props.align_x, ContainerAlignX::Left) {
                 c = c.align_x(props.align_x);
@@ -1681,16 +1684,16 @@ fn build_container_preview<'a>(
             }
             c
         }
-        ContainerSizingMode::CenterX => container.center_x(props.container_center_length),
-        ContainerSizingMode::CenterY => container.center_y(props.container_center_length),
+        ContainerSizingMode::CenterX => {
+            container.center_x(bound_max(props.container_center_length, look.max_width))
+        }
+        ContainerSizingMode::CenterY => {
+            container.center_y(bound_max(props.container_center_length, props.max_height))
+        }
         ContainerSizingMode::Center => container.center(props.container_center_length),
     };
 
-    container = container.padding(props.padding);
-
-    container = container
-        .width(bound_max(props.width, props.max_width))
-        .height(bound_max(props.height, props.max_height));
+    container = container.padding(look.padding);
 
     // NEW: Apply clip
     if props.clip {
@@ -1706,9 +1709,9 @@ fn build_container_preview<'a>(
 
     container = container.style(move |theme: &Theme| {
         let selected_style_name = if use_alternate_style {
-            alternate_style_name.or(base_style_name)
+            alternate_style_name.or(base_style_name.as_deref())
         } else {
-            base_style_name
+            base_style_name.as_deref()
         };
 
         if let Some(style_name) = selected_style_name {
@@ -1768,6 +1771,7 @@ fn build_row_preview<'a>(
     type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
+    let look = hierarchy.look(widget);
 
     if props.is_wrapping_row {
         // A wrapping row has to be built from a `Vec`, where a plain one is
@@ -1786,7 +1790,7 @@ fn build_row_preview<'a>(
         );
 
         let mut wrapping = row(children)
-            .spacing(props.spacing)
+            .spacing(look.spacing)
             .padding(props.padding)
             .width(props.width)
             .height(props.height)
@@ -1804,11 +1808,11 @@ fn build_row_preview<'a>(
     } else {
         // Non-wrapping rows: Use the old working pattern
         let mut content = row![]
-            .spacing(props.spacing)
+            .spacing(look.spacing)
             .padding(props.padding)
             .width(props.width)
             .height(props.height)
-            .align_y(match props.align_items {
+            .align_y(match look.align_items {
                 Alignment::Start => Vertical::Top,
                 Alignment::Center => Vertical::Center,
                 Alignment::End => Vertical::Bottom,
@@ -1851,12 +1855,13 @@ fn build_column_preview<'a>(
     type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
+    let look = hierarchy.look(widget);
     let mut content = column![]
-        .spacing(props.spacing)
+        .spacing(look.spacing)
         .padding(props.padding)
         .width(props.width)
         .height(props.height)
-        .align_x(match props.align_items {
+        .align_x(match look.align_items {
             Alignment::Start => Horizontal::Left,
             Alignment::Center => Horizontal::Center,
             Alignment::End => Horizontal::Right,
@@ -1900,11 +1905,12 @@ fn build_button_preview<'a>(
     type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
+    let look = hierarchy.look(widget);
 
     // Use child element as button content when one is present,
     // otherwise fall back to the text_content property.
     let button_content: Element<_> = if widget.children.is_empty() {
-        text(&props.text_content).boxed()
+        text(&props.text_content).size(look.text_size).boxed()
     } else {
         build_widget_preview(
             hierarchy,
@@ -1919,7 +1925,7 @@ fn build_button_preview<'a>(
     };
 
     let mut btn = button(button_content);
-    let base_style_name = props.custom_style_name.as_deref();
+    let base_style_name = look.style;
     let alternate_style_name = props.active_style_name.as_deref();
     let use_alternate_style = should_use_alternate_style(widget, current_view_id, all_views);
 
@@ -1938,9 +1944,9 @@ fn build_button_preview<'a>(
 
     btn = btn.style(move |theme: &Theme, status: button::Status| {
         let selected_style_name = if use_alternate_style {
-            alternate_style_name.or(base_style_name)
+            alternate_style_name.or(base_style_name.as_deref())
         } else {
-            base_style_name
+            base_style_name.as_deref()
         };
 
         if let Some(style_name) = selected_style_name {
@@ -1953,14 +1959,14 @@ fn build_button_preview<'a>(
     });
 
     // Apply layout properties
-    btn = btn.width(props.width);
+    btn = btn.width(look.width);
     btn = btn.height(props.height);
 
     // Apply padding
-    if props.padding_mode == PaddingMode::Uniform {
-        btn = btn.padding(props.padding.top);
+    if look.padding_mode == PaddingMode::Uniform {
+        btn = btn.padding(look.padding.top);
     } else {
-        btn = btn.padding(props.padding);
+        btn = btn.padding(look.padding);
     }
 
     // Apply clip
@@ -1972,7 +1978,7 @@ fn build_button_preview<'a>(
 }
 
 fn build_text_preview<'a>(
-    _hierarchy: &'a WidgetHierarchy,
+    hierarchy: &'a WidgetHierarchy,
     widget: &'a Widget,
     theme: &'a Theme,
     _custom_themes: &'a CustomThemes,
@@ -1982,22 +1988,32 @@ fn build_text_preview<'a>(
     _type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
+    let look = hierarchy.look(widget);
     let mut t = text(&props.text_content)
         .width(props.width)
         .height(props.height)
-        .size(props.text_size)
-        .font(match props.font {
-            FontType::Default => Font::default(),
-            FontType::Monospace => Font::MONOSPACE,
+        .size(look.text_size)
+        .font(Font {
+            weight: look.weight.into(),
+            ..match props.font {
+                FontType::Default => Font::default(),
+                FontType::Monospace => Font::MONOSPACE,
+            }
         });
 
-    let user_color = props.text_color; // Only set the color if a color has been set :D
-    t = t.style(move |_: &Theme| {
+    let user_color = look.text_color; // Only set the color if a color has been set :D
+    let style_name = look.style;
+    t = t.style(move |theme: &Theme| match style_name.as_deref() {
+        Some("Primary") => text::primary(theme),
+        Some("Secondary") => text::secondary(theme),
+        Some("Success") => text::success(theme),
+        Some("Warning") => text::warning(theme),
+        Some("Danger") => text::danger(theme),
         // Nothing chosen: take the color of whatever the text sits in.
-        text::Style {
+        _ => text::Style {
             color: (user_color.a > 0.0).then_some(user_color),
             selection: None,
-        }
+        },
     });
     t = t.line_height(props.line_height);
     t = t.wrapping(match props.wrap {

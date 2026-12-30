@@ -121,6 +121,7 @@ impl<'a> CodeGeneratorV2<'a> {
         }
 
         let mut b = CodeBuilder::new();
+        b.looks = hierarchy.looks().clone();
         widgets::generate_widget_code(
             &mut b,
             widget,
@@ -431,6 +432,7 @@ impl<'a> CodeGeneratorV2<'a> {
 
         let mut b = CodeBuilder::new();
         b.theme_code = app::theme_code(self.theme);
+        b.looks = view_entry.hierarchy.looks().clone();
         let root = view_entry.hierarchy.root();
         let names = &self.widget_names;
 
@@ -946,7 +948,7 @@ mod tests {
         // a row beside the field instead.
         assert!(!main.contains("text_input::Icon"));
         assert!(main.contains("row!["));
-        assert!(main.contains(".align_y(Alignment::Center)"));
+        assert!(main.contains(".align_y(iced::Alignment::Center)"));
 
         // Every font, rather than the single `FONT` a one-family module has.
         assert!(main.contains("icon::FONTS"));

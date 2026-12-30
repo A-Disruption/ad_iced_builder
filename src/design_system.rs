@@ -10,6 +10,7 @@
 //! what the user set by hand, and [`resolve`] decides between the two.
 
 pub mod presets;
+pub mod resolve;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -76,6 +77,18 @@ steps! {
 
 steps! {
     Weight { Light => "Light", Normal => "Normal", Medium => "Medium", Semibold => "Semibold", Bold => "Bold" }
+}
+
+impl From<Weight> for iced::font::Weight {
+    fn from(weight: Weight) -> Self {
+        match weight {
+            Weight::Light => Self::Light,
+            Weight::Normal => Self::Normal,
+            Weight::Medium => Self::Medium,
+            Weight::Semibold => Self::Semibold,
+            Weight::Bold => Self::Bold,
+        }
+    }
 }
 
 steps! {

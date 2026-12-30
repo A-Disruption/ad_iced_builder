@@ -1,6 +1,7 @@
 use crate::data_structures::types::type_implementations::{
     ContentFitChoice, FontType, MouseInteraction, PaddingMode,
 };
+use crate::design_system::resolve::Looks;
 use iced::widget::text::LineHeight;
 use iced::advanced::graphics::core::length::{Bounds, Constraint, Sizing};
 use iced::{Alignment, Length, Padding};
@@ -11,6 +12,8 @@ pub struct CodeBuilder {
     /// The project's theme, for the few widgets that take one by value. A
     /// sub-view has no `theme` method to ask.
     pub theme_code: String,
+    /// What each widget looks like once its section has had its say.
+    pub looks: Looks,
 }
 
 impl CodeBuilder {
@@ -19,6 +22,7 @@ impl CodeBuilder {
             code: String::new(),
             indent_level: 0,
             theme_code: "Theme::Dark".to_string(),
+            looks: Looks::default(),
         }
     }
 
@@ -134,14 +138,6 @@ impl CodeBuilder {
         self.dot_method("height", &format_length(length));
     }
 
-    pub fn add_max_width(&mut self, max_width: f32) {
-        self.dot_method("max_width", &format!("{:.1}", max_width));
-    }
-
-    pub fn add_max_height(&mut self, max_height: f32) {
-        self.dot_method("max_height", &format!("{:.1}", max_height));
-    }
-
     pub fn add_length(&mut self, length: Length) {
         self.dot_method("length", &format_length(length));
     }
@@ -193,7 +189,7 @@ impl CodeBuilder {
                 let ind = self.indent_str();
                 let inner = format!("{}    ", ind);
                 format!(
-                    " Padding {{\n\
+                    " iced::Padding {{\n\
                      {inner}top: {:.1}, right: {:.1},\n\
                      {inner}bottom: {:.1}, left: {:.1}\n\
                      {ind} }}",
@@ -217,8 +213,8 @@ impl CodeBuilder {
 
     pub fn add_font(&mut self, font_type: FontType) {
         let arg = match font_type {
-            FontType::Monospace => "Font::MONOSPACE",
-            _ => "Font::default()",
+            FontType::Monospace => "iced::Font::MONOSPACE",
+            _ => "iced::Font::DEFAULT",
         };
         self.dot_method("font", arg);
     }
@@ -396,9 +392,9 @@ pub fn format_length(length: Length) -> String {
 
 pub fn format_alignment(alignment: Alignment) -> String {
     match alignment {
-        Alignment::Start => "Alignment::Start".to_string(),
-        Alignment::Center => "Alignment::Center".to_string(),
-        Alignment::End => "Alignment::End".to_string(),
+        Alignment::Start => "iced::Alignment::Start".to_string(),
+        Alignment::Center => "iced::Alignment::Center".to_string(),
+        Alignment::End => "iced::Alignment::End".to_string(),
     }
 }
 
