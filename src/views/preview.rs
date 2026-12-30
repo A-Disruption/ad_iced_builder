@@ -1829,14 +1829,14 @@ fn build_pick_list_preview<'a>(
     _highlight_selected: bool,
     all_views: &'a BTreeMap<Uuid, AppView>,
     current_view_id: Option<Uuid>,
-    _type_system: &'a TypeSystem,
+    type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
     let look = hierarchy.look(widget);
     let moon = hierarchy.looks().moon();
     let mut content = pick_list(
         props.picklist_selected.clone(),
-        props.picklist_options.clone(),
+        props.picklist_options(type_system),
         ToString::to_string,
     )
     .on_select(move |selected| event(widget.id, current_view_id, "on_select", [Arg::Text(selected)]))
@@ -3542,7 +3542,7 @@ fn build_data_table_preview<'a>(
     _custom_themes: &'a CustomThemes,
     _highlight_selected: bool,
     _all_views: &'a BTreeMap<Uuid, AppView>,
-    _current_view_id: Option<Uuid>,
+    current_view_id: Option<Uuid>,
     type_system: &'a TypeSystem,
 ) -> Element<'a, Message> {
     let props = &widget.properties;
@@ -3577,7 +3577,7 @@ fn build_data_table_preview<'a>(
 
     // One owned value per cell, so nothing borrowed from a local escapes into
     // the returned element.
-    let sample: Vec<Vec<String>> = (0..SAMPLE_ROWS)
+    let sample = || (0..SAMPLE_ROWS)
         .map(|row| {
             props
                 .data_table_columns
@@ -3593,6 +3593,7 @@ fn build_data_table_preview<'a>(
                 .collect()
         })
         .collect();
+    let rows: Vec<Vec<String>> = props.live_rows.clone().unwrap_or_else(sample);
 
     let mut table = advanced_table::data_table(data_table_header(props, look.text_size))
         .spacing(props.data_table_spacing)
@@ -3620,7 +3621,19 @@ fn build_data_table_preview<'a>(
         table = table.sorting(None, |_| Message::Noop);
     }
 
-    for row in &sample {
+    if props.data_table_row_selection.is_on() {
+        let mode = match props.data_table_row_selection {
+            DataTableSelection::Multiple => advanced_table::SelectionMode::Multiple,
+            _ => advanced_table::SelectionMode::Single,
+        };
+        let id = widget.id;
+        table = table.selection(mode, &props.live_selected, move |rows| {
+            let rows = rows.into_iter().map(|row| row as i64).collect();
+            event(id, current_view_id, "on_rows_selected", [Arg::Wholes(rows)])
+        });
+    }
+
+    for row in &rows {
         table.push(row.iter().map(|cell| text(cell.clone()).size(look.text_size).boxed()));
     }
 
@@ -3761,7 +3774,7 @@ fn build_table_preview<'a>(
             // Pre-build per-column sample values so each closure can
             // capture owned data — this avoids lifetime issues with
             // local row data vs the 'a lifetime on the returned Element.
-            let sample_data: Vec<Vec<String>> = (0..3)
+            let sample = || (0..3)
                 .map(|row_idx| {
                     fields
                         .iter()
@@ -3769,6 +3782,8 @@ fn build_table_preview<'a>(
                         .collect()
                 })
                 .collect();
+            let rows: Vec<Vec<String>> = props.live_rows.clone().unwrap_or_else(sample);
+            let count = rows.len();
 
             let bold = |header: String| {
                 text(header).font(Font {
@@ -3789,7 +3804,7 @@ fn build_table_preview<'a>(
                     } else {
                         text(header_text)
                     };
-                    let col_values: Vec<String> = sample_data
+                    let col_values: Vec<String> = rows
                         .iter()
                         .map(|row| row.get(col_idx).cloned().unwrap_or_default())
                         .collect();
@@ -3799,7 +3814,7 @@ fn build_table_preview<'a>(
                 })
                 .collect();
 
-            let tbl = table(columns, 0..3_usize)
+            let tbl = table(columns, 0..count)
                 .padding_x(props.table_padding_x)
                 .padding_y(props.table_padding_y)
                 .separator_x(props.table_separator_x)

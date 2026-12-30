@@ -5,7 +5,9 @@
 //! message for all of them.
 
 use super::editor::{Message, Pin};
+use crate::data_structures::widget_hierarchy::ListOfItems;
 use super::flow::{
+    FieldSource,
     AppFlow, Change, Destination, EventRow, FieldRef, Is, Keys, Node, NodeKind, TRIGGER, Test,
     Trigger, Value,
 };
@@ -123,7 +125,7 @@ impl Choices {
             let home = crate::logic::flows::home(flow, project.main);
             let written = choices.fields.iter().filter_map(|(field, found)| {
                 let path = project.path(home, field.value.view)?;
-                Some((field.value.clone(), format!("self{path}.{}", found.rust)))
+                Some((field.value.clone(), format!("self{path}.{}", found.name)))
             });
             let written = written.collect();
             choices.written.insert(flow.id, written);
@@ -162,6 +164,23 @@ impl Choices {
                 self.add_field(project, field, view, deep - 1);
             }
         }
+    }
+
+    /// The lists of structs a view keeps.
+    pub fn lists(&self, view: Uuid) -> Vec<ListOfItems> {
+        let own = self.fields.iter().filter(|(field, _)| {
+            field.value.view == view && matches!(field.value.source, FieldSource::Own(_))
+        });
+        own.filter_map(|(_, found)| match found.ty.as_ref()? {
+            FieldType::Vec(inner) => match **inner {
+                FieldType::CustomStruct(item) => {
+                    Some(ListOfItems { code: format!("self.{}", found.name), item })
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
     }
 
     fn type_of(&self, field: &FieldRef) -> Option<&FieldType> {

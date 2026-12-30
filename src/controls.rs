@@ -742,7 +742,7 @@ pub fn text_controls<'a>(
         section(
             "Text",
             field_grid(vec![
-                text_field("Content", "Content", &props.text_content, move |v| {
+                text_field("Content", "Total: {self.total}", &props.text_content, move |v| {
                     Message::PropertyChanged(widget_id, PropertyChange::TextContent(v))
                 }),
                 if own(Prop::TextSize) {
@@ -1475,6 +1475,9 @@ pub fn radio_controls<'a>(
     content
 }
 
+/// What a pick list says when its options are typed in.
+const OWN_OPTIONS: &str = "A list of its own";
+
 pub fn picklist_controls<'a>(
     h: &'a WidgetHierarchy,
     widget_id: WidgetId,
@@ -1544,7 +1547,7 @@ pub fn picklist_controls<'a>(
                     "Default selection",
                     pick_list(
                         props.picklist_selected.clone(),
-                        props.picklist_options.clone(),
+                        props.picklist_options(type_system),
                         ToString::to_string,
                     )
                     .on_select(move |selection| Message::PropertyChanged(
@@ -1555,7 +1558,21 @@ pub fn picklist_controls<'a>(
                 ),
             ]),
         ),
-        column![
+        pick_field(
+            "Options from",
+            props
+                .referenced_enum
+                .and_then(|id| type_system.get_enum(id))
+                .map_or(OWN_OPTIONS.to_string(), |def| def.name.clone()),
+            std::iter::once(OWN_OPTIONS.to_string())
+                .chain(type_system.enum_names())
+                .collect::<Vec<_>>(),
+            move |name| {
+                let id = type_system.get_enum_by_name(&name).map(|def| def.id);
+                Message::PropertyChanged(widget_id, PropertyChange::PickListEnum(id))
+            },
+        ),
+        if props.referenced_enum.is_some() { nothing() } else { column![
             text("Options").size(SECTION_SIZE),
             rule::horizontal(1),
             column(
@@ -1615,7 +1632,8 @@ pub fn picklist_controls<'a>(
                 .style(button::success)
                 .padding(Padding::new(5.0)),
         ]
-        .spacing(SECTION_SPACING),
+        .spacing(SECTION_SPACING)
+        .boxed() },
         column![
             text("Events").size(SECTION_SIZE),
             rule::horizontal(1),
@@ -4405,6 +4423,30 @@ pub fn pin_controls<'a>(
 }
 
 
+/// Which list of the view's state a table shows. Nothing if there is none to
+/// choose.
+fn rows_field<'a>(h: &'a WidgetHierarchy, widget: &Widget) -> Element<'a, Message> {
+    let id = widget.id;
+    let code = widget.properties.rows_from.clone();
+    if h.lists.is_empty() && code.is_empty() {
+        return text("To show rows from your state, add a list of a struct to it on the Schema page.")
+            .size(LABEL_SIZE)
+            .style(text::secondary)
+            .boxed();
+    }
+    let selected = h.lists.iter().find(|list| list.code == code).cloned();
+    let gone = format!("{code} (gone)");
+    field(
+        "Rows",
+        pick_list(selected, &h.lists[..], ToString::to_string)
+            .on_select(move |list| {
+                Message::PropertyChanged(id, PropertyChange::RowsFrom(list.code, list.item))
+            })
+            .placeholder(if code.is_empty() { "A list of its own".to_string() } else { gone })
+            .width(Length::Fill),
+    )
+}
+
 /// The `advanced-table` data grid.
 ///
 /// Distinct from [`table_controls`], which is iced's own `table`: a static
@@ -4456,7 +4498,7 @@ pub fn data_table_controls<'a>(
 
     let mut sections = vec![
         text("Data Table Properties").size(TITLE_SIZE).boxed(),
-        section("Data Source", source),
+        section("Data Source", column![rows_field(h, widget), source].spacing(FIELD_SPACING)),
     ];
 
     // Everything below is per-column, so there is nothing to show until the
@@ -5001,6 +5043,7 @@ pub fn table_controls<'a>(
         column![
             text("Data Source (Struct)").size(SECTION_SIZE),
             rule::horizontal(1),
+            rows_field(h, w),
             if struct_names.is_empty() {
                 column![
                     text("No structs defined yet")

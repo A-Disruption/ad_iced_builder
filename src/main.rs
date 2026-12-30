@@ -1366,6 +1366,8 @@ impl AdUiBuilder {
             self.flow_choices = action_system::node_body::Choices::gather(&project, &self.flows);
         }
         let widget_state = generator.widget_state();
+        let lists: Vec<_> =
+            self.views.keys().map(|view| (*view, self.flow_choices.lists(*view))).collect();
         self.generated_files = generator.generate_project_structure(&self.custom_styles);
         self.schema_page.refresh(
             &self.type_system,
@@ -1373,6 +1375,11 @@ impl AdUiBuilder {
             &widget_state,
             &mut self.schema_layout,
         );
+        for (view, lists) in lists {
+            if let Some(view) = self.views.get_mut(&view) {
+                view.hierarchy.lists = lists;
+            }
+        }
         self.update_code_view_content();
         self.update_widget_preview_content();
 

@@ -268,6 +268,30 @@ impl<'a> Project<'a> {
         Some(found)
     }
 
+    /// Rust that shows what a piece of Rust in a view comes to. A field is
+    /// written the way a table would, so that an optional one works, too.
+    pub fn text_of(&self, view: Uuid, code: &str) -> String {
+        match self.type_in(view, code) {
+            Some(ty) => ty.text_expr(code),
+            None => format!("({code}).to_string()"),
+        }
+    }
+
+    /// The type of a field, given Rust that is nothing but the way to it.
+    pub fn type_in(&self, view: Uuid, code: &str) -> Option<FieldType> {
+        let mut steps = code.strip_prefix("self.")?.split('.');
+        let first = steps.next()?;
+        let mut ty = self.state(view).iter().find(|state| state.field.name == first)?.ty.clone()?;
+        for step in steps {
+            let FieldType::CustomStruct(id) = ty else {
+                return None;
+            };
+            let fields = &self.types.get_struct(id)?.fields;
+            ty = fields.iter().find(|field| field.name == step)?.field_type.clone();
+        }
+        Some(ty)
+    }
+
     /// How a view gets to one inside it, as in `.side.menu`. Nothing if it is
     /// somewhere else.
     pub fn path(&self, from: Uuid, to: Uuid) -> Option<String> {

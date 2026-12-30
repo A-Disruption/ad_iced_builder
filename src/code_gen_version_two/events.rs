@@ -22,6 +22,18 @@ impl<'c> ViewCode<'c> {
         self.view.hierarchy.root()
     }
 
+    /// Rust for each value the view's texts have in them.
+    pub fn shown(&self) -> HashMap<String, String> {
+        let mut all = HashMap::new();
+        crate::schema::each_widget(self.root(), &mut |widget| {
+            for code in parts::values_in(widget) {
+                let text = self.project.text_of(self.view.id, &code);
+                all.insert(code, text);
+            }
+        });
+        all
+    }
+
     pub fn names(&self) -> &'c HashMap<WidgetId, String> {
         &self.project.names[&self.view.id]
     }
@@ -835,11 +847,13 @@ fn flow_lines(event: &WidgetEvent, calls: &str, path: &str) -> Vec<String> {
     let taken = event
         .carries
         .iter()
-        .filter(|carried| carried.from != carried.name && parts::mentions(calls, carried.name))
+        .filter(|carried| !carried.maybe && carried.from != carried.name)
+        .filter(|carried| parts::mentions(calls, carried.name))
         .map(|carried| {
             let from = crate::logic::flows::in_view(&carried.from, path);
             format!("let {} = {from};", carried.name)
         });
+    let calls = where_there_is_one(event, calls, path);
     let lines = taken.chain(calls.lines().map(str::to_string));
     match &event.guard {
         Some(guard) => std::iter::once(format!("if {guard} {{"))
@@ -861,6 +875,10 @@ pub fn stored(store: &[String], event: &WidgetEvent, calls: &str) -> Vec<String>
             .filter(|carried| parts::mentions(calls, carried.name))
             .fold(statement.clone(), |statement, carried| {
                 let (name, end) = (carried.name, format!("= {};", carried.name));
+                if carried.ty.contains("BTreeSet<") {
+                    // The preview's sets cannot be cloned.
+                    return statement.replace(&end, &format!("= {name}.iter().copied().collect();"));
+                }
                 let wrapped = format!("Some({name})");
                 statement
                     .replace(&end, &format!("= {name}.clone();"))
@@ -870,9 +888,28 @@ pub fn stored(store: &[String], event: &WidgetEvent, calls: &str) -> Vec<String>
     store.iter().map(kept).collect()
 }
 
+/// Has each call that uses something there may be none of wait for it. `path`
+/// is where the widget's view is.
+pub fn where_there_is_one(event: &WidgetEvent, calls: &str, path: &str) -> String {
+    let wait = |call: &str| {
+        event
+            .carries
+            .iter()
+            .filter(|carried| carried.maybe && parts::mentions(call, carried.name))
+            .fold(call.to_string(), |call, carried| {
+                let from = match path.strip_prefix("run.") {
+                    Some(_) => carried.from.replace("self.", &format!("{path}.")),
+                    None => crate::logic::flows::in_view(&carried.from, path),
+                };
+                format!("if let Some({}) = {from} {{\n{call}\n}}", carried.name)
+            })
+    };
+    calls.lines().map(wait).collect::<Vec<_>>().join("\n")
+}
+
 /// Writes the arm of one event: what it stores, then what the flows do.
 fn write_arm(b: &mut CodeBuilder, event: &WidgetEvent, calls: &str) {
-    let mut lines = stored(&event.store, event, calls);
+    let mut lines = stored(&event.store, event, &where_there_is_one(event, calls, ""));
     if calls.is_empty() {
         // Nothing asks whether the text changed.
         lines.retain(|line| {

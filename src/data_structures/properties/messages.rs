@@ -254,6 +254,10 @@ pub enum PropertyChange {
     PickListSelected(Option<String>),
     PickListPlaceholder(String),
     PickListOptions(Vec<String>),
+    /// The enum its options are.
+    PickListEnum(Option<Uuid>),
+    /// Rust for the list a table shows, and the struct that is in it.
+    RowsFrom(String, Uuid),
 
     // Rule properties
     Orientation(Orientation),
@@ -1084,6 +1088,16 @@ pub fn apply_property_change(
         PropertyChange::PickListSelected(value) => properties.picklist_selected = value,
         PropertyChange::PickListPlaceholder(value) => properties.picklist_placeholder = value,
         PropertyChange::PickListOptions(value) => properties.picklist_options = value,
+        PropertyChange::PickListEnum(id) => {
+            properties.referenced_enum = id;
+            properties.picklist_selected = None;
+        }
+        PropertyChange::RowsFrom(code, item) => {
+            let columns = PropertyChange::DataTableStruct(Some(item));
+            apply_property_change(properties, columns, type_system);
+            properties.table_referenced_struct = Some(item);
+            properties.rows_from = code;
+        }
 
         // Rule properties
         PropertyChange::RuleThickness(v) => properties.rule_thickness = v,
@@ -1184,7 +1198,10 @@ pub fn apply_property_change(
         }
         PropertyChange::QRCodeCellSize(v) => properties.qrcode_cell_size = v,
 
-        PropertyChange::TableReferencedStruct(v) => properties.table_referenced_struct = v,
+        PropertyChange::TableReferencedStruct(v) => {
+            properties.table_referenced_struct = v;
+            properties.rows_from.clear();
+        }
         PropertyChange::TablePaddingX(v) => properties.table_padding_x = v,
         PropertyChange::TablePaddingY(v) => properties.table_padding_y = v,
         PropertyChange::TableSeparatorX(v) => properties.table_separator_x = v,
@@ -1193,6 +1210,7 @@ pub fn apply_property_change(
 
         PropertyChange::DataTableStruct(v) => {
             properties.data_table_referenced_struct = v;
+            properties.rows_from.clear();
 
             // The struct's fields *are* the columns, so picking one rebuilds
             // the list. Columns for a field that is still there keep their

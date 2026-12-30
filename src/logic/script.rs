@@ -187,7 +187,7 @@ impl CodeGeneratorV2<'_> {
 
         let mut all = Vec::new();
         let mut reported: Vec<(EventKey, WidgetEvent)> = Vec::new();
-        let mut shown: BTreeMap<Uuid, BTreeSet<String>> = BTreeMap::new();
+        let mut shown: BTreeMap<Uuid, Vec<parts::Shown>> = BTreeMap::new();
         for (index, view) in project.views.values().enumerate() {
             crate::schema::each_widget(view.hierarchy.root(), &mut |widget: &Widget| {
                 reported.extend(
@@ -196,8 +196,13 @@ impl CodeGeneratorV2<'_> {
                         .map(|event| ((view.id, widget.id, event.name), event)),
                 );
                 if let Some(condition) = condition(widget) {
-                    shown.entry(view.id).or_default().insert(condition);
+                    shown.entry(view.id).or_default().push(parts::Shown {
+                        key: condition.clone(),
+                        text: format!("({condition}).to_string()"),
+                        code: condition,
+                    });
                 }
+                shown.entry(view.id).or_default().extend(parts::shown(widget, &project, view.id));
             });
 
             all.push(View {
@@ -500,7 +505,7 @@ fn starting_over(field: &Field, types: &TypeSystem) -> String {
 fn write_reads(
     out: &mut Writer,
     view: &View,
-    shown: &BTreeSet<String>,
+    shown: &[parts::Shown],
     without: &BTreeSet<Origin>,
     reads: &mut Vec<Read>,
     notes: &mut Vec<(Origin, String)>,
@@ -518,13 +523,16 @@ fn write_reads(
         let (key, ty) = ("current_view".to_string(), Some("View".to_string()));
         reads.push(Read { view: view.id, key, ty });
     }
-    for code in shown {
+    for (index, parts::Shown { key, code, text }) in shown.iter().enumerate() {
+        if shown[..index].iter().any(|other| other.key == *key) {
+            continue;
+        }
         let origin = Origin::Shown { view: view.id, code: code.clone() };
         if let Err(why) = check::formula(code) {
             notes.push((origin, why));
         } else if !without.contains(&origin) {
-            body.push_from(Some(origin), &format!("({code}).to_string(),"));
-            reads.push(Read { view: view.id, key: code.clone(), ty: None });
+            body.push_from(Some(origin), &format!("{text},"));
+            reads.push(Read { view: view.id, key: key.clone(), ty: None });
         }
     }
 
@@ -551,7 +559,7 @@ fn write_event(
 ) -> bool {
     let mut params = Vec::new();
     let mut values = Vec::new();
-    for carried in &event.carries {
+    for carried in event.carries.iter().filter(|carried| !carried.maybe) {
         let Some((ty, value)) = way_in(&carried.ty, carried.name, types) else {
             return false;
         };
@@ -562,6 +570,7 @@ fn write_event(
     // The types are named the way the project names them.
     out.push("use crate::types::*;");
     out.push(&values.join("\n"));
+    let calls = &events::where_there_is_one(event, calls, path);
     for statement in events::stored(&event.store_plain, event, calls) {
         out.push(&statement.replace("self.", &format!("{path}.")));
     }

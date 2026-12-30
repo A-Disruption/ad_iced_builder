@@ -9,6 +9,7 @@ pub fn generate_view_method(
     custom_styles: &CustomThemes,
     native_frame_title: Option<&str>,
 ) {
+    b.shown = code.shown();
     let on_moonveil = b.looks.moon().is_some();
     // `Element` on its own is iced's, for the widgets that are drawn in it.
     let element = if on_moonveil { "moonveil::Element" } else { "Element" };

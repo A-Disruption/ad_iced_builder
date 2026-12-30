@@ -9,6 +9,21 @@ use crate::design_system::{Design, Prop};
 use crate::design_system::resolve::{Look, Looks};
 use crate::enum_builder::TypeSystem;
 
+/// A list of structs in a view's state, for a table to show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListOfItems {
+    /// Rust for it, as in `self.orders`.
+    pub code: String,
+    /// The struct that is in it.
+    pub item: uuid::Uuid,
+}
+
+impl std::fmt::Display for ListOfItems {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.code.trim_start_matches("self."))
+    }
+}
+
 /// Central widget hierarchy manager - Simplified to use only IDs
 #[derive(Serialize, Deserialize)]
 pub struct WidgetHierarchy {
@@ -25,6 +40,9 @@ pub struct WidgetHierarchy {
     /// Transient — see [`Self::refresh_looks`].
     #[serde(skip, default)]
     looks: Looks,
+    /// The lists in the view's state that a table can show. Transient too.
+    #[serde(skip)]
+    pub lists: Vec<ListOfItems>,
 }
 
 impl WidgetHierarchy {
@@ -38,6 +56,7 @@ impl WidgetHierarchy {
             next_id: 1,
             common_properties: None,
             looks: Looks::default(),
+            lists: Vec::new(),
         }
     }
 

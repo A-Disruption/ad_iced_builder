@@ -62,6 +62,7 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("roles_moonveil", roles_project(DesignSystem::Moonveil)),
         ("hosted_moonveil", hosted_project()),
         ("actions", actions_app().files()),
+        ("shown", shown_app().files()),
         ("order_pages", order_pages(DesignSystem::Iced, true).files()),
         ("fields_iced", order_pages(DesignSystem::Iced, false).files()),
         ("fields_moonveil", order_pages(DesignSystem::Moonveil, false).files()),
@@ -669,7 +670,8 @@ struct Compared {
     /// Buttons pressed one after the other, with a picture after each and a
     /// look at the state. With none there is one picture, of how the
     /// application starts. `Name<x` types an x into the field that says Name,
-    /// and `!Tick` is what the flow Tick waits for.
+    /// `!Tick` is what the flow Tick waits for, and `List>One`
+    /// presses the second of them while what the first opened is there.
     presses: Vec<String>,
 }
 
@@ -853,7 +855,9 @@ fn draw_preview(app: &Compared, path: &Path) -> Vec<Vec<String>> {
                             simulator.typewrite(typed);
                         }
                         None => {
-                            simulator.click(press.as_str()).expect("it is there");
+                            for press in press.split('>') {
+                                simulator.click(press).expect("it is there");
+                            }
                         }
                     }
                 }
@@ -964,7 +968,9 @@ fn looks_like_the_preview() {{
                             simulator.typewrite(typed);
                         }}
                         None => {{
-                            simulator.click(press).unwrap();
+                            for press in press.split('>') {{
+                                simulator.click(press).unwrap();
+                            }}
                         }}
                     }}
                     simulator.into_messages().collect()
@@ -1000,6 +1006,135 @@ fn looks_like_the_preview() {{
         text + "\n[dev-dependencies]\niced_test = \"0.15.0-dev\"\n",
     )
     .unwrap();
+}
+
+/// Widgets that show what is in the state: texts, tables and a pick list.
+fn shown_app() -> Compared {
+    use crate::data_structures::properties::messages::{PropertyChange, apply_property_change};
+
+    let (types, order, status) = order_types();
+    let FieldType::CustomStruct(order_id) = order else { unreachable!() };
+    let FieldType::CustomEnum(status_id) = status else { unreachable!() };
+    let FieldType::Vec(item) = &types.get_struct(order_id).unwrap().fields.last().unwrap().field_type
+    else {
+        unreachable!()
+    };
+    let FieldType::CustomStruct(item_id) = **item else { unreachable!() };
+
+    let mut view = AppView::with_id(uuid::Uuid::new_v4(), "Main View".to_string(), 0);
+    view.is_main = true;
+    let main = view.id;
+    let mut own = Vec::new();
+    for (name, ty, initial) in [
+        (
+            "orders",
+            FieldType::Vec(Box::new(order.clone())),
+            "vec![Order { customer: \"Ann\".to_string(), total: rust_decimal::Decimal::new(1250, 2), \
+             items: vec![Item { name: \"Pen \\\"x\\\"\".to_string(), ..Item::new() }], ..Order::new() }, \
+             Order { customer: \"Bob\".to_string(), due: Some(chrono::NaiveDate::default()), \
+             status: Status::all().remove(1), ..Order::new() }]",
+        ),
+        ("draft", order, ""),
+        ("state", status, ""),
+        ("at", FieldType::Option(Box::new(FieldType::Usize)), ""),
+    ] {
+        let mut field = CustomStateField::new(name.to_string());
+        field.field_type = ty;
+        if !initial.is_empty() {
+            field.default_expr = initial.to_string();
+        }
+        let source = FieldSource::Own(field.id);
+        own.push(FieldRef { view: main, source, path: Vec::new() });
+        view.custom_state.push(field);
+    }
+
+    let root = view.hierarchy.root().id;
+    let column = add(&mut view, root, WidgetType::Column);
+    let mut widget = |kind, set: &dyn Fn(&mut Widget)| {
+        let id = add(&mut view, column, kind);
+        set(view.hierarchy.get_widget_by_id_mut(id).unwrap());
+        id
+    };
+    for content in [
+        "{self.orders.len()} orders, {{total}} {self.orders.iter().fold(rust_decimal::Decimal::ZERO, \
+         |sum, order| sum + order.total)}",
+        "{self.draft.customer}",
+        "\"{self.draft.due}\" {self.state} {self.draft.items} {if self.at.is_some() { \"{on}\" } else { \"off\" }}",
+    ] {
+        widget(WidgetType::Text, &|widget| widget.properties.text_content = content.to_string());
+    }
+    widget(WidgetType::Button, &|widget| {
+        widget.properties.text_content = "Forget {self.draft.customer}".to_string();
+        widget.properties.widget_name = "forget".to_string();
+    });
+    let bind = |widget: &mut Widget, code: &str, item| {
+        let change = PropertyChange::RowsFrom(code.to_string(), item);
+        apply_property_change(&mut widget.properties, change, &types);
+    };
+    let grid = widget(WidgetType::DataTable, &|widget| {
+        bind(widget, "self.orders", order_id);
+        widget.properties.data_table_row_selection = DataTableSelection::Single;
+        widget.properties.height = Length::Fixed(220.0);
+        // The menu below has to be the only place that says Paid.
+        widget.properties.data_table_columns.retain(|column| column.field != "status");
+    });
+    widget(WidgetType::Table, &|widget| bind(widget, "self.draft.items", item_id));
+    let list = widget(WidgetType::PickList, &|widget| {
+        let change = PropertyChange::PickListEnum(Some(status_id));
+        apply_property_change(&mut widget.properties, change, &types);
+        widget.properties.picklist_placeholder = "Choose".to_string();
+    });
+    let forget = view.hierarchy.root().children[0]
+        .children
+        .iter()
+        .find(|widget| widget.widget_type == WidgetType::Button)
+        .unwrap()
+        .id;
+
+    let flow = |name: &str, widget, event: &str, changes: Vec<(usize, From)>| {
+        let row = EventRow { widget: Some((main, widget)), event: event.to_string() };
+        let mut flow = AppFlow::new(name, Trigger::Events(vec![row]));
+        let changes = changes
+            .into_iter()
+            .map(|(at, value)| Change { field: Some(own[at].clone()), value })
+            .collect();
+        flow.then(TRIGGER, 0, NodeKind::Set(changes));
+        flow
+    };
+    let event = |name: &str| From::Event(name.to_string());
+    let flows = vec![
+        flow("Chosen", grid, "on_rows_selected", vec![(1, event("row")), (3, event("index"))]),
+        flow("Stated", list, "on_select", vec![(2, event("selected"))]),
+        flow(
+            "Forgotten",
+            forget,
+            "on_press",
+            vec![(1, From::Formula("Order::new()".into())), (3, From::Formula("None".into()))],
+        ),
+    ];
+
+    let design = Design::default();
+    view.hierarchy.refresh_looks(&design);
+    Compared {
+        design,
+        views: BTreeMap::from([(main, view)]),
+        main,
+        flows,
+        types,
+        size: [1100.0, 900.0],
+        presses: ["Bob", "Choose>Paid", "Ann", "Forget Ann"].map(String::from).to_vec(),
+    }
+}
+
+#[test]
+fn widgets_show_the_state_in_the_preview() {
+    let app = shown_app();
+    let states = draw_preview(&app, &build_dir().join("pictures/shown"));
+    let has = |at: usize, line: &str| states[at].iter().any(|other| other.contains(line));
+    assert!(has(0, "draft = Order") && has(0, "customer: \"Bob\"") && has(0, "at = Some(1)"));
+    assert!(has(1, "pick_list_selected = Some(Paid") && has(1, "state = Paid"), "{states:?}");
+    assert!(has(2, "customer: \"Ann\"") && has(2, "at = Some(0)"));
+    assert!(has(3, "at = None"));
 }
 
 /// The project with every kind of node, for a picture of its flows.
@@ -1475,7 +1610,7 @@ fn generated_projects_compile() {
     took("projects written");
     let pictures = dir.join("pictures");
     let _ = std::fs::remove_dir_all(&pictures);
-    let compared: [(&str, fn() -> Compared); 7] = [
+    let compared: [(&str, fn() -> Compared); 8] = [
         ("roles_iced", || roles_app(DesignSystem::Iced)),
         ("roles_moonveil", || roles_app(DesignSystem::Moonveil)),
         ("fields_iced", || order_pages(DesignSystem::Iced, false)),
@@ -1483,6 +1618,7 @@ fn generated_projects_compile() {
         ("templates_iced", || templates_app(DesignSystem::Iced)),
         ("templates_moonveil", || templates_app(DesignSystem::Moonveil)),
         ("actions", actions_app),
+        ("shown", shown_app),
     ];
     std::thread::scope(|scope| {
         for (name, app) in compared {

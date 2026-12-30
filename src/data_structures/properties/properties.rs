@@ -551,6 +551,15 @@ pub struct Properties {
     pub themer_theme: Option<Theme>,
 
     // Table properties
+    /// Rust for the list a table or data table shows, such as `self.orders`.
+    /// With none it has a list of its own.
+    #[serde(default)]
+    pub rows_from: String,
+    /// What the preview shows in it, if anything.
+    #[serde(skip)]
+    pub live_rows: Option<Vec<Vec<String>>>,
+    #[serde(skip)]
+    pub live_selected: std::collections::BTreeSet<usize>,
     pub table_referenced_struct: Option<Uuid>,
     pub table_padding_x: f32,
     pub table_padding_y: f32,
@@ -1106,6 +1115,9 @@ impl Default for Properties {
             themer_theme: None,
 
             // Table defaults
+            rows_from: String::new(),
+            live_rows: None,
+            live_selected: Default::default(),
             table_referenced_struct: None,
             table_padding_x: 10.0,
             table_padding_y: 5.0,
@@ -1185,6 +1197,13 @@ impl Default for Properties {
 }
 
 impl Properties {
+    /// What a pick list offers: the variants of its enum, or a list of its own.
+    pub fn picklist_options(&self, types: &crate::enum_builder::TypeSystem) -> Vec<String> {
+        match self.referenced_enum.and_then(|id| types.get_enum(id)) {
+            Some(def) => def.variants.iter().map(|variant| variant.name.clone()).collect(),
+            None => self.picklist_options.clone(),
+        }
+    }
 
     // ── DataTable columns ────────────────────────────────────────────────────
     // A group has to cover an unbroken run of columns: a group whose columns

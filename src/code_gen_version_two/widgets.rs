@@ -224,7 +224,7 @@ fn generate_bare_widget_code(
             type_system,
             view_refs,
         ),
-        WidgetType::PickList => generate_picklist(b, widget, names, custom_styles, use_self),
+        WidgetType::PickList => generate_picklist(b, widget, type_system, names, custom_styles, use_self),
         WidgetType::Pin => generate_pin(
             b,
             widget,
@@ -309,15 +309,53 @@ fn generate_bare_widget_code(
     }
 }
 
+/// What `text` is given for a widget's content: the text itself, or one with
+/// values from the state in it.
+fn text_argument(b: &CodeBuilder, content: &str) -> String {
+    use crate::logic::parts::{Piece, pieces};
+
+    let pieces = pieces(content);
+    let known = |piece: &Piece| match piece {
+        Piece::Value(code) => b.shown.get(code),
+        Piece::Text(_) => None,
+    };
+    match &pieces[..] {
+        [value] if known(value).is_some() => return known(value).cloned().unwrap_or_default(),
+        _ if !pieces.iter().any(|piece| known(piece).is_some()) => {
+            // Doubled braces stand for one, with or without values around.
+            let text: String = pieces
+                .iter()
+                .map(|piece| match piece {
+                    Piece::Text(text) => text.clone(),
+                    Piece::Value(code) => format!("{{{code}}}"),
+                })
+                .collect();
+            return format!("\"{}\"", escape_string_literal(&text));
+        }
+        _ => {}
+    }
+    let mut values = Vec::new();
+    let text: String = pieces
+        .iter()
+        .map(|piece| match (piece, known(piece)) {
+            (_, Some(value)) => {
+                values.push(value.as_str());
+                "{}".to_string()
+            }
+            (Piece::Text(text) | Piece::Value(text), None) => {
+                escape_string_literal(text).replace('{', "{{").replace('}', "}}")
+            }
+        })
+        .collect();
+    format!("format!(\"{text}\", {})", values.join(", "))
+}
+
 fn generate_text(b: &mut CodeBuilder, widget: &Widget) {
     let props = &widget.properties;
     let look = b.looks.look(widget);
 
     b.indent();
-    b.push(&format!(
-        "text(\"{}\")",
-        escape_string_literal(&props.text_content)
-    ));
+    b.push(&format!("text({})", text_argument(b, &props.text_content)));
     b.increase_indent();
 
     if look.text_size != 16.0 {
@@ -985,10 +1023,7 @@ fn generate_button(
     if widget.children.is_empty() {
         // No child widget — use the text_content property
         b.indent();
-        b.push(&format!(
-            "text(\"{}\")",
-            escape_string_literal(&widget.properties.text_content)
-        ));
+        b.push(&format!("text({})", text_argument(b, &widget.properties.text_content)));
         if look.text_size != 16.0 {
             b.push(&format!(".size({})", look.text_size));
         }
@@ -1531,6 +1566,7 @@ fn generate_radio(
 fn generate_picklist(
     b: &mut CodeBuilder,
     widget: &Widget,
+    type_system: &TypeSystem,
     names: &HashMap<WidgetId, String>,
     custom_styles: &CustomThemes,
     use_self: bool,
@@ -1560,14 +1596,19 @@ fn generate_picklist(
 
     // Options
     b.indent();
-    b.push("vec![");
-    for (i, option) in props.picklist_options.iter().enumerate() {
-        b.push(&format!("\"{}\".to_string()", escape_string_literal(option)));
-        if i < props.picklist_options.len() - 1 {
-            b.push(", ");
+    let def = props.referenced_enum.and_then(|id| type_system.get_enum(id)).filter(|_| use_self);
+    if let Some(def) = def {
+        b.push(&format!("{}::all(),", def.name));
+    } else {
+        b.push("vec![");
+        for (i, option) in props.picklist_options.iter().enumerate() {
+            b.push(&format!("\"{}\".to_string()", escape_string_literal(option)));
+            if i < props.picklist_options.len() - 1 {
+                b.push(", ");
+            }
         }
+        b.push("],");
     }
-    b.push("],");
     b.newline();
 
     b.line("ToString::to_string,");
@@ -3010,8 +3051,8 @@ fn generate_overlay_child(
             };
 
             b.indent();
-            let label = escape_string_literal(label);
-            b.push(&format!("iced::widget::button(iced::widget::text(\"{label}\"))"));
+            let label = text_argument(b, label);
+            b.push(&format!("iced::widget::button(iced::widget::text({label}))"));
 
             if !matches!(props.width, Length::Fit) {
                 b.push(&format!(".width({})", format_length(props.width)));
@@ -4312,7 +4353,12 @@ fn generate_table(
 
     b.indent();
     if let Some(sdef) = struct_def {
-        // Build column vec inline
+        // The size is that of the space it is in, which may be more than it
+        // needs.
+        b.push("container(");
+        b.newline();
+        b.increase_indent();
+        b.indent();
         b.push("table(");
         b.newline();
         b.increase_indent();
@@ -4350,7 +4396,7 @@ fn generate_table(
         // Rows
         b.indent();
         if use_self {
-            b.push(&format!("&self.{}_rows,", to_snake_case(&name)));
+            b.push(&format!("&{},", crate::logic::parts::rows(widget, &to_snake_case(&name))));
         } else {
             b.push("&rows,");
         }
@@ -4372,6 +4418,21 @@ fn generate_table(
         }
         if props.table_separator_y != 1.0 {
             b.dot_method("separator_y", &format!("{:.1}", props.table_separator_y));
+        }
+        if props.width != Length::Fit {
+            b.add_width(props.width);
+        }
+        b.decrease_indent();
+        b.newline();
+        b.decrease_indent();
+        b.indent();
+        b.push(")");
+        b.increase_indent();
+        if props.width != Length::Fit {
+            b.add_width(props.width);
+        }
+        if props.height != Length::Fit {
+            b.add_height(props.height);
         }
         b.decrease_indent();
     } else {
@@ -4433,7 +4494,7 @@ fn generate_data_table(
     let reorderable = use_self && props.data_table_reorderable;
 
     let rows = if use_self {
-        format!("&self.{field}_rows")
+        format!("&{}", crate::logic::parts::rows(widget, &field))
     } else {
         "&rows".to_string()
     };

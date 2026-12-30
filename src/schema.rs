@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::action_system::CustomStateField;
 use crate::action_system::flow::AppFlow;
 use crate::logic::flows::{formulas_mut, home, renamed_field, with_names};
-use crate::logic::parts::mentions;
+use crate::logic::parts::{self, mentions};
 use crate::data_structures::types::types::{AppView, Widget, WidgetId};
 use crate::enum_builder::{self, FieldDef, FieldOwner, FieldType, TypeId, TypeSystem};
 
@@ -215,6 +215,12 @@ impl Names {
                             }
                         }
                     }
+                }
+                props.rows_from = renamed.in_code(&props.rows_from, view_id);
+                if !parts::pieces(&props.text_content).iter().all(|p| matches!(p, parts::Piece::Text(_)))
+                {
+                    let named = |code: &str| renamed.in_code(code, view_id);
+                    props.text_content = parts::with_values(&props.text_content, named);
                 }
                 if let Some(field) = &mut props.style_condition_field {
                     for (view, _, from, to) in &renamed.state {

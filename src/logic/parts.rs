@@ -2,9 +2,11 @@
 //! one place for the message enum, `update`, the preview and the action
 //! editor.
 
+use super::project::Project;
 use crate::code_gen_version_two::app::{date_picker_selection_initializer, escape_rust_string_literal};
 use crate::code_gen_version_two::builder::{CodeBuilder, to_pascal_case, to_snake_case};
 use crate::code_gen_version_two::events::ViewRefInfo;
+use crate::code_gen_version_two::types::enum_variant_constructor;
 use crate::data_structures::types::types::{Widget, WidgetId, WidgetType};
 use crate::enum_builder::{FieldType, TypeSystem};
 use std::collections::HashMap;
@@ -48,6 +50,199 @@ pub struct Carried {
     pub ty: String,
     /// Rust for it inside the message's arm.
     pub from: String,
+    /// Whether that is an `Option`. A flow that uses it only runs if there is
+    /// something in it.
+    pub maybe: bool,
+}
+
+/// Something a widget shows that is worked out from the state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    /// What the preview finds it by.
+    pub key: String,
+    /// What the user wrote or chose.
+    pub code: String,
+    /// Rust for it as text.
+    pub text: String,
+}
+
+/// Between the cells of a row, and after each row.
+pub const CELL_ENDS: char = '\u{1f}';
+pub const ROW_ENDS: char = '\u{1e}';
+
+/// What one widget shows of the state of its view.
+pub fn shown(widget: &Widget, project: &Project<'_>, view: uuid::Uuid) -> Vec<Shown> {
+    let props = &widget.properties;
+    let types = project.types;
+    let name = &project.names[&view].get(&widget.id).map_or(String::new(), |name| to_snake_case(name));
+    let mut all: Vec<_> = values_in(widget)
+        .into_iter()
+        .map(|code| Shown {
+            key: code.clone(),
+            text: project.text_of(view, &code),
+            code,
+        })
+        .collect();
+
+    // An enum's text is not what it is written out as.
+    let choice = match widget.widget_type {
+        WidgetType::PickList => format!("self.{name}_selected"),
+        WidgetType::ComboBox => format!("self.{name}_value"),
+        _ => String::new(),
+    };
+    if !choice.is_empty()
+        && let Some(def) = options_enum(props.referenced_enum, types)
+    {
+        let ty = FieldType::CustomEnum(def.id);
+        let text = match widget.widget_type {
+            WidgetType::PickList => FieldType::Option(Box::new(ty)).text_expr(&choice),
+            _ => ty.text_expr(&choice),
+        };
+        all.push(Shown { key: format!("choice {}", widget.id.0), code: choice, text });
+    }
+
+    if let Some(def) = item(widget, types) {
+        let columns: Vec<_> = match widget.widget_type {
+            WidgetType::Table => def.fields.iter().map(Some).collect(),
+            _ => props
+                .data_table_columns
+                .iter()
+                .map(|column| def.fields.iter().find(|field| field.name == column.field))
+                .collect(),
+        };
+        let cells: Vec<_> = columns
+            .iter()
+            .map(|field| match field {
+                Some(field) => field.field_type.text_expr(&format!("row.{}", field.name)),
+                // The struct lost the field, and the cell is empty.
+                None => "\"\"".to_string(),
+            })
+            .collect();
+        if !cells.is_empty() {
+            let rows = rows(widget, name);
+            let places = vec!["{}"; cells.len()].join(&CELL_ENDS.escape_unicode().to_string());
+            all.push(Shown {
+                key: format!("rows {}", widget.id.0),
+                text: format!(
+                    "{rows}.iter().map(|row| format!(\"{places}{}\", {})).collect::<Vec<String>>().concat()",
+                    ROW_ENDS.escape_unicode(),
+                    cells.join(", ")
+                ),
+                code: rows,
+            });
+        }
+    }
+    all
+}
+
+/// The struct a table's rows are.
+fn item<'t>(widget: &Widget, types: &'t TypeSystem) -> Option<&'t crate::enum_builder::StructDef> {
+    let props = &widget.properties;
+    let id = match widget.widget_type {
+        WidgetType::Table => props.table_referenced_struct,
+        WidgetType::DataTable => props.data_table_referenced_struct,
+        _ => None,
+    };
+    types.get_struct(id?)
+}
+
+/// Rust for the list a table shows, given its name.
+pub fn rows(widget: &Widget, name: &str) -> String {
+    match widget.properties.rows_from.trim() {
+        "" => format!("self.{name}_rows"),
+        code => code.to_string(),
+    }
+}
+
+/// A piece of a text that has values in it, as in `Total: {self.total}`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Piece {
+    Text(String),
+    /// Rust for the value.
+    Value(String),
+}
+
+/// Takes such a text apart. `{{` and `}}` stand for the braces themselves,
+/// and so does one that is never closed.
+pub fn pieces(content: &str) -> Vec<Piece> {
+    use super::check::{Token, tokens};
+
+    let mut pieces = Vec::new();
+    let mut text = String::new();
+    let mut rest = content;
+    while let Some(c) = rest.chars().next() {
+        if rest.starts_with("{{") || rest.starts_with("}}") {
+            text.push(c);
+            rest = &rest[2..];
+            continue;
+        }
+        let end = (c == '{').then(|| {
+            let mut deep = 0;
+            let mut at = 0;
+            tokens(rest).find_map(|(token, piece)| {
+                match (token, piece) {
+                    (Token::Mark, "{") => deep += 1,
+                    (Token::Mark, "}") => deep -= 1,
+                    _ => {}
+                }
+                at += piece.len();
+                (deep == 0).then_some(at)
+            })
+        });
+        match end.flatten().map(|end| (end, rest[1..end - 1].trim())) {
+            Some((end, code)) if !code.is_empty() => {
+                if !text.is_empty() {
+                    pieces.push(Piece::Text(std::mem::take(&mut text)));
+                }
+                pieces.push(Piece::Value(code.to_string()));
+                rest = &rest[end..];
+            }
+            _ => {
+                text.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    if !text.is_empty() {
+        pieces.push(Piece::Text(text));
+    }
+    pieces
+}
+
+/// The same text with other values in it.
+pub fn with_values(content: &str, change: impl Fn(&str) -> String) -> String {
+    pieces(content)
+        .into_iter()
+        .map(|piece| match piece {
+            Piece::Text(text) => text.replace('{', "{{").replace('}', "}}"),
+            Piece::Value(code) => format!("{{{}}}", change(&code)),
+        })
+        .collect()
+}
+
+/// Whether a widget draws its text content, rather than what is inside it.
+pub fn shows_text(widget: &Widget) -> bool {
+    match widget.widget_type {
+        WidgetType::Text => true,
+        WidgetType::Button | WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
+            widget.children.is_empty()
+        }
+        _ => false,
+    }
+}
+
+/// Rust for the values in a widget's text.
+pub fn values_in(widget: &Widget) -> Vec<String> {
+    if !shows_text(widget) {
+        return Vec::new();
+    }
+    pieces(&widget.properties.text_content)
+        .into_iter()
+        .filter_map(|piece| match piece {
+            Piece::Value(code) => Some(code),
+            Piece::Text(_) => None,
+        })
+        .collect()
 }
 
 /// Something a widget reports.
@@ -86,7 +281,13 @@ impl WidgetEvent {
     fn with(mut self, name: &'static str, ty: impl Into<String>) -> Self {
         let ty = ty.into();
         self.params.push((name, ty.clone()));
-        self.carries.push(Carried { name, ty, from: name.to_string() });
+        self.carries.push(Carried { name, ty, from: name.to_string(), maybe: false });
+        self
+    }
+
+    /// Has a value that comes from what is reported, if there is one.
+    fn with_maybe(mut self, name: &'static str, ty: &str, from: String) -> Self {
+        self.carries.push(Carried { name, ty: ty.to_string(), from, maybe: true });
         self
     }
 
@@ -228,6 +429,20 @@ pub fn fields(
                 ),
             );
         }
+        WidgetType::PickList if options_enum(props.referenced_enum, types).is_some() => {
+            let def = options_enum(props.referenced_enum, types).expect("it was just there");
+            let chosen = def
+                .variants
+                .iter()
+                .find(|variant| Some(&variant.name) == props.picklist_selected.as_ref());
+            let selected = match chosen {
+                Some(variant) => {
+                    format!("Some({})", enum_variant_constructor(variant, &def.name, types))
+                }
+                None => "None".to_string(),
+            };
+            add(true, "_selected", &format!("Option<{}>", def.name), selected);
+        }
         WidgetType::PickList => {
             let selected = match &props.picklist_selected {
                 Some(selected) => format!("Some({})", text(selected)),
@@ -287,7 +502,7 @@ pub fn fields(
             public: false,
         }),
         WidgetType::Table => {
-            if let Some(def) = props.table_referenced_struct.and_then(|id| types.get_struct(id)) {
+            if let Some(def) = item(widget, types).filter(|_| props.rows_from.is_empty()) {
                 add(true, "_rows", &format!("Vec<{}>", def.name), "vec![]".to_string());
             }
         }
@@ -296,9 +511,7 @@ pub fn fields(
         // of those it is asked to report gets a field to hold.
         WidgetType::DataTable => {
             let set = "std::collections::BTreeSet";
-            if let Some(def) =
-                props.data_table_referenced_struct.and_then(|id| types.get_struct(id))
-            {
+            if let Some(def) = item(widget, types).filter(|_| props.rows_from.is_empty()) {
                 add(true, "_rows", &format!("Vec<{}>", def.name), "vec![]".to_string());
             }
             if props.data_table_row_selection.is_on() {
@@ -375,6 +588,7 @@ pub fn events(
                 name: "text",
                 ty: "String".to_string(),
                 from: format!("self.{name}_text.clone()"),
+                maybe: false,
             }],
             store: vec![
                 "let edited = action.is_edit();".to_string(),
@@ -448,11 +662,15 @@ pub fn events(
                 event("on_close", other("Closed")).stores(set("_open", "false")),
             ]
         }
-        WidgetType::PickList => vec![
-            event("on_select", main("Selected"))
-                .with("selected", "String")
-                .stores(set("_selected", "Some(selected)")),
-        ],
+        WidgetType::PickList => {
+            let option = options_enum(props.referenced_enum, types)
+                .map_or("String".to_string(), |def| def.name.clone());
+            vec![
+                event("on_select", main("Selected"))
+                    .with("selected", option)
+                    .stores(set("_selected", "Some(selected)")),
+            ]
+        }
         WidgetType::ComboBox => {
             let option = options_enum(props.referenced_enum, types)
                 .map_or("String".to_string(), |def| def.name.clone());
@@ -517,6 +735,7 @@ pub fn events(
                     name,
                     ty: "f32".to_string(),
                     from: from.to_string(),
+                    maybe: false,
                 };
                 events.push(WidgetEvent {
                     params: vec![("point", "Point".to_string())],
@@ -535,11 +754,18 @@ pub fn events(
             let set_of = "std::collections::BTreeSet";
             let mut events = Vec::new();
             if props.data_table_row_selection.is_on() {
-                events.push(
-                    event("on_rows_selected", other("RowsSelected"))
-                        .with("rows", format!("{set_of}<usize>"))
-                        .stores(set("_selected_rows", "rows")),
-                );
+                let mut chosen = event("on_rows_selected", other("RowsSelected"))
+                    .with("rows", format!("{set_of}<usize>"))
+                    .stores(set("_selected_rows", "rows"));
+                // By now it is stored.
+                let first = format!("self.{name}_selected_rows.iter().next()");
+                if let Some(def) = item(widget, types) {
+                    let list = rows(widget, &name);
+                    let from = format!("{first}.and_then(|at| {list}.get(*at)).cloned()");
+                    chosen = chosen.with_maybe("row", &def.name, from);
+                }
+                let from = format!("{first}.copied()");
+                events.push(chosen.with_maybe("index", "usize", from));
             }
             if props.data_table_column_selection.is_on() {
                 events.push(
@@ -589,5 +815,30 @@ pub fn events(
             events
         }
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_comes_apart_and_together() {
+        let text = |text: &str| Piece::Text(text.to_string());
+        let value = |code: &str| Piece::Value(code.to_string());
+        for (content, wanted) in [
+            ("Total", vec![text("Total")]),
+            ("Total: { self.total } €", vec![text("Total: "), value("self.total"), text(" €")]),
+            (
+                "{if self.n > 1 { \"}\" } else { \"a\" }}",
+                vec![value("if self.n > 1 { \"}\" } else { \"a\" }")],
+            ),
+            ("{{self.n}} {}", vec![text("{self.n} {}")]),
+            ("{self.n", vec![text("{self.n")]),
+        ] {
+            assert_eq!(pieces(content), wanted, "{content}");
+            assert_eq!(pieces(&with_values(content, str::to_string)), wanted, "{content}");
+        }
+        assert_eq!(with_values("a {self.n} {{b}}", |_| "self.m".into()), "a {self.m} {{b}}");
     }
 }

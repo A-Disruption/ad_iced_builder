@@ -80,6 +80,7 @@ fn everything_a_widget_reports_reaches_the_state() {
         let args = event
             .carries
             .iter()
+            .filter(|carried| !carried.maybe)
             .map(|carried| match carried.ty.as_str() {
                 "bool" => Arg::Bool(true),
                 "f32" => Arg::Number(0.5),
@@ -449,4 +450,42 @@ fn a_starting_value_that_is_not_closed_is_named() {
     refresh(&mut run, &views, &TypeSystem::new());
     assert_eq!(problems(&run), ["A ) is missing"]);
     assert_eq!((run.value(id, "n"), run.value(id, "m")), (Some("0"), Some("4")));
+}
+
+#[test]
+fn a_text_shows_what_is_in_the_state() {
+    let maybe = FieldType::Option(Box::new(FieldType::String));
+    let (id, mut views) =
+        page(&[("n", FieldType::I32, "2"), ("who", maybe, "Some(\"Ann\".to_string())")]);
+    let label = add(&mut views, id, WidgetType::Text);
+    let content = "{self.who} has {self.n * 2} {{x}} {self.gone}";
+    let props = |views: &mut BTreeMap<Uuid, AppView>, change: &dyn Fn(&mut String)| {
+        let hierarchy = &mut views.get_mut(&id).unwrap().hierarchy;
+        change(&mut hierarchy.get_widget_by_id_mut(label).unwrap().properties.text_content);
+    };
+    props(&mut views, &|text| *text = content.to_string());
+    let n = own(&views, id, "n");
+    let (button, flow) = pressed(&mut views, id, |flow| {
+        flow.then(TRIGGER, 0, set(&n, formula("self.n + 1")));
+    });
+    let mut run = Run::default();
+    refresh_with(&mut run, &views, &TypeSystem::new(), std::slice::from_ref(&flow));
+    let shown = |run: &Run| {
+        let widget = run.views[&id].hierarchy.get_widget_by_id(label).unwrap();
+        widget.properties.text_content.clone()
+    };
+    assert_eq!(shown(&run), "Ann has 4 {x} {self.gone}");
+    assert_eq!(problems(&run), ["no field `gone` on type `App`"]);
+
+    run.event((id, button, "on_press"), Vec::new());
+    assert_eq!(shown(&run), "Ann has 6 {x} {self.gone}");
+
+    // A new name for the field reaches the text.
+    let types = TypeSystem::new();
+    let names = crate::schema::Names::new(&types, &views);
+    views.get_mut(&id).unwrap().custom_state[0].name = "count".to_string();
+    names.follow(&types, &mut views, &mut []);
+    props(&mut views, &|text| {
+        assert_eq!(text, "{self.who} has {self.count * 2} {{x}} {self.gone}");
+    });
 }

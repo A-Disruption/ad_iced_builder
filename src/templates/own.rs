@@ -125,6 +125,8 @@ pub fn settle_in(widget: &mut Widget, types: &TypeSystem, design: &Design) {
     let known_struct = |id: &uuid::Uuid| types.structs.contains_key(id);
 
     props.referenced_enum = props.referenced_enum.filter(|id| types.enums.contains_key(id));
+    // The list is in the state of the page it was on.
+    props.rows_from.clear();
     props.table_referenced_struct = props.table_referenced_struct.filter(known_struct);
     if !props.data_table_referenced_struct.as_ref().is_some_and(known_struct) {
         props.data_table_referenced_struct = None;

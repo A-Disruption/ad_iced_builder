@@ -6,6 +6,7 @@
 //!
 //! This and [`super::stand_ins`] are the only places that know about rawr.
 
+use super::parts;
 use super::script::{EventKey, Origin, Program, Read};
 use crate::action_system::flow::Trigger;
 use crate::code_gen_version_two::CodeGeneratorV2;
@@ -94,6 +95,8 @@ pub struct Run {
     /// The timers and shortcuts it answers to.
     pub signals: Vec<(Uuid, Trigger)>,
     flow_names: HashMap<Uuid, String>,
+    /// The texts that have values in them, before those are filled in.
+    texts: HashMap<(Uuid, WidgetId), String>,
 }
 
 impl std::fmt::Debug for Run {
@@ -124,6 +127,7 @@ impl Default for Run {
             page: None,
             signals: Vec::new(),
             flow_names: HashMap::new(),
+            texts: HashMap::new(),
         }
     }
 }
@@ -143,6 +147,13 @@ impl Run {
                     continue;
                 };
                 copy.hierarchy.post_load();
+                self.texts.retain(|(view, _), _| view != id);
+                crate::schema::each_widget(copy.hierarchy.root(), &mut |widget| {
+                    if parts::shows_text(widget) {
+                        let text = widget.properties.text_content.clone();
+                        self.texts.insert((*id, widget.id), text);
+                    }
+                });
                 self.views.insert(*id, copy);
                 self.copied.insert(*id, json);
             }
@@ -434,15 +445,36 @@ impl Run {
                 view.hierarchy.root(),
                 &view.widget_state_names,
             );
-            fill(view.hierarchy.root_mut(), &names, &view.live);
+            let text = |widget| self.texts.get(&(*id, widget)).map(String::as_str);
+            fill(view.hierarchy.root_mut(), &names, &view.live, &text);
         }
     }
 }
 
 /// Puts a view's state into the widgets that show it.
-fn fill(widget: &mut Widget, names: &HashMap<WidgetId, String>, live: &HashMap<String, String>) {
+fn fill<'t>(
+    widget: &mut Widget,
+    names: &HashMap<WidgetId, String>,
+    live: &HashMap<String, String>,
+    text: &impl Fn(WidgetId) -> Option<&'t str>,
+) {
     let name = names.get(&widget.id).map(|name| name.to_lowercase()).unwrap_or_default();
     let get = |suffix: &str| live.get(&format!("{name}{suffix}")).map(String::as_str);
+    let choice = live.get(&format!("choice {}", widget.id.0)).filter(|text| !text.is_empty());
+    let rows = live.get(&format!("rows {}", widget.id.0)).map(|rows| {
+        rows.split_terminator(parts::ROW_ENDS)
+            .map(|row| row.split(parts::CELL_ENDS).map(str::to_string).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    });
+    if let Some(text) = text(widget.id) {
+        let shown = parts::pieces(text).into_iter().map(|piece| match piece {
+            parts::Piece::Text(text) => text,
+            parts::Piece::Value(code) => {
+                live.get(&code).cloned().unwrap_or_else(|| format!("{{{code}}}"))
+            }
+        });
+        widget.properties.text_content = shown.collect();
+    }
     let props = &mut widget.properties;
 
     /// Leaves a value alone that is not there or cannot be read.
@@ -473,14 +505,24 @@ fn fill(widget: &mut Widget, names: &HashMap<WidgetId, String>, live: &HashMap<S
             set(&mut props.overlay_initially_open, get("_open"));
         }
         WidgetType::PickList => {
-            if let Some(value) = get("_selected") {
+            if props.referenced_enum.is_some() {
+                props.picklist_selected = choice.cloned();
+            } else if let Some(value) = get("_selected") {
                 props.picklist_selected = optional_text(value);
             }
         }
         WidgetType::ComboBox => {
-            if let Some(value) = get("_value") {
+            if let Some(value) = choice.map(String::as_str).or(get("_value")) {
                 props.combobox_selected = (!value.is_empty()).then(|| value.to_string());
             }
+        }
+        WidgetType::Table | WidgetType::DataTable => {
+            // A list of its own that nothing filled yet leaves the samples.
+            let is_bound = !props.rows_from.is_empty();
+            props.live_rows = rows.filter(|rows| is_bound || !rows.is_empty());
+            let selected = get("_selected_rows").unwrap_or_default();
+            let selected = selected.trim_matches(['{', '}']).split(", ");
+            props.live_selected = selected.filter_map(|row| row.parse().ok()).collect();
         }
         WidgetType::DatePicker => {
             set(&mut props.date_picker_initially_open, get("_open"));
@@ -505,7 +547,7 @@ fn fill(widget: &mut Widget, names: &HashMap<WidgetId, String>, live: &HashMap<S
         _ => {}
     }
     for child in &mut widget.children {
-        fill(child, names, live);
+        fill(child, names, live, text);
     }
 }
 
