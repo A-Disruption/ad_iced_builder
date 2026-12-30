@@ -35,6 +35,11 @@ pub(crate) fn generated_view_type_name(view_name: &str) -> String {
     to_pascal_case(&handle_whitespace(view_name))
 }
 
+/// What `store.rs` is built on. SQLite itself comes along, so there is
+/// nothing to install.
+const DATABASE_CRATES: &str = "rusqlite = { version = \"0.44\", features = [\"bundled\", \"functions\"] }\n\
+                               serde_json = \"1\"\n";
+
 pub struct CodeGeneratorV2<'a> {
     design: Option<&'a Design>,
     pub(crate) views: Option<&'a BTreeMap<Uuid, AppView>>,
@@ -239,6 +244,12 @@ impl<'a> CodeGeneratorV2<'a> {
             );
         }
 
+        let has_database = project.kept.iter().any(|kept| project.is_shown(kept.view));
+        if has_database {
+            files.insert("store.rs".to_string(), include_str!("database/store.rs").to_string());
+            files.insert("database.rs".to_string(), self.database_code(&project));
+        }
+
         let moon_theme = self
             .design
             .filter(|design| design.system == DesignSystem::Moonveil)
@@ -264,7 +275,7 @@ impl<'a> CodeGeneratorV2<'a> {
                 needs_advanced_table,
                 &widget_features,
                 moon_theme.is_some(),
-                &self.type_crates(&logic),
+                &(self.type_crates(&logic) + if has_database { DATABASE_CRATES } else { "" }),
             ),
         );
 
@@ -324,6 +335,105 @@ impl<'a> CodeGeneratorV2<'a> {
         }
 
         files
+    }
+
+    /// `database.rs`: the tables, and how their rows become lists.
+    fn database_code(&self, project: &Project<'_>) -> String {
+        let types = self.type_system;
+        let schema = crate::database::Schema::of(types);
+        let kept: Vec<_> =
+            project.kept.iter().filter(|kept| project.is_shown(kept.view)).collect();
+        let lists = kept.iter().map(|kept| {
+            let def = types.get_struct(kept.of).expect("it is kept");
+            (events::database_list(project, kept), &def.name)
+        });
+        let fields = lists.clone().map(|(list, of)| format!("    pub {list}: Vec<{of}>,\n"));
+        let filled = lists.zip(&kept).map(|((list, of), kept)| {
+            let select = schema.table(kept.of).expect("it has a table").select();
+            format!(
+                "                {list}: db.rows({select:?})?.iter().map({of}::from_row).collect(),\n"
+            )
+        });
+        let create: String = schema.tables.iter().map(|table| table.create()).collect();
+        let app = to_snake_case(&self.app_name);
+        format!(
+            r##"//! What this application keeps in its database.
+
+use crate::store::{{self, Worker}};
+use crate::types::*;
+use iced::Task;
+use std::path::PathBuf;
+use std::sync::LazyLock;
+
+/// The one thread that has the file.
+static WORKER: LazyLock<Worker> = LazyLock::new(Worker::start);
+
+/// What was done to the tables over time. A file that is older gets what it
+/// missed, so nothing in here may change once the application is in use.
+const UPDATES: &[&str] = &[r#"
+{create}"#];
+
+/// The lists as they are in the file.
+#[derive(Debug, Clone, Default)]
+pub struct Lists {{
+{}}}
+
+/// Where the file is. `{}_DATABASE` can say otherwise.
+fn path() -> Option<PathBuf> {{
+    if let Some(path) = std::env::var_os("{}_DATABASE") {{
+        return Some(path.into());
+    }}
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    let folder = if cfg!(windows) {{
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    }} else if cfg!(target_os = "macos") {{
+        home().map(|home| home.join("Library/Application Support"))
+    }} else {{
+        let folder = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+        folder.or_else(|| home().map(|home| home.join(".local/share")))
+    }};
+    Some(folder?.join("{app}").join("{app}.db"))
+}}
+
+/// Opens the file and reads the lists.
+pub fn load() -> Task<Result<Lists, String>> {{
+    WORKER.ask(|db| {{
+        let path = path().ok_or("There is no folder to keep the data in")?;
+        let mut read = || {{
+            db.open(Some(&path))?;
+            db.update(UPDATES)?;
+            Ok(Lists {{
+{}            }})
+        }};
+        let lists: Result<Lists, String> = read();
+        if let Err(problem) = &lists {{
+            // Nothing may be saved over what could not be read.
+            db.give_up(problem.clone());
+        }}
+        lists
+    }})
+}}
+
+/// Saves what changed since the last time.
+pub fn save() -> Task<Result<(), String>> {{
+    let changes = store::changes();
+    match changes.is_empty() {{
+        true => Task::none(),
+        false => WORKER.ask(move |db| db.save(&changes)),
+    }}
+}}
+
+/// Waits until everything is saved.
+pub fn finish() {{
+    WORKER.wait();
+}}
+{}"##,
+            fields.collect::<String>(),
+            app.to_uppercase(),
+            app.to_uppercase(),
+            filled.collect::<String>(),
+            crate::database::rust(types),
+        )
     }
 
     /// The crates behind the types this project uses, as `Cargo.toml` lines.
@@ -507,6 +617,10 @@ impl<'a> CodeGeneratorV2<'a> {
             for module in modules {
                 b.line(&format!("mod {module};"));
             }
+            if code.has_database() {
+                b.line("mod database;");
+                b.line("mod store;");
+            }
         }
         let held: BTreeSet<(String, String)> = code
             .refs()
@@ -633,7 +747,7 @@ fn default_name(kind: WidgetType) -> String {
 }
 
 #[cfg(test)]
-mod compile_check;
+pub(crate) mod compile_check;
 #[cfg(test)]
 pub(crate) use compile_check::{build_dir, events_view, {actions_project, lists_project, order_app_project, order_screen_project}, order_types, roles_view};
 

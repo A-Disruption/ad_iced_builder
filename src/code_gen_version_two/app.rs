@@ -140,6 +140,10 @@ pub fn generate_app_struct(b: &mut CodeBuilder, code: &ViewCode<'_>, struct_name
         b.line("/// The page in the window.");
         b.line("current_view: View,");
     }
+    if code.has_database() {
+        b.line("/// What went wrong the last time something was loaded or saved.");
+        b.line("database_problem: Option<String>,");
+    }
     for state in code.project.state(code.view.id) {
         b.line(&state.field.declaration());
     }
@@ -306,7 +310,9 @@ fn listens_to(flow: &AppFlow) -> Option<String> {
 }
 
 fn generate_new_method(b: &mut CodeBuilder, code: &ViewCode<'_>) {
-    let starts = code.starts();
+    // With a database these wait for what is in it.
+    let starts = if code.has_database() { Vec::new() } else { code.starts() };
+    let load = "database::load().map(Message::DatabaseLoaded)";
     b.line("pub fn new() -> (Self, Task<Message>) {");
     b.increase_indent();
 
@@ -318,7 +324,7 @@ fn generate_new_method(b: &mut CodeBuilder, code: &ViewCode<'_>) {
         emit_new_fields(b, code);
         b.decrease_indent();
         b.line("},");
-        b.line("Task::none()");
+        b.line(if code.has_database() { load } else { "Task::none()" });
         b.decrease_indent();
         b.line(")");
     } else {
@@ -342,7 +348,10 @@ fn generate_new_method(b: &mut CodeBuilder, code: &ViewCode<'_>) {
             // resolves once the runtime has opened the first window.
             b.line("let installed = app.frame.install_latest().discard();");
             b.newline();
-            b.line("(app, installed)");
+            match code.has_database() {
+                true => b.line(&format!("(app, Task::batch([installed, {load}]))")),
+                false => b.line("(app, installed)"),
+            }
         } else {
             b.line("(app, Task::none())");
         }
@@ -361,6 +370,9 @@ fn emit_new_fields(b: &mut CodeBuilder, code: &ViewCode<'_>) {
     }
     if let Some(page) = starts_on(code) {
         b.line(&format!("current_view: View::{page},"));
+    }
+    if code.has_database() {
+        b.line("database_problem: None,");
     }
     for state in code.project.state(code.view.id) {
         b.line(&state.field.initializer());
@@ -435,6 +447,10 @@ pub fn generate_main_function(
     b.line("pub fn main() -> iced::Result {");
     b.increase_indent();
 
+    if code.has_database() && !uses_icon {
+        b.line("let ended =");
+        b.increase_indent();
+    }
     b.indent();
 
     // Registering a font is a `self`-consuming builder call and there is one
@@ -485,7 +501,15 @@ pub fn generate_main_function(
         b.line("let app = app.fonts(icon::FONTS.iter().copied());");
         b.newline();
 
-        b.line("app.run()");
+        match code.has_database() {
+            true => {
+                b.line("// The last change has to be saved before the process ends.");
+                b.line("let ended = app.run();");
+                b.line("database::finish();");
+                b.line("ended");
+            }
+            false => b.line("app.run()"),
+        }
         b.decrease_indent();
         b.line("}");
 
@@ -493,8 +517,16 @@ pub fn generate_main_function(
     }
 
     b.indent();
-    b.push(".run()");
+    b.push(if code.has_database() { ".run();" } else { ".run()" });
     b.newline();
+    if code.has_database() {
+        b.decrease_indent();
+        b.decrease_indent();
+        b.line("// The last change has to be saved before the process ends.");
+        b.line("database::finish();");
+        b.line("ended");
+        b.increase_indent();
+    }
 
     b.decrease_indent();
     b.decrease_indent();

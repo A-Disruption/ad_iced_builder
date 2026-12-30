@@ -20,6 +20,7 @@ use crate::data_structures::types::type_implementations::{
     ContainerAlignX, ContainerSizingMode, DataTableColumn, DataTableSelection, FontType,
 };
 use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
+use crate::database::test_db::TestDatabase;
 use crate::design_system::{Design, DesignSystem, Prop, TypeStep, Value, Weight};
 use crate::action_system::custom_state::CustomStateField;
 use crate::enum_builder::{FieldType, TypeSystem};
@@ -65,6 +66,7 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("shown", shown_app().files()),
         ("lists", lists_app().files()),
         ("order_app", order_app().files()),
+        ("kept_app", kept_app().files()),
         ("order_screen", order_screen().files()),
         ("fields_iced", made_pages(true, DesignSystem::Iced).files()),
         ("fields_moonveil", made_pages(true, DesignSystem::Moonveil).files()),
@@ -662,6 +664,43 @@ fn hosted_project() -> Files {
 
 /// An application drawn both by the preview and by its own code, to be
 /// compared.
+#[allow(clippy::duplicate_mod)]
+mod rows {
+    include!("rows_in.rs");
+}
+
+/// Runs a task to its end, and returns what comes of it.
+pub(crate) fn finished<T: 'static>(task: iced::Task<T>) -> Vec<T> {
+    use iced::futures::StreamExt;
+
+    let Some(stream) = iced_runtime::task::into_stream(task) else {
+        return Vec::new();
+    };
+    let done = iced::futures::executor::block_on(stream.collect::<Vec<_>>());
+    done.into_iter()
+        .filter_map(|action| match action {
+            iced_runtime::Action::Output(output) => Some(output),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Has a database do all that a run is waiting for.
+pub(crate) fn pump(run: &mut crate::logic::Run, database: &TestDatabase) {
+    let changes = run.unsaved();
+    if !changes.is_empty() {
+        for saved in finished(database.save(changes)) {
+            run.saved(saved);
+        }
+    }
+    if let Some(wanted) = run.wanted_rows() {
+        let asked = run.asked;
+        for rows in finished(database.load(run.schema().clone(), wanted)) {
+            run.loaded(asked, rows);
+        }
+    }
+}
+
 struct Compared {
     design: Design,
     views: BTreeMap<uuid::Uuid, AppView>,
@@ -672,7 +711,8 @@ struct Compared {
     /// Buttons pressed one after the other, with a picture after each and a
     /// look at the state. With none there is one picture, of how the
     /// application starts. `Name<x` types an x into the field that says Name,
-    /// `!Tick` is what the flow Tick waits for, and `List>One`
+    /// `!Tick` is what the flow Tick waits for, `!!` starts the application
+    /// over, and `List>One`
     /// presses the second of them while what the first opened is there.
     presses: Vec<String>,
 }
@@ -682,7 +722,7 @@ impl Compared {
     fn run(&self) -> crate::logic::Run {
         let windows = BTreeMap::new();
         let theme = iced::Theme::Dark;
-        let mut run = crate::logic::Run::default();
+        let mut run = crate::logic::Run::with_database();
         run.follow(&self.views);
         for view in run.views.values_mut() {
             view.hierarchy.refresh_looks(&self.design);
@@ -743,14 +783,28 @@ fn templates_app(system: DesignSystem) -> Compared {
 
 /// The order screen's pages, made from its struct, in a shell or by themselves.
 fn made_pages(shell: bool, system: DesignSystem) -> Compared {
+    let (mut types, order, _) = order_types();
+    let FieldType::CustomStruct(id) = order else {
+        unreachable!()
+    };
+    types.structs.get_mut(&id).unwrap().fields.retain(|field| field.name != "id");
+    all_pages_of(types, order, shell, system)
+}
+
+fn pages_of(mut types: TypeSystem, order: FieldType, kept: bool) -> Compared {
+    let FieldType::CustomStruct(id) = order else {
+        unreachable!()
+    };
+    types.keep(id, kept).unwrap();
+    all_pages_of(types, order, false, DesignSystem::Iced)
+}
+
+fn all_pages_of(types: TypeSystem, order: FieldType, shell: bool, system: DesignSystem) -> Compared {
     use crate::templates::from_struct::{Shape, insert};
 
-    let (mut types, order, _) = order_types();
     let FieldType::CustomStruct(order) = order else {
         unreachable!()
     };
-    // A new ID is another one each time, and so cannot be compared.
-    types.structs.get_mut(&order).unwrap().fields.retain(|field| field.name != "id");
 
     let mut views = BTreeMap::new();
     let mut main = uuid::Uuid::nil();
@@ -783,9 +837,59 @@ fn made_pages(shell: bool, system: DesignSystem) -> Compared {
     }
 }
 
+/// The same, with the orders in a database, and started over in the middle.
+fn kept_app() -> Compared {
+    let (mut types, order, status) = order_types();
+    // One of everything there is, to be compiled.
+    let all = types.add_struct("Everything".to_string()).unwrap();
+    for (at, ty) in FieldType::choices(&types).into_iter().enumerate() {
+        let list = |ty| FieldType::Vec(Box::new(ty));
+        let maybe = |ty| FieldType::Option(Box::new(ty));
+        for (what, ty) in [
+            ("one", ty.clone()),
+            ("maybe", maybe(ty.clone())),
+            ("list", list(ty.clone())),
+            ("lists", maybe(list(maybe(ty.clone())))),
+        ] {
+            // It cannot be inside itself.
+            let _ = types.add_struct_field(all, format!("{what}_{at}"), ty);
+        }
+    }
+    types.keep(all, true).unwrap();
+    let _ = status;
+    let mut app = pages_of(types, order, true);
+    let at = app.presses.iter().position(|press| press == "Delete").unwrap();
+    app.presses.splice(
+        at..,
+        ["Back", "New", "Customer<O'Brien", "Total<7", "Save", "!!", "O'Brien", "Delete", "!!"]
+            .map(String::from),
+    );
+    app
+}
+
 /// Without the shell, orders are added, changed and removed.
 fn order_app() -> Compared {
     made_pages(false, DesignSystem::Iced)
+}
+
+#[test]
+fn a_kept_list_is_there_the_next_time() {
+    let app = kept_app();
+    let states = draw_preview(&app, &build_dir().join("pictures/kept_app"));
+    let last = states.last().unwrap();
+    let rows = |state: &[String]| {
+        state.iter().filter(|line| line.starts_with("orders: ")).cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rows(last),
+        ["orders: [Text(\"an-id\"), Text(\"Ann\"), Text(\"12.5\"), Integer(0), Null, \
+          Text(\"1970-01-01T00:00:00\"), Text(\"Soon\"), \
+          Text(\"{\\\"value\\\":\\\"Paid\\\",\\\"value.on\\\":\\\"1970-01-01\\\"}\"), \
+          Text(\"{\\\"value\\\":\\\"0\\\"}\")]"]
+    );
+    let list = last.iter().find(|line| line.starts_with("Orders.orders")).unwrap();
+    assert!(list.contains("customer: \"Ann\", total: 12.5") && !list.contains("Brien"), "{list}");
+    assert!(list.contains("status: Paid { on: 1970-01-01, receipt: None }"), "{list}");
 }
 
 #[test]
@@ -1109,7 +1213,9 @@ fn state_of(app: &Compared, run: &crate::logic::Run) -> Vec<String> {
     run.values()
         .into_iter()
         .filter(|(read, _)| project.is_shown(read.view) && is_compared(read))
-        .map(|(read, value)| format!("{}.{} = {value}", app.views[&read.view].name, read.key))
+        .map(|(read, value)| {
+            rows::same_ids(&format!("{}.{} = {value}", app.views[&read.view].name, read.key))
+        })
         .collect()
 }
 
@@ -1135,6 +1241,14 @@ fn draw_preview(app: &Compared, path: &Path) -> Vec<Vec<String>> {
     };
     let styles = CustomThemes::new(&theme);
     let mut run = app.run();
+    let database = TestDatabase::default();
+    let file = crate::database::test_db::beside(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for left in [file.clone(), file.with_extension("db-wal"), file.with_extension("db-shm")] {
+        let _ = std::fs::remove_file(left);
+    }
+    database.goes_to(path);
+    pump(&mut run, &database);
     run.page = Some(app.main);
     let mut states = Vec::new();
 
@@ -1185,6 +1299,7 @@ fn draw_preview(app: &Compared, path: &Path) -> Vec<Vec<String>> {
 
         if let Some(press) = app.presses.get(index) {
             match press.strip_prefix('!') {
+                Some("!") => run.restart(),
                 Some(name) => {
                     run.signal(app.flows.iter().find(|flow| flow.name == name).unwrap().id);
                 }
@@ -1195,9 +1310,14 @@ fn draw_preview(app: &Compared, path: &Path) -> Vec<Vec<String>> {
                 }
             }
         }
+        pump(&mut run, &database);
         assert_eq!(run.problems().next(), None, "{:?}", app.presses.get(index));
         drawn(&run, None);
-        states.push(state_of(app, &run));
+        let mut state = state_of(app, &run);
+        if !run.schema().tables.is_empty() {
+            state.extend(rows::rows_in(&file));
+        }
+        states.push(state);
     }
     states
 }
@@ -1255,21 +1375,42 @@ fn add_picture_test(app: &Compared, states: &[Vec<String>], package: &Path, pict
         false => "",
     };
     let presses = &app.presses;
+    // The rows are compared as well.
+    let database = code.contains("mod database;");
+    let (settled, rows) = match database {
+        true => (SETTLE, "all.extend(rows_in(std::path::Path::new(&std::env::var(\"APP_DATABASE\").unwrap())));"),
+        false => ("fn settle(_: &mut App, _: iced::Task<Message>) {}", ""),
+    };
+    let same_ids = include_str!("rows_in.rs");
+    let same_ids = match database {
+        true => same_ids,
+        false => &same_ids[same_ids.rfind("#[cfg(test)]").unwrap()..],
+    };
 
     std::fs::write(
         main,
         format!(
             r#"{code}
+{same_ids}
+#[cfg(test)]
+{settled}
 #[test]
 fn looks_like_the_preview() {{
     let settings = || iced::Settings {{ {fonts} ..Default::default() }};
-    let (mut app, _) = App::new();
+    let (mut app, task) = App::new();
+    settle(&mut app, task);
     let presses: &[&str] = &{presses:?};
     let states: &[&[&str]] = &{states:?};
 
     for index in 0..presses.len().max(1) {{
         if let Some(press) = presses.get(index) {{
             let messages: Vec<Message> = match *press {{
+                "!!" => {{
+                    let (again, task) = App::new();
+                    app = again;
+                    settle(&mut app, task);
+                    Vec::new()
+                }}
                 {signals}
                 press => {{
                     let mut simulator =
@@ -1293,11 +1434,14 @@ fn looks_like_the_preview() {{
                 }}
             }};
             for message in messages {{
-                let _ = app.update(message);
+                let task = app.update(message);
+                settle(&mut app, task);
             }}
         }}
         let mut all = Vec::new();
         {all}
+        let mut all: Vec<String> = all.iter().map(|line: &String| same_ids(line)).collect();
+        {rows}
         assert_eq!(all, states[index], "after {{:?}}", presses.get(index));
 
         let drawn = iced_test::Simulator::with_size(settings(), {size:?}, app.view())
@@ -1323,6 +1467,19 @@ fn looks_like_the_preview() {{
     )
     .unwrap();
 }
+
+/// Has an application do all that a task leads to.
+const SETTLE: &str = "fn settle(app: &mut App, task: iced::Task<Message>) {
+    use iced::futures::StreamExt;
+
+    let Some(stream) = iced_test::runtime::task::into_stream(task) else { return };
+    for action in iced::futures::executor::block_on(stream.collect::<Vec<_>>()) {
+        if let iced_test::runtime::Action::Output(message) = action {
+            let task = app.update(message);
+            settle(app, task);
+        }
+    }
+}";
 
 /// Widgets that show what is in the state: texts, tables and a pick list.
 fn shown_app() -> Compared {
@@ -2154,9 +2311,10 @@ fn generated_projects_compile() {
     took("projects written");
     let pictures = dir.join("pictures");
     let _ = std::fs::remove_dir_all(&pictures);
-    let compared: [(&str, fn() -> Compared); 11] = [
+    let compared: [(&str, fn() -> Compared); 12] = [
         // The ones that take longest come first.
         ("order_screen", order_screen),
+        ("kept_app", kept_app),
         ("order_app", order_app),
         ("actions", actions_app),
         ("lists", lists_app),
@@ -2217,7 +2375,11 @@ fn generated_projects_compile() {
                 loop {
                     let Some(name) = left.lock().unwrap().next() else { break };
                     let program = programs.get(name).expect("it was built");
-                    let status = Command::new(program).arg("--quiet").status().expect("it runs");
+                    let status = Command::new(program)
+                        .arg("--quiet")
+                        .env("APP_DATABASE", pictures.join(format!("{name}-application.db")))
+                        .status()
+                        .expect("it runs");
                     same.lock().unwrap().push((name, status.success()));
                 }
             });

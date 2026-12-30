@@ -10,6 +10,7 @@ mod action_system;
 mod code_gen_version_two;
 mod controls;
 mod data_structures;
+mod database;
 mod design_system;
 mod enum_builder;
 mod icon;
@@ -38,7 +39,9 @@ fn main() {
         .subscription(AdUiBuilder::subscription);
 
     // One font per icon family, so the pickers can draw all of them.
-    app.fonts(icon::FONTS.iter().copied()).run().unwrap()
+    let ended = app.fonts(icon::FONTS.iter().copied()).run();
+    database::test_db::finish();
+    ended.unwrap()
 }
 
 /// How many edits Ctrl+Z can walk back through.
@@ -166,6 +169,8 @@ struct AdUiBuilder {
 
     /// The project while it is being used in the preview.
     run: logic::Run,
+    /// What the preview keeps its lists in.
+    database: database::test_db::TestDatabase,
 
     save_path: Option<PathBuf>,
     unsaved_changes: bool,
@@ -186,6 +191,8 @@ enum Message {
     Frame(FrameAction),
     /// The project was left alone for a moment, so the preview can catch up.
     RefreshRun,
+    /// The thread with the test database has done something.
+    Database(DatabaseAnswer),
 
     // Persistence
     NewProject,
@@ -215,6 +222,25 @@ enum Message {
     Redo,
     /// Up or Down while the add-widget picker is open.
     PickerHighlight(i32),
+}
+
+#[derive(Clone)]
+enum DatabaseAnswer {
+    /// The rows somebody asked for, by the number of the asking.
+    Rows(u64, Arc<Result<Vec<Vec<database::store::Row>>, String>>),
+    Saved(Result<(), String>),
+}
+
+impl std::fmt::Debug for DatabaseAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Rows(asked, rows) => {
+                let counts = (**rows).as_ref().map(|rows| rows.iter().map(Vec::len).collect::<Vec<_>>());
+                write!(f, "Rows({asked}, {counts:?})")
+            }
+            Self::Saved(saved) => write!(f, "Saved({saved:?})"),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -287,7 +313,8 @@ impl AdUiBuilder {
             flow_editor: Default::default(),
             flow_choices: Default::default(),
 
-            run: Default::default(),
+            run: logic::Run::with_database(),
+            database: Default::default(),
             save_path: None,
             unsaved_changes: false,
             pending_new_project: false,
@@ -346,7 +373,29 @@ impl AdUiBuilder {
             true => self.run.follow_selection(&self.views),
             false => self.follow(),
         }
-        task
+        Task::batch([task, self.follow_database()])
+    }
+
+    /// Has the test database do what the preview is waiting for.
+    fn follow_database(&mut self) -> Task<Message> {
+        let unsaved = self.run.unsaved();
+        let save = match unsaved.is_empty() {
+            true => Task::none(),
+            false => self
+                .database
+                .save(unsaved)
+                .map(|saved| Message::Database(DatabaseAnswer::Saved(saved))),
+        };
+        let load = match self.run.wanted_rows() {
+            None => Task::none(),
+            Some(wanted) => {
+                let asked = self.run.asked;
+                self.database
+                    .load(self.run.schema().clone(), wanted)
+                    .map(move |rows| Message::Database(DatabaseAnswer::Rows(asked, Arc::new(rows))))
+            }
+        };
+        Task::batch([save, load])
     }
 
     fn handle(&mut self, message: Message) -> Task<Message> {
@@ -788,6 +837,11 @@ impl AdUiBuilder {
                 });
             }
 
+            Message::Database(DatabaseAnswer::Rows(asked, rows)) => {
+                self.run.loaded(asked, Arc::unwrap_or_clone(rows));
+            }
+            Message::Database(DatabaseAnswer::Saved(saved)) => self.run.saved(saved),
+
             Message::NewProjectDiscard => {
                 let windows = std::mem::take(&mut self.windows);
                 let selected_window = self.selected_window;
@@ -842,8 +896,15 @@ impl AdUiBuilder {
             Message::ProjectSaveReady(path) => {
                 match self.save_to_path(&path) {
                     Ok(()) => {
-                        self.save_path = Some(path);
                         self.unsaved_changes = false;
+                        let moved = self.database.moves_to(&path);
+                        self.save_path = Some(path);
+                        let moved =
+                            moved.map(|moved| Message::Database(DatabaseAnswer::Saved(moved)));
+                        return match self.pending_new_project {
+                            true => moved.chain(Task::done(Message::NewProjectDiscard)),
+                            false => moved,
+                        };
                     }
                     Err(e) => {
                         eprintln!("Save failed: {e}");
@@ -1097,6 +1158,7 @@ impl AdUiBuilder {
                     self.windows = windows;
                     self.frame = frame;
                     self.preview_frame = preview_frame;
+                    self.database.goes_to(&path);
                     self.save_path = Some(path);
                     self.unsaved_changes = false;
 
@@ -2172,7 +2234,8 @@ impl AdUiBuilder {
             flows,
             flow_editor: Default::default(),
             flow_choices: Default::default(),
-            run: Default::default(),
+            run: logic::Run::with_database(),
+            database: Default::default(),
             save_path: None,
             unsaved_changes: false,
             pending_new_project: false,
@@ -2826,6 +2889,20 @@ mod tests {
             "schema_page" => vec![],
             "schema_search" => vec![Page::Search("status".to_string()), Page::Go],
             "schema_edit" => vec![Page::Selected(vec![struct_id(&app, "Order")])],
+            "schema_kept" => {
+                let order = struct_id(&app, "Order");
+                vec![
+                    Page::Edit(schema::Edit::Keep(order.type_id().unwrap().uuid(), true)),
+                    Page::Selected(vec![order]),
+                ]
+            }
+            "schema_kept_list" => {
+                let order = struct_id(&app, "Order");
+                vec![
+                    Page::Edit(schema::Edit::Keep(order.type_id().unwrap().uuid(), true)),
+                    Page::Selected(vec![schema::TableId::State(app.selected_view_id)]),
+                ]
+            }
             "schema_missing" => vec![
                 Page::MakePage(
                     struct_id(&app, "Order").type_id().unwrap().uuid(),

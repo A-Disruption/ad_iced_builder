@@ -14,7 +14,30 @@ pub fn generate_view_method(
     // `Element` on its own is iced's, for the widgets that are drawn in it.
     let element = if on_moonveil { "moonveil::Element" } else { "Element" };
 
-    b.line(&format!("pub fn view<'a>(&'a self) -> {element}<'a, Message> {{"));
+    if code.has_database() {
+        // Under the page, whatever that is.
+        let (hosted, native) = match on_moonveil {
+            true => ("crate::moonveil_theme::hosted", "crate::moonveil_theme::native(page)"),
+            false => ("iced::Widget::boxed", "page"),
+        };
+        b.line(&format!("pub fn view<'a>(&'a self) -> {element}<'a, Message> {{"));
+        b.increase_indent();
+        b.line("let page = self.page();");
+        b.line("let Some(problem) = &self.database_problem else {");
+        b.line("    return page;");
+        b.line("};");
+        b.line("let problem = iced::widget::container(iced::widget::text(problem.as_str()))");
+        b.line("    .padding(8)");
+        b.line("    .width(iced::Fill)");
+        b.line("    .style(iced::widget::container::danger);");
+        b.line(&format!("{hosted}(iced::widget::column![{native}, problem])"));
+        b.decrease_indent();
+        b.line("}");
+        b.newline();
+        b.line(&format!("fn page<'a>(&'a self) -> {element}<'a, Message> {{"));
+    } else {
+        b.line(&format!("pub fn view<'a>(&'a self) -> {element}<'a, Message> {{"));
+    }
     b.increase_indent();
 
     if native_frame_title.is_some() {

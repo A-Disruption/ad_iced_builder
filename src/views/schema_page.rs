@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use iced::Widget as _;
 use iced::widget::{
-    button, column, container, pick_list, responsive, row, rule, space, stack, text, text_input,
+    button, checkbox, column, container, pick_list, responsive, row, rule, space, stack, text, text_input,
     tooltip,
 };
 use iced::{Alignment, Color, Element, Fill, Length, Point, Size, Theme, Vector};
@@ -766,6 +766,16 @@ fn row_editor<'a>(
         content = content.push(line.boxed());
     }
 
+    if let Some(kept) = row.kept {
+        content = content.push(
+            checkbox(kept)
+                .label("Keep in the database")
+                .on_toggle(move |kept| Message::Edit(Edit::KeepList(table_id, id, kept)))
+                .size(14)
+                .text_size(12)
+                .boxed(),
+        );
+    }
     if let Some(problem) = state.problem(place).or(row.problem.as_deref()) {
         content = content.push(text(problem).size(12).style(text::danger).boxed());
     }
@@ -808,6 +818,32 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
         content = content.push(text(problem).size(12).style(text::danger).boxed());
     }
     if let TableId::Struct(struct_id) = id {
+        let kept = types.get_struct(struct_id).is_some_and(|def| def.table.is_some());
+        content = content.push(
+            checkbox(kept)
+                .label("Keep in the database")
+                .on_toggle(move |kept| Message::Edit(Edit::Keep(struct_id, kept)))
+                .size(14)
+                .text_size(12)
+                .boxed(),
+        );
+        if kept {
+            let list = state.tables.iter().find_map(|other| {
+                let is_it = |row: &&Row| {
+                    row.kept == Some(true)
+                        && row.field_type.as_ref().map(FieldType::base)
+                            == Some(&FieldType::CustomStruct(struct_id))
+                };
+                Some((&other.name, &other.rows.iter().find(is_it)?.name))
+            });
+            let words = match list {
+                Some((view, list)) => format!("Its rows are in {list}, on {view}"),
+                None => "No list has its rows yet. Make a list page, or keep a list of it in a \
+                         view's state"
+                    .to_string(),
+            };
+            content = content.push(text(words).size(12).style(text::secondary).boxed());
+        }
         let shapes = Shape::ALL.map(|shape| {
             button(text(shape.label()).size(12))
                 .padding([4, 10])

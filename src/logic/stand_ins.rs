@@ -7,8 +7,10 @@
 //!
 //! Only the preview has these. The exported project uses the crates.
 
+use crate::database::store::{self, Packed, Row};
 use rawr_runtime::Exports;
 use rust_decimal::Decimal;
+use std::cell::RefCell;
 use std::fmt::Write;
 
 /// The stand-ins a script needs, going by what it mentions.
@@ -16,6 +18,9 @@ pub fn needed_by(code: &str) -> Vec<(&'static str, &'static str)> {
     let uses = |path: &str| code.contains(path);
     let picker = uses("date_picker::");
     let mut modules = Vec::new();
+    if uses("store::") {
+        modules.push(("store", STORE));
+    }
     if uses("rust_decimal::") {
         modules.push(("rust_decimal", RUST_DECIMAL));
     }
@@ -52,9 +57,127 @@ pub fn exports() -> Exports {
         .add::<now>()
         .add::<uuid_new>()
         .add::<uuid_parse>()
-        .add::<uuid_text>();
+        .add::<uuid_text>()
+        .add::<store_open>()
+        .add::<store_next>()
+        .add::<store_text>()
+        .add::<store_is_empty>()
+        .add::<store_give>()
+        .add::<store_give_nothing>()
+        .add::<store_change>()
+        .add::<pack_put>()
+        .add::<pack_has>()
+        .add::<pack_get>();
     native
 }
+
+/// The rows on their way into the script, and the values on their way out.
+#[derive(Default)]
+struct Crossing {
+    tables: Vec<Vec<Row>>,
+    table: usize,
+    /// The number of the row after the one that is looked at.
+    next: usize,
+    given: Vec<Option<String>>,
+}
+
+thread_local!(static CROSSING: RefCell<Crossing> = RefCell::default());
+
+/// Has these rows ready for the script to take.
+pub fn hand_over(tables: Vec<Vec<Row>>) {
+    CROSSING.set(Crossing { tables, ..Crossing::default() });
+}
+
+#[rawr_runtime::export]
+pub fn store_open(table: i64) {
+    CROSSING.with_borrow_mut(|all| (all.table, all.next) = (table as usize, 0));
+}
+
+#[rawr_runtime::export]
+pub fn store_next() -> bool {
+    CROSSING.with_borrow_mut(|all| {
+        all.next += 1;
+        all.tables.get(all.table).is_some_and(|table| all.next <= table.len())
+    })
+}
+
+fn in_row<T: Default>(look: impl Fn(&Row) -> T) -> T {
+    CROSSING.with_borrow(|all| {
+        let row = all.tables.get(all.table).and_then(|table| table.get(all.next.wrapping_sub(1)));
+        row.map(look).unwrap_or_default()
+    })
+}
+
+#[rawr_runtime::export]
+pub fn store_text(at: i64) -> String {
+    in_row(|row| row.text(at as usize))
+}
+
+#[rawr_runtime::export]
+pub fn store_is_empty(at: i64) -> bool {
+    in_row(|row| row.is_empty(at as usize))
+}
+
+#[rawr_runtime::export]
+pub fn store_give(value: String) {
+    CROSSING.with_borrow_mut(|all| all.given.push(Some(value)));
+}
+
+#[rawr_runtime::export]
+pub fn store_give_nothing() {
+    CROSSING.with_borrow_mut(|all| all.given.push(None));
+}
+
+#[rawr_runtime::export]
+pub fn store_change(sql: String) {
+    store::change(&sql, CROSSING.with_borrow_mut(|all| std::mem::take(&mut all.given)));
+}
+
+#[rawr_runtime::export]
+pub fn pack_put(all: String, name: String, value: String) -> String {
+    let mut all = Packed::read(all);
+    all.put(&name, value);
+    all.text()
+}
+
+#[rawr_runtime::export]
+pub fn pack_has(all: String, name: String) -> bool {
+    Packed::read(all).has(&name)
+}
+
+#[rawr_runtime::export]
+pub fn pack_get(all: String, name: String) -> String {
+    Packed::read(all).get(&name)
+}
+
+/// The same as the module of this name in an exported project, but for what
+/// the script has no part in.
+const STORE: &str = r#"
+mod store {
+    pub struct Row {}
+    impl Row {
+        pub fn text(&self, at: i64) -> String { native::store_text(at) }
+        pub fn is_empty(&self, at: i64) -> bool { native::store_is_empty(at) }
+    }
+    pub fn open(table: i64) { native::store_open(table) }
+    pub fn next() -> bool { native::store_next() }
+    pub fn change(sql: &str, values: Vec<Option<String>>) {
+        for value in values {
+            match value { Some(text) => native::store_give(text), None => native::store_give_nothing() }
+        }
+        native::store_change(sql.to_string());
+    }
+    pub struct Packed { all: String }
+    impl Packed {
+        pub fn new() -> Packed { Packed { all: "{}".to_string() } }
+        pub fn read(text: String) -> Packed { Packed { all: text } }
+        pub fn put(&mut self, name: &str, value: String) { self.all = native::pack_put(self.all.clone(), name.to_string(), value); }
+        pub fn has(&self, name: &str) -> bool { native::pack_has(self.all.clone(), name.to_string()) }
+        pub fn get(&self, name: &str) -> String { native::pack_get(self.all.clone(), name.to_string()) }
+        pub fn text(&self) -> String { self.all.clone() }
+    }
+}
+"#;
 
 /// A decimal is its sixteen bytes as two whole numbers, so that the script's
 /// can be copied like the real one.

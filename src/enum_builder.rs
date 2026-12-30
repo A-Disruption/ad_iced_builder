@@ -304,6 +304,16 @@ pub struct StructDef {
     pub id: Uuid,
     pub name: String,
     pub fields: Vec<FieldDef>,
+    /// Set if it is kept in the database.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<TableDef>,
+}
+
+/// How a struct is kept in the database.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TableDef {
+    /// The field that tells the rows apart.
+    pub key: Uuid,
 }
 
 /// What a list of fields belongs to.
@@ -589,9 +599,37 @@ impl TypeSystem {
                 id,
                 name,
                 fields: Vec::new(),
+                table: None,
             },
         );
         Ok(id)
+    }
+
+    /// Gives a struct a table in the database, or takes it away. It needs a
+    /// field to tell the rows apart, and gets one if it has none.
+    pub fn keep(&mut self, id: Uuid, kept: bool) -> Result<(), String> {
+        let def = self.structs.get_mut(&id).ok_or("The struct is gone")?;
+        if !kept {
+            def.table = None;
+            return Ok(());
+        }
+        let is_key = |field: &&FieldDef| {
+            field.name == "id" && crate::database::can_be_key(&field.field_type)
+        };
+        let key = match def.fields.iter().find(is_key) {
+            Some(field) => field.id,
+            None if def.fields.iter().any(|field| field.name == "id") => {
+                return Err("Its field id has to be a UUID, a text or a whole number".to_string());
+            }
+            None => {
+                let id = Uuid::new_v4();
+                let field = FieldDef { id, name: "id".to_string(), field_type: FieldType::Uuid };
+                def.fields.insert(0, field);
+                id
+            }
+        };
+        def.table = Some(TableDef { key });
+        Ok(())
     }
 
     pub fn get_struct(&self, struct_id: Uuid) -> Option<&StructDef> {

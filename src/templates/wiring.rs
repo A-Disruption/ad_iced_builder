@@ -338,7 +338,7 @@ fn made_flows(
         if let Some(mut flow) = begin(format!("New {one}"), list.button("new item")) {
             let blank = Value::Formula(format!("{}::new()", def.name));
             let mut item = vec![change(draft.clone(), blank)];
-            for id in def.fields.iter().filter(|field| is_id(field)) {
+            for id in def.fields.iter().filter(|field| is_id(def, field) && field.field_type == FieldType::Uuid) {
                 let id = form.state(form.made.item, vec![id.id])?;
                 item.push(change(id, Value::Formula("uuid::Uuid::new_v4()".to_string())));
             }

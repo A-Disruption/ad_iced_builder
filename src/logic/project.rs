@@ -27,7 +27,20 @@ pub struct Project<'a> {
     /// main view.
     pub routes: Vec<Uuid>,
     pub places: BTreeMap<Uuid, Place>,
+    /// The lists that are kept in the database.
+    pub kept: Vec<Kept>,
     state: BTreeMap<Uuid, Vec<StateField>>,
+}
+
+/// A list of a view's state that is kept in the database.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kept {
+    pub view: Uuid,
+    /// Its own ID.
+    pub field: Uuid,
+    pub name: String,
+    /// The struct of what is in it.
+    pub of: Uuid,
 }
 
 /// Where a view sits.
@@ -51,6 +64,32 @@ struct Wrap {
     /// The module of the view that is held.
     held: String,
     in_switcher: bool,
+}
+
+/// The lists that are kept, one for each table: with a second there would be
+/// two answers to what is in it.
+pub fn kept(views: &BTreeMap<Uuid, AppView>, types: &TypeSystem) -> Vec<Kept> {
+    let mut views: Vec<&AppView> = views.values().collect();
+    views.sort_by_key(|view| view.order);
+    let mut kept: Vec<Kept> = Vec::new();
+    for view in views {
+        for field in view.custom_state.iter().filter(|field| field.kept) {
+            if let Some(of) = could_keep(&field.field_type, types)
+                && !kept.iter().any(|other| other.of == of)
+            {
+                kept.push(Kept { view: view.id, field: field.id, name: field.name.clone(), of });
+            }
+        }
+    }
+    kept
+}
+
+/// The struct in a list, if that has a table to keep the list in.
+pub fn could_keep(ty: &FieldType, types: &TypeSystem) -> Option<Uuid> {
+    let FieldType::Vec(item) = ty else { return None };
+    let FieldType::CustomStruct(id) = **item else { return None };
+    crate::database::key(types.get_struct(id)?)?;
+    Some(id)
 }
 
 /// A field of a view's state and what it is there for.
@@ -91,6 +130,7 @@ impl<'a> Project<'a> {
             pages: Vec::new(),
             routes: Vec::new(),
             places: BTreeMap::new(),
+            kept: Vec::new(),
             state: BTreeMap::new(),
         };
         for view in views.values() {
@@ -104,6 +144,7 @@ impl<'a> Project<'a> {
             let state = project.state_of(view);
             project.state.insert(view.id, state);
         }
+        project.kept = kept(views, types);
         project
     }
 
@@ -224,7 +265,11 @@ impl<'a> Project<'a> {
             field: Field {
                 name: own.name.clone(),
                 ty: own.field_type.rust_type(self.types),
-                initial: own.initial(self.types),
+                // The rows come once they are loaded.
+                initial: match own.kept && could_keep(&own.field_type, self.types).is_some() {
+                    true => "Vec::new()".to_string(),
+                    false => own.initial(self.types),
+                },
                 public: true,
             },
             ty: Some(own.field_type.clone()),

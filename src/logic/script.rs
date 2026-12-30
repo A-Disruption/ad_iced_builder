@@ -14,6 +14,7 @@ use crate::code_gen_version_two::builder::{CodeBuilder, to_snake_case};
 use crate::code_gen_version_two::events::{self, HeldView, ViewRefInfo};
 use crate::code_gen_version_two::{CodeGeneratorV2, generated_view_type_name, types};
 use crate::data_structures::types::types::{Widget, WidgetId};
+use crate::database::{self, Schema};
 use crate::enum_builder::{EnumVariant, FieldDef, TypeSystem};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use uuid::Uuid;
@@ -38,7 +39,13 @@ pub struct Read {
     pub key: String,
     /// Its type, for a field.
     pub ty: Option<String>,
+    /// The function that reads it, if it is long enough to be read only when
+    /// it may have changed.
+    pub alone: Option<String>,
 }
+
+/// How many items of a list are written out for the panel.
+const MOST_ITEMS: usize = 200;
 
 /// Which event of which widget.
 pub type EventKey = (Uuid, WidgetId, &'static str);
@@ -55,6 +62,12 @@ pub struct Program {
     pub reads: Vec<Read>,
     /// The functions that run the flows no widget sets off.
     pub flows: HashMap<Uuid, String>,
+    /// The reads of their own that each function may change something about.
+    pub touches: HashMap<String, BTreeSet<usize>>,
+    /// How the lists that are kept in the database are asked for.
+    pub kept: Vec<String>,
+    /// The tables that go with this script.
+    pub schema: Schema,
     /// The pages the window can show, by their variants of `View`.
     pub pages: Vec<(Uuid, String)>,
     /// What is not finished in the flows.
@@ -274,8 +287,16 @@ impl CodeGeneratorV2<'_> {
             let view = all.iter().find(|view| view.id == *id).expect("it was placed");
             bodies.push(&format!("{place}: {}::{}::new().0,", view.module, view.struct_name));
         }
-        bodies.push("}; begin(&mut run); run }");
+        // With a database, it only begins once the rows are there.
+        let begins = if project.kept.is_empty() { "begin(&mut run); " } else { "" };
+        bodies.push(&format!("}}; {begins}run }}"));
         let shape = bodies.text.clone();
+
+        if !project.kept.is_empty() {
+            bodies.push("mod database {\nuse crate::types::*;");
+            bodies.push(&database::rust(types));
+            bodies.push("}");
+        }
 
         // What the flows do.
         let modules: Vec<(String, String)> = project
@@ -295,12 +316,36 @@ impl CodeGeneratorV2<'_> {
             bodies.push(&format!("{app}.{}", method.call()));
         }
         bodies.push("}");
+        let schema = match project.kept.is_empty() {
+            true => Schema::default(),
+            false => Schema::of(types),
+        };
+        let mut kept = Vec::new();
+        if !project.kept.is_empty() {
+            bodies.push("fn loaded(run: &mut Run) {\nuse crate::types::*;");
+            for list in &project.kept {
+                let name = &types.get_struct(list.of).expect("it is kept").name;
+                let place = format!("{}.{}", places.paths[&list.view], list.name);
+                bodies.push(&format!(
+                    "{{ let mut rows = Vec::new();\nstore::open({});\n\
+                     while store::next() {{ rows.push({name}::from_row(&store::Row {{}})); }}\n\
+                     for added in {place}.clone() {{ rows.push(added); }}\n{place} = rows; }}",
+                    kept.len()
+                ));
+                kept.push(schema.table(list.of).expect("it has a table").select());
+            }
+            bodies.push("begin(run);\n}");
+        }
+        // What each function says, with all that it runs.
+        let mut says: HashMap<String, String> = HashMap::new();
         let mut flows = HashMap::new();
         for (index, flow) in self.flows.iter().enumerate() {
             let signal = matches!(flow.trigger, Trigger::Timer { .. } | Trigger::Keys(_));
             if let Some(method) = logic.of_flow(flow.id).filter(|m| signal && !m.is_empty()) {
                 let name = format!("flow_{index}");
                 bodies.push(&format!("fn {name}(run: &mut Run) {{ {app}.{} }}", method.call()));
+                let call = format!("{app}.{}", method.call());
+                says.insert(name.clone(), everything(&call, &logic));
                 flows.insert(flow.id, name);
             }
         }
@@ -328,6 +373,11 @@ impl CodeGeneratorV2<'_> {
             }
         }
         bodies.push("all\n}");
+        for read in &reads {
+            if let (Some(name), Some(path)) = (&read.alone, places.paths.get(&read.view)) {
+                bodies.push(&format!("fn {name}(run: &mut Run) -> Vec<String> {{ {path}.{name}() }}"));
+            }
+        }
 
         // What the widgets report.
         let mut handlers = HashMap::new();
@@ -344,10 +394,25 @@ impl CodeGeneratorV2<'_> {
                 .filter(|method| method.owner == key.0 || project.is_shown(key.0))
                 .map(|method| format!("{}.{}", places.paths[&method.owner], method.call()))
                 .collect();
-            if write_event(&mut bodies, &name, &event, path, &calls.join("\n"), types) {
+            let calls = calls.join("\n");
+            if write_event(&mut bodies, &name, &event, path, &calls, types) {
+                let stored = event.store_plain.join("\n");
+                says.insert(name.clone(), stored + "\n" + everything(&calls, &logic).as_str());
                 handlers.insert(key, name);
             }
         }
+
+        let alone = reads.iter().enumerate().filter(|(_, read)| read.alone.is_some());
+        let alone: Vec<_> = alone.map(|(at, read)| (at, roots(read, &project))).collect();
+        let touched = |says: &String| {
+            let touches = |roots: &Vec<String>| {
+                roots.is_empty()
+                    || uses_itself(says)
+                    || roots.iter().any(|root| names(says).any(|name| name == root))
+            };
+            alone.iter().filter(|(_, roots)| touches(roots)).map(|(at, _)| *at).collect()
+        };
+        let touches = says.iter().map(|(name, says)| (name.clone(), touched(says))).collect();
 
         // The stand-ins, now that it is known which are used.
         let stand_ins = stand_ins::needed_by(&bodies.text);
@@ -374,12 +439,65 @@ impl CodeGeneratorV2<'_> {
             events: handlers,
             reads,
             flows,
+            touches,
+            kept,
+            schema,
             pages,
             notes,
             main: project.main,
             origins: out.origins,
         }
     }
+}
+
+/// Some calls with the lines of every flow they lead to.
+fn everything(calls: &str, logic: &Logic) -> String {
+    let mut all = calls.to_string();
+    let mut left: Vec<&Method> = logic.methods.iter().collect();
+    loop {
+        let runs = |method: &Method| all.contains(&format!(".{}(", method.name));
+        let Some(at) = left.iter().position(|method| runs(method)) else {
+            return all;
+        };
+        for line in &left.swap_remove(at).lines {
+            all.push('\n');
+            all.push_str(&line.text);
+        }
+    }
+}
+
+/// Every name in a piece of Rust.
+fn names(code: &str) -> impl Iterator<Item = &str> {
+    code.split(|c: char| !c.is_alphanumeric() && c != '_')
+}
+
+/// Whether a flow does something with all of its view at once.
+fn uses_itself(code: &str) -> bool {
+    code.match_indices("self").any(|(at, _)| {
+        let part_of_name = |c: char| c.is_alphanumeric() || c == '_';
+        let after = code[at + 4..].trim_start();
+        !code[..at].ends_with(part_of_name)
+            && !after.starts_with(part_of_name)
+            && !after.starts_with('.')
+    })
+}
+
+/// The fields a read looks at. Nothing if that cannot be told.
+fn roots(read: &Read, project: &Project<'_>) -> Vec<String> {
+    let code = match &read.ty {
+        Some(_) => return vec![read.key.clone()],
+        None => read.key.split_once(' ').map_or("", |(_, widget)| widget),
+    };
+    let mut roots = Vec::new();
+    crate::schema::each_widget(project.views[&read.view].hierarchy.root(), &mut |widget| {
+        if widget.id.0.to_string() == code {
+            let name = project.names[&read.view].get(&widget.id).map(|name| to_snake_case(name));
+            let rows = parts::rows(widget, &name.unwrap_or_default());
+            let fields = rows.split("self.").skip(1).filter_map(|rest| names(rest).next());
+            roots.extend(fields.map(str::to_string));
+        }
+    });
+    roots
 }
 
 /// Where in a run each view is: inside the application, or on its own if
@@ -511,17 +629,30 @@ fn write_reads(
     notes: &mut Vec<(Origin, String)>,
 ) {
     let mut body = Writer::default();
+    // The long ones, each with the function it gets.
+    let mut alone = Writer::default();
     let held = |field: &Field| {
         view.refs.iter().any(|vr| vr.views().any(|(name, ..)| name == field.name))
     };
     for (field, _) in view.fields.iter().filter(|(field, _)| !held(field)) {
-        body.push(&format!("{},", way_out(field)));
-        reads.push(Read { view: view.id, key: field.name.clone(), ty: Some(field.ty.clone()) });
+        let name = field.ty.starts_with("Vec<").then(|| format!("read_{}", reads.len()));
+        match &name {
+            // Nobody reads that many in the panel.
+            Some(name) => alone.push(&format!(
+                "pub fn {name}(&self) -> Vec<String> {{ vec![if self.{0}.len() > {MOST_ITEMS} \
+                 {{ format!(\"[{{}} items]\", self.{0}.len()) }} else {{ {1} }}] }}",
+                field.name,
+                way_out(field)
+            )),
+            None => body.push(&format!("{},", way_out(field))),
+        }
+        let (key, ty) = (field.name.clone(), Some(field.ty.clone()));
+        reads.push(Read { view: view.id, key, ty, alone: name });
     }
     if view.page.is_some() {
         body.push("format!(\"{:?}\", self.current_view),");
         let (key, ty) = ("current_view".to_string(), Some("View".to_string()));
-        reads.push(Read { view: view.id, key, ty });
+        reads.push(Read { view: view.id, key, ty, alone: None });
     }
     for (index, parts::Shown { key, code, text }) in shown.iter().enumerate() {
         if shown[..index].iter().any(|other| other.key == *key) {
@@ -531,8 +662,15 @@ fn write_reads(
         if let Err(why) = check::formula(code) {
             notes.push((origin, why));
         } else if !without.contains(&origin) {
-            body.push_from(Some(origin), &format!("{text},"));
-            reads.push(Read { view: view.id, key: key.clone(), ty: None });
+            let name = key.starts_with("rows ").then(|| format!("read_{}", reads.len()));
+            match &name {
+                Some(name) => alone.push_from(
+                    Some(origin),
+                    &format!("pub fn {name}(&self) -> Vec<String> {{ vec![{text}] }}"),
+                ),
+                None => body.push_from(Some(origin), &format!("{text},")),
+            }
+            reads.push(Read { view: view.id, key: key.clone(), ty: None, alone: name });
         }
     }
 
@@ -543,7 +681,11 @@ fn write_reads(
     for (line, origin) in body.text.lines().zip(body.origins) {
         out.push_from(origin, line);
     }
-    out.push("]\n}\n}\n}");
+    out.push("]\n}");
+    for (line, origin) in alone.text.lines().zip(alone.origins) {
+        out.push_from(origin, line);
+    }
+    out.push("}\n}");
 }
 
 /// Writes the function that takes an event in. Not every event has one: what

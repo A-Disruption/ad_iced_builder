@@ -4,7 +4,7 @@ use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType
 use crate::enum_builder::TypeSystem;
 use crate::logic::flows::{Logic, Method};
 use crate::logic::parts::{self, WidgetEvent};
-use crate::logic::project::Project;
+use crate::logic::project::{Kept, Project};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
@@ -53,12 +53,26 @@ impl<'c> ViewCode<'c> {
         held.into_iter().flatten()
     }
 
+    /// Whether it is the application, and keeps lists in a database.
+    pub fn has_database(&self) -> bool {
+        self.view.is_main && self.kept().next().is_some()
+    }
+
+    /// The lists in the database that the application shows somewhere.
+    pub fn kept(&self) -> impl Iterator<Item = &'c Kept> {
+        let project = self.project;
+        project.kept.iter().filter(|kept| project.is_shown(kept.view))
+    }
+
     /// The timers and shortcuts it listens to, with their messages.
     pub fn signals(&self) -> Vec<(&'c AppFlow, String)> {
         if !self.view.is_main {
             return Vec::new();
         }
-        let mut taken: Vec<String> = ["Frame", "ViewMessages", "Noop"].map(String::from).to_vec();
+        let mut taken: Vec<String> = 
+            ["Frame", "ViewMessages", "Noop", "DatabaseLoaded", "DatabaseSaved"]
+                .map(String::from)
+                .to_vec();
         taken.extend(self.held().map(|held| held.variant.clone()));
         crate::schema::each_widget(self.root(), &mut |widget| {
             let events = parts::events(widget, self.names(), self.types());
@@ -644,6 +658,11 @@ pub fn generate_message_enum(b: &mut CodeBuilder, code: &ViewCode<'_>) {
         variants.push("/// A drag, a caption button, or a focus change in the title bar.".to_string());
         variants.push("Frame(FrameAction),".to_string());
     }
+    if code.has_database() {
+        variants.push("/// The lists that are kept in the database.".to_string());
+        variants.push("DatabaseLoaded(Result<database::Lists, String>),".to_string());
+        variants.push("DatabaseSaved(Result<(), String>),".to_string());
+    }
     for held in code.held() {
         variants.push(format!("{}({}::Message),", held.variant, held.module_name));
     }
@@ -702,12 +721,28 @@ pub fn generate_view_selection_enums(b: &mut CodeBuilder, view_refs: &[ViewRefIn
 }
 
 pub fn generate_update(b: &mut CodeBuilder, code: &ViewCode<'_>) {
-    b.line("pub fn update(&mut self, message: Message) -> Task<Message> {");
+    if code.has_database() {
+        b.line("pub fn update(&mut self, message: Message) -> Task<Message> {");
+        b.increase_indent();
+        b.line("let task = self.handle(message);");
+        b.line("// Whatever that changed is saved together, on a thread of its own.");
+        b.line("Task::batch([task, database::save().map(Message::DatabaseSaved)])");
+        b.decrease_indent();
+        b.line("}");
+        b.newline();
+        b.line("fn handle(&mut self, message: Message) -> Task<Message> {");
+    } else {
+        b.line("pub fn update(&mut self, message: Message) -> Task<Message> {");
+    }
     b.increase_indent();
     b.line("match message {");
     b.increase_indent();
 
     let mut any = code.uses_native_frame;
+    if code.has_database() {
+        any = true;
+        generate_database_arms(b, code);
+    }
     if code.uses_native_frame {
         b.line("Message::Frame(action) => {");
         b.increase_indent();
@@ -762,6 +797,42 @@ pub fn generate_update(b: &mut CodeBuilder, code: &ViewCode<'_>) {
     b.line("Task::none()");
     b.decrease_indent();
     b.line("}");
+}
+
+fn generate_database_arms(b: &mut CodeBuilder, code: &ViewCode<'_>) {
+    b.line("Message::DatabaseLoaded(Ok(lists)) => {");
+    b.increase_indent();
+    b.line("// What was added in the meantime comes last.");
+    for kept in code.kept() {
+        let place = format!("self{}.{}", code.project.places[&kept.view].path, kept.name);
+        let list = database_list(code.project, kept);
+        b.line(&format!("let added = std::mem::replace(&mut {place}, lists.{list});"));
+        b.line(&format!("{place}.extend(added);"));
+    }
+    for method in code.starts() {
+        b.line(&format!("self.{}", method.call()));
+    }
+    b.decrease_indent();
+    b.line("}");
+    b.line("Message::DatabaseLoaded(Err(problem)) => {");
+    b.increase_indent();
+    b.line("self.database_problem = Some(problem);");
+    for method in code.starts() {
+        b.line(&format!("self.{}", method.call()));
+    }
+    b.decrease_indent();
+    b.line("}");
+    b.line("Message::DatabaseSaved(saved) => {");
+    b.increase_indent();
+    b.line("self.database_problem = saved.err().map(|problem| format!(\"Not saved: {problem}\"));");
+    b.decrease_indent();
+    b.line("}");
+}
+
+/// What the lists that were loaded call one of them: the name of its table.
+pub fn database_list(project: &Project<'_>, kept: &Kept) -> String {
+    let schema = crate::database::Schema::of(project.types);
+    schema.table(kept.of).map(|table| table.name.clone()).unwrap_or_default()
 }
 
 /// Hands a message to the view it is for, and then does what the flows here

@@ -14,7 +14,7 @@ use crate::action_system::flow::{Which,
 use crate::code_gen_version_two::builder::{sanitize_name, to_pascal_case};
 use crate::code_gen_version_two::types::enum_variant_constructor;
 use crate::data_structures::types::types::WidgetId;
-use crate::enum_builder::{FieldType, TypeSystem};
+use crate::enum_builder::{FieldType, StructDef, TypeSystem};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
@@ -104,7 +104,9 @@ fn is_copied(rust: &str) -> bool {
 }
 
 /// Methods the generated project has already.
-const TAKEN: [&str; 14] = [
+const TAKEN: [&str; 16] = [
+    "handle",
+    "page",
     "new",
     "update",
     "view",
@@ -279,7 +281,7 @@ pub type Local = (String, Option<FieldType>);
 const DATE_SELECTION: &str = "widgets::date_picker::DateSelection";
 
 /// Names a flow's method uses for itself.
-const KEPT: [&str; 5] = ["at", "old", "other", "number", "run"];
+const KEPT: [&str; 7] = ["at", "old", "other", "number", "run", "key", "added"];
 
 fn local(carried: &Carried, types: &TypeSystem) -> Local {
     let ty = FieldType::choices(types).into_iter().find(|ty| ty.rust_type(types) == carried.ty);
@@ -346,6 +348,21 @@ pub fn at_hand(project: &Project<'_>, flow: &AppFlow, node: &Node) -> Vec<Local>
         all.push(("old".to_string(), Some(*item)));
     }
     with_fields(all, project.types)
+}
+
+/// Whether Rust the user wrote may change a list. It does not if all it does
+/// with it is look.
+fn changes(code: &str, list: &str) -> bool {
+    const LOOKS: [&str; 9] = [
+        ".iter()", ".len()", ".is_empty()", ".get(", ".first()", ".last()", ".contains(", ".clone()",
+        ".to_vec()",
+    ];
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(list).any(|(at, _)| {
+        let (before, after) = (&code[..at], &code[at + list.len()..]);
+        let whole = !before.ends_with(is_word) && !after.starts_with(is_word);
+        whole && !LOOKS.iter().any(|look| after.trim_start().starts_with(look))
+    })
 }
 
 struct Writer<'p> {
@@ -514,6 +531,23 @@ impl<'p> Writer<'p> {
         }
     }
 
+    /// The struct in a list that is kept in the database.
+    fn kept(&self, list: &Option<FieldRef>) -> Option<&'p StructDef> {
+        let list = list.as_ref().filter(|list| list.path.is_empty())?;
+        let FieldSource::Own(id) = list.source else { return None };
+        let kept = self.project.kept.iter().find(|kept| kept.field == id)?;
+        self.project.types.get_struct(kept.of)
+    }
+
+    /// Saves all of a list that something else than an item changed in.
+    fn keep_whole(&mut self, list: &Option<FieldRef>, depth: usize) {
+        if let Some(def) = self.kept(list)
+            && let Ok((_, place)) = self.field(list.as_ref().expect("it is kept"))
+        {
+            self.line(depth, format!("{}::replace_all(&{place});", def.name));
+        }
+    }
+
     /// Rust for the place of an item, if it is there.
     fn which(&self, which: &Which, list: &str, item: &FieldType) -> Result<String, String> {
         match which {
@@ -636,12 +670,35 @@ impl<'p> Writer<'p> {
                 Ok(flow.next(id, 0))
             }
             NodeKind::AddItem { list, value } => {
+                let kept = self.kept(list);
                 let (list, item) = self.list(list)?;
                 let value = self.value(value, Some(&item))?;
-                self.line(depth, format!("{list}.push({value});"));
+                let Some(key) = kept.and_then(crate::database::key) else {
+                    self.line(depth, format!("{list}.push({value});"));
+                    return Ok(flow.next(id, 0));
+                };
+                // One without a key gets one that is not taken.
+                let name = &key.name;
+                let (blank, new) = match key.field_type {
+                    FieldType::String => ("", String::new()),
+                    FieldType::Uuid => ("uuid::Uuid::nil()", "uuid::Uuid::new_v4()".to_string()),
+                    _ => ("0", format!("{list}.iter().map(|other| other.{name}).max().unwrap_or(0) + 1")),
+                };
+                match blank {
+                    "" => self.line(depth, format!("let added = {value};")),
+                    blank => {
+                        self.line(depth, format!("let mut added = {value};"));
+                        self.line(depth, format!("if added.{name} == {blank} {{"));
+                        self.line(depth + 1, format!("added.{name} = {new};"));
+                        self.line(depth, "}");
+                    }
+                }
+                self.line(depth, "added.insert();");
+                self.line(depth, format!("{list}.push(added);"));
                 Ok(flow.next(id, 0))
             }
             NodeKind::ChangeItem { list, which, changes } => {
+                let kept = self.kept(list).is_some();
                 let (list, item) = self.list(list)?;
                 let which = self.which(which, &list, &item)?;
                 if changes.is_empty() {
@@ -664,13 +721,18 @@ impl<'p> Writer<'p> {
                 if written.iter().any(|line| mentions(line, "old")) {
                     written.insert(0, format!("let old = {list}[at].clone();"));
                 }
+                if kept {
+                    written.insert(0, format!("let key = {list}[at].row_key();"));
+                    written.push(format!("{list}[at].update(key);"));
+                }
                 let opening = |at: &str| format!("if let Some({at}) = {which} {{");
                 Ok(self.two_ways(node, opening, written, depth))
             }
             NodeKind::RemoveItem { list, which } => {
+                let delete = if self.kept(list).is_some() { ".delete()" } else { "" };
                 let (list, item) = self.list(list)?;
                 let which = self.which(which, &list, &item)?;
-                let removed = vec![format!("{list}.remove(at);")];
+                let removed = vec![format!("{list}.remove(at){delete};")];
                 let opening = |at: &str| format!("if let Some({at}) = {which} {{");
                 Ok(self.two_ways(node, opening, removed, depth))
             }
@@ -711,6 +773,7 @@ impl<'p> Writer<'p> {
                 for (text, export_only) in assigned(field, &place, &ty.default_value(types)) {
                     self.push(depth, text, export_only);
                 }
+                self.keep_whole(&Some(field.clone()), depth);
                 Ok(flow.next(id, 0))
             }
             NodeKind::Read { from, to, name } => {
@@ -734,6 +797,12 @@ impl<'p> Writer<'p> {
                     .ok_or("It uses a page that nothing shows yet")?;
                 for line in in_view(&super::check::statements(code)?, &path).lines() {
                     self.line(depth, line);
+                }
+                let kept = self.project.kept.iter();
+                for kept in kept.filter(|kept| changes(code, &kept.name)).collect::<Vec<_>>() {
+                    let source = FieldSource::Own(kept.field);
+                    let list = FieldRef { view: kept.view, source, path: Vec::new() };
+                    self.keep_whole(&Some(list), depth);
                 }
                 Ok(flow.next(id, 0))
             }
@@ -771,6 +840,7 @@ impl<'p> Writer<'p> {
                             for (text, export_only) in lines {
                                 self.push(depth, text, export_only);
                             }
+                            self.keep_whole(&change.field, depth);
                         }
                         Err(problem) => self.note(id, problem),
                     }

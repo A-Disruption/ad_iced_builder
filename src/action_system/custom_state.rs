@@ -14,6 +14,9 @@ pub struct CustomStateField {
     /// Rust for the initial value, when it is not the one its type starts
     /// with. Empty otherwise, so it follows the type through a rename.
     pub default_expr: String,
+    /// Whether this list is kept in the table of what is in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
 }
 
 impl CustomStateField {
@@ -25,6 +28,7 @@ impl CustomStateField {
             display_name,
             field_type: FieldType::String,
             default_expr: String::new(),
+            kept: false,
         }
     }
 

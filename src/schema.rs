@@ -10,6 +10,7 @@ use crate::action_system::CustomStateField;
 use crate::action_system::flow::AppFlow;
 use crate::logic::flows::{formulas_mut, home, renamed_field, with_names};
 use crate::logic::parts::{self, mentions};
+use crate::logic::project::{could_keep, kept};
 use crate::data_structures::types::types::{AppView, Widget, WidgetId};
 use crate::enum_builder::{self, FieldDef, FieldOwner, FieldType, TypeId, TypeSystem};
 
@@ -403,6 +404,8 @@ pub struct Row {
     pub field_type: Option<FieldType>,
     /// What the user's own state starts as.
     pub initial: Option<Initial>,
+    /// Whether a list is kept in the database, if it could be.
+    pub kept: Option<bool>,
     /// Why the project cannot be built with this in it.
     pub problem: Option<String>,
 }
@@ -446,6 +449,7 @@ pub fn tables(
         type_label: field_type.label(types),
         field_type: Some(field_type.clone()),
         initial: None,
+        kept: None,
         problem: match field_type.base() {
             FieldType::Missing(name) => Some(format!("There is no type called '{name}'")),
             _ => None,
@@ -464,6 +468,8 @@ pub fn tables(
                     of_type: field.field_type.default_value(types),
                     own: field.default_expr.clone(),
                 }),
+                kept: crate::logic::project::could_keep(&field.field_type, types)
+                    .map(|_| field.kept),
                 ..row(RowId::Field(field.id), &field.name, &field.field_type)
             });
 
@@ -477,6 +483,7 @@ pub fn tables(
                 type_label: ty.clone(),
                 field_type: None,
                 initial: None,
+                kept: None,
                 problem: None,
             }
         });
@@ -523,6 +530,7 @@ pub fn tables(
                     type_label: String::new(),
                     field_type: None,
                     initial: None,
+                    kept: None,
                     problem: None,
                 };
                 let fields = variant.fields.iter().map(|field| {
@@ -716,6 +724,10 @@ pub enum Edit {
     /// One place down, or else up.
     MoveRow(TableId, RowId, bool),
     RemoveRow(TableId, RowId),
+    /// Whether a struct has a table in the database.
+    Keep(Uuid, bool),
+    /// Whether a list in a view's state is kept in the table of its struct.
+    KeepList(TableId, RowId, bool),
 }
 
 impl Edit {
@@ -726,6 +738,7 @@ impl Edit {
             Self::RemoveTable(table) | Self::RenameTable(table, _) | Self::AddRow(table) => {
                 Some((*table, None))
             }
+            Self::Keep(id, _) => Some((TableId::Struct(*id), None)),
             Self::AddVariantField(of, variant) => {
                 Some((TableId::Enum(*of), Some(RowId::Variant(*variant))))
             }
@@ -733,6 +746,7 @@ impl Edit {
             | Self::SetType(table, row, _)
             | Self::SetInitial(table, row, _)
             | Self::MoveRow(table, row, _)
+            | Self::KeepList(table, row, _)
             | Self::RemoveRow(table, row) => Some((*table, Some(*row))),
         }
     }
@@ -788,7 +802,7 @@ fn shift<T>(items: &mut [T], is: impl Fn(&T) -> bool, down: bool) {
 /// has now, the widgets' included.
 fn check_state_name(name: &str, own: Option<RowId>, rows: &[Row]) -> Result<(), String> {
     // What a generated view keeps for itself.
-    const TAKEN: &[&str] = &["frame", "current_view", "title_bar"];
+    const TAKEN: &[&str] = &["frame", "current_view", "title_bar", "database_problem"];
 
     enum_builder::validate_field_name(name)?;
     if TAKEN.contains(&name) {
@@ -817,8 +831,17 @@ pub fn edit(
             .iter()
             .find(|table| table.id == TableId::State(view))
             .map_or(&[][..], |table| &table.rows);
+        let kept_elsewhere = match &edit {
+            Edit::KeepList(_, RowId::Field(field), true) => views
+                .get(&view)
+                .and_then(|view| view.custom_state.iter().find(|own| own.id == *field))
+                .and_then(|field| could_keep(&field.field_type, types))
+                .and_then(|of| kept(views, types).into_iter().find(|kept| kept.of == of))
+                .map(|kept| format!("{} on {}", kept.name, views[&kept.view].name)),
+            _ => None,
+        };
         let view = views.get_mut(&view).ok_or("That view is gone")?;
-        edit_state(types, view, flows, rows, row, edit)?;
+        edit_state(types, view, flows, rows, row, edit, kept_elsewhere)?;
         return Ok(None);
     }
 
@@ -877,6 +900,7 @@ pub fn edit(
             types.rename_field(owner, field, name)?;
         }
         Edit::SetType(table, row, field_type) => {
+            check_key(types, table, row, Some(&field_type))?;
             let (owner, field) = owner(table, row).ok_or(NOT_YOURS)?;
             types.set_field_type(owner, field, field_type)?;
         }
@@ -893,12 +917,44 @@ pub fn edit(
             types.remove_variant(id, variant)?;
         }
         Edit::RemoveRow(table, row) => {
+            check_key(types, table, row, None)?;
             let (owner, field) = owner(table, row).ok_or(NOT_YOURS)?;
             types.remove_field(owner, field)?;
         }
         Edit::SetInitial(..) => return Err("Only state has a value to start with".to_string()),
+        Edit::Keep(id, kept) => {
+            types.keep(id, kept)?;
+            keep_a_list(types, views, id);
+        }
+        Edit::KeepList(..) => return Err("Only a list in the state can be kept".to_string()),
     }
     Ok(None)
+}
+
+/// Has the first list there is of a struct be the one in its table, unless
+/// one is already.
+pub fn keep_a_list(types: &TypeSystem, views: &mut BTreeMap<Uuid, AppView>, id: Uuid) {
+    if kept(views, types).iter().any(|kept| kept.of == id) {
+        return;
+    }
+    let mut views: Vec<_> = views.values_mut().collect();
+    views.sort_by_key(|view| view.order);
+    let mut fields = views.into_iter().flat_map(|view| &mut view.custom_state);
+    if let Some(field) = fields.find(|f| could_keep(&f.field_type, types) == Some(id)) {
+        field.kept = true;
+    }
+}
+
+/// The key of a table has to stay one.
+fn check_key(types: &TypeSystem, table: TableId, row: RowId, to: Option<&FieldType>) -> Result<(), String> {
+    let (TableId::Struct(id), RowId::Field(field)) = (table, row) else { return Ok(()) };
+    let is_key = types.get_struct(id).and_then(crate::database::key).is_some_and(|key| key.id == field);
+    match is_key && !to.is_some_and(crate::database::can_be_key) {
+        true => Err("The database tells the rows apart by this. It can be a UUID, a text or \
+                     a whole number"
+            .to_string()),
+        false => Ok(()),
+    }
 }
 
 fn add_field(types: &mut TypeSystem, owner: FieldOwner) -> Result<Uuid, String> {
@@ -914,6 +970,7 @@ fn edit_state(
     rows: &[Row],
     row: Option<RowId>,
     edit: Edit,
+    kept_elsewhere: Option<String>,
 ) -> Result<(), String> {
     let id = match row {
         None => None,
@@ -953,6 +1010,16 @@ fn edit_state(
                 value
             };
         }
+        Edit::KeepList(_, _, kept) => {
+            let field = field?;
+            if kept
+                && let Some(other) = kept_elsewhere
+            {
+                return Err(format!("The rows of this table are in {other} already"));
+            }
+            field.kept = kept;
+        }
+        Edit::Keep(..) => return Err("Only a struct can have a table".to_string()),
         Edit::MoveRow(_, _, down) => {
             shift(&mut view.custom_state, |field| Some(field.id) == id, down);
         }

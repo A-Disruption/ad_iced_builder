@@ -68,6 +68,8 @@ rawr-runtime = { git = "https://github.com/airstrike/rawr", rev = "3520fb54e4dd3
 # The real crates behind the stand-ins a running project uses.
 chrono = "0.4"
 rust_decimal = "1"
+# The test database behind the preview.
+rusqlite = { version = "0.44", features = ["bundled", "functions", "backup"] }
 #tree_sitter_highlighter = { path = "C:/Rust Projects/tree_sitter_highlighter" }
 tree_sitter_highlighter = { git = "https://github.com/A-Disruption/tree_sitter_highlighter", branch = "master" }
 

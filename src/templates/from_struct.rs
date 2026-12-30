@@ -97,7 +97,7 @@ pub fn in_words(name: &str) -> String {
     }
 }
 
-fn plural(word: &str) -> String {
+pub fn plural(word: &str) -> String {
     let vowel_y = ["ay", "ey", "oy", "uy"].iter().any(|end| word.ends_with(end));
     if word.ends_with('y') && !vowel_y {
         format!("{}ies", &word[..word.len() - 1])
@@ -109,8 +109,15 @@ fn plural(word: &str) -> String {
 }
 
 /// Whether a field is there to tell one from another, and nothing to show.
-pub(super) fn is_id(field: &FieldDef) -> bool {
-    field.name == "id" && field.field_type == FieldType::Uuid
+pub(super) fn is_id(def: &StructDef, field: &FieldDef) -> bool {
+    let is_key = crate::database::key(def).is_some_and(|key| key.id == field.id);
+    match field.field_type {
+        FieldType::Uuid => is_key || field.name == "id",
+        // Someone has to come up with a text.
+        FieldType::String => false,
+        // The next number is found when one is added.
+        _ => is_key,
+    }
 }
 
 /// A field on a detail page or a form. `item` is Rust for what the page is
@@ -176,7 +183,7 @@ fn entry(field: &FieldDef, shape: Shape, types: &TypeSystem, item: &str) -> Node
 fn table(def: &StructDef) -> Node {
     Node::new(WidgetType::DataTable).rows_of(
         def.id,
-        def.fields.iter().filter(|field| !is_id(field)).map(|field| field.name.clone()).collect(),
+        def.fields.iter().filter(|field| !is_id(def, field)).map(|field| field.name.clone()).collect(),
     )
 }
 
@@ -186,7 +193,7 @@ fn page(def: &StructDef, shape: Shape, types: &TypeSystem, item: &str) -> (Strin
     let entries: Vec<Node> = def
         .fields
         .iter()
-        .filter(|field| !is_id(field))
+        .filter(|field| !is_id(def, field))
         .map(|field| entry(field, shape, types, item))
         .collect();
 
@@ -292,6 +299,7 @@ pub fn insert(
         known: def.fields.iter().map(|field| field.id).collect(),
     });
     view.custom_state.extend(state);
+    crate::schema::keep_a_list(types, views, struct_id);
     Some(wiring::connect(views, types, flows, *selected))
 }
 
@@ -326,7 +334,7 @@ fn new_fields<'a>(view: &AppView, types: &'a TypeSystem) -> Option<(&'a StructDe
     let fields: Vec<_> = def
         .fields
         .iter()
-        .filter(|field| !made.known.contains(&field.id) && !shown(field))
+        .filter(|field| !made.known.contains(&field.id) && !shown(field) && !is_id(def, field))
         .collect();
 
     (!fields.is_empty()).then_some((def, fields))

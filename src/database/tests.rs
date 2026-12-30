@@ -1,0 +1,253 @@
+use super::store::{Change, Db, rename_inside, read_as};
+use super::test_db::TestDatabase;
+use super::updates::updates;
+use super::*;
+use crate::code_gen_version_two::compile_check::{finished, order_types};
+use crate::enum_builder::FieldOwner;
+use std::path::PathBuf;
+
+/// Tables that change along with a project.
+struct Changing {
+    types: TypeSystem,
+    now: Schema,
+    db: Db,
+}
+
+impl Changing {
+    fn new(types: TypeSystem) -> Self {
+        let mut db = Db::default();
+        db.open(None).unwrap();
+        let mut it = Self { types, now: Schema::default(), db };
+        it.follow();
+        it
+    }
+
+    fn follow(&mut self) -> String {
+        let (now, sql) = updates(&self.now, &Schema::of(&self.types));
+        self.db.connection().unwrap().execute_batch(&sql).unwrap_or_else(|e| panic!("{e}\n{sql}"));
+        self.now = now;
+        let (again, nothing) = updates(&self.now, &Schema::of(&self.types));
+        assert_eq!((&again, nothing.as_str()), (&self.now, ""), "after\n{sql}");
+        sql
+    }
+
+    fn rows(&mut self, sql: &str) -> Vec<String> {
+        let rows = self.db.rows(sql).unwrap();
+        let cell = |cell: Option<String>| cell.unwrap_or("-".to_string());
+        rows.into_iter()
+            .map(|row| row.0.into_iter().map(cell).collect::<Vec<_>>().join("|"))
+            .collect()
+    }
+}
+
+/// Orders with a customer, a total, a status and what they were paid with.
+fn orders() -> (Changing, Uuid, [Uuid; 5]) {
+    let mut types = TypeSystem::new();
+    let status = types.add_enum("Status".into(), vec!["Open".into(), "Paid".into()]).unwrap();
+    let place = types.add_struct("Place".into()).unwrap();
+    types.add_struct_field(place, "street".into(), FieldType::String).unwrap();
+    let order = types.add_struct("Order".into()).unwrap();
+    for (name, ty) in [
+        ("customer", FieldType::String),
+        ("total", FieldType::String),
+        ("status", FieldType::CustomEnum(status)),
+        ("place", FieldType::CustomStruct(place)),
+    ] {
+        types.add_struct_field(order, name.into(), ty).unwrap();
+    }
+    types.keep(order, true).unwrap();
+    let ids: Vec<Uuid> = types.structs[&order].fields.iter().map(|field| field.id).collect();
+    let mut all = Changing::new(types);
+    let insert = Schema::of(&all.types).table(order).unwrap().insert();
+    let row = |values: [&str; 5]| Change {
+        sql: insert.clone(),
+        values: values.map(|value| Some(value.to_string())).to_vec(),
+    };
+    all.db
+        .save(&[
+            row(["a", "Ann", "12.50", "Paid", r#"{"value":"","value.street":"Hill"}"#]),
+            row(["b", "O'Brien", "soon", "Open", r#"{"value":"","value.street":"Dale"}"#]),
+        ])
+        .unwrap();
+    (all, order, ids.try_into().unwrap())
+}
+
+#[test]
+fn a_new_name_keeps_the_rows() {
+    let (mut all, order, [_, customer, total, ..]) = orders();
+    let owner = FieldOwner::Struct(order);
+    // Two that trade names, which SQL reserves on top of it.
+    for (field, name) in [(customer, "group"), (total, "customer"), (customer, "total")] {
+        all.types.rename_field(owner, field, name.into()).unwrap();
+    }
+    all.types.rename(TypeId::Struct(order), "Purchase".into()).unwrap();
+    all.follow();
+    assert_eq!(
+        all.rows("SELECT total, customer FROM purchases"),
+        ["Ann|12.50", "O'Brien|soon"]
+    );
+}
+
+#[test]
+fn names_inside_the_cells_follow_too() {
+    let (mut all, _, _) = orders();
+    let status = all.types.get_enum_by_name("Status").unwrap().clone();
+    let [open, paid] = [0, 1].map(|at| status.variants[at].id);
+    all.types.update_variant(status.id, open, "Waiting".into()).unwrap();
+    all.types.update_variant(status.id, paid, "Open".into()).unwrap();
+    let place = all.types.get_struct_by_name("Place").unwrap().clone();
+    let owner = FieldOwner::Struct(place.id);
+    all.types.rename_field(owner, place.fields[0].id, "road".into()).unwrap();
+    all.follow();
+    assert_eq!(
+        all.rows("SELECT status, place FROM orders"),
+        [
+            r#"Open|{"value":"","value.road":"Hill"}"#,
+            r#"Waiting|{"value":"","value.road":"Dale"}"#
+        ]
+    );
+}
+
+#[test]
+fn what_is_removed_stays_behind_and_can_come_back() {
+    let (mut all, order, [_, customer, ..]) = orders();
+    let before = all.types.clone();
+    let owner = FieldOwner::Struct(order);
+    all.types.remove_field(owner, customer).unwrap();
+    all.follow();
+    // Another by the same name is not the one that is gone.
+    all.types.add_struct_field(order, "customer".into(), FieldType::I64).unwrap();
+    all.follow();
+    assert_eq!(all.rows("SELECT customer, old_customer FROM orders"), ["0|Ann", "0|O'Brien"]);
+
+    all.types = before.clone();
+    all.follow();
+    assert_eq!(all.rows("SELECT customer FROM orders"), ["Ann", "O'Brien"]);
+
+    all.types.keep(order, false).unwrap();
+    all.follow();
+    all.types = before;
+    all.follow();
+    assert_eq!(all.rows("SELECT customer FROM orders"), ["Ann", "O'Brien"]);
+}
+
+#[test]
+fn another_type_takes_what_it_can_read() {
+    let (mut all, order, [_, customer, total, status, _]) = orders();
+    let owner = FieldOwner::Struct(order);
+    let maybe = |ty| FieldType::Option(Box::new(ty));
+    all.types.set_field_type(owner, total, maybe(FieldType::Decimal)).unwrap();
+    all.types.set_field_type(owner, customer, maybe(FieldType::String)).unwrap();
+    // One of its variants gets a field, which makes it another kind of cell.
+    let id = all.types.get_enum_by_name("Status").unwrap().id;
+    let paid = all.types.enums[&id].variants[1].id;
+    all.types.add_variant_field(id, paid, "on".into(), FieldType::Date).unwrap();
+    all.follow();
+    assert_eq!(
+        all.rows("SELECT customer, total, old_total, status FROM orders"),
+        [r#"Ann|12.50|12.50|{"value":"Paid"}"#, r#"O'Brien|-|soon|{"value":"Open"}"#]
+    );
+    all.types.enums.get_mut(&id).unwrap().variants[1].fields.clear();
+    all.types.set_field_type(owner, total, FieldType::Decimal).unwrap();
+    all.follow();
+    assert_eq!(all.rows("SELECT total, status FROM orders"), ["12.50|Paid", "0|Open"]);
+    let _ = status;
+}
+
+#[test]
+fn another_key_makes_the_table_again() {
+    let (mut all, order, [id, ..]) = orders();
+    all.types.set_field_type(FieldOwner::Struct(order), id, FieldType::I64).unwrap();
+    all.follow();
+    assert_eq!(all.rows("SELECT id, customer FROM orders"), ["1|Ann", "2|O'Brien"]);
+    assert_eq!(all.rows("SELECT id, customer FROM old_orders"), ["a|Ann", "b|O'Brien"]);
+    all.types.set_field_type(FieldOwner::Struct(order), id, FieldType::Uuid).unwrap();
+    all.follow();
+    let ids = all.rows("SELECT id FROM orders");
+    assert!(ids.len() == 2 && ids.iter().all(|id| Uuid::parse_str(id).is_ok()), "{ids:?}");
+}
+
+#[test]
+fn text_is_only_read_as_what_it_is() {
+    for (text, kind, read) in [
+        (" 12 ", "whole", Some("12")),
+        ("12.0", "whole", Some("12")),
+        ("12.5", "whole", None),
+        ("-0.10", "decimal", Some("-0.10")),
+        ("1e5", "decimal", None),
+        ("yes", "yes_no", Some("1")),
+        ("2026-02-03T10:00:00", "date", Some("2026-02-03")),
+        ("2026-13-03", "date", None),
+        ("2026-02-03 09:30:00", "date_time", Some("2026-02-03T09:30:00")),
+        ("2026-02-03", "date_time", Some("2026-02-03T00:00:00")),
+        ("Paid", "one of Open Paid", Some("Paid")),
+        ("Gone", "one of Open Paid", None),
+        ("nonsense", "uuid", None),
+    ] {
+        assert_eq!(read_as(text, kind).as_deref(), read, "{text} as {kind}");
+    }
+    assert_eq!(
+        rename_inside(r#"{"value":"1","value.0.a.b":"x"}"#, "value.*.a", "value.*.c"),
+        r#"{"value":"1","value.0.c.b":"x"}"#
+    );
+}
+
+fn folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("adui-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+#[test]
+fn a_file_of_someone_else_is_left_alone() {
+    let folder = folder("others");
+    let project = folder.join("shop.adui");
+    let file = folder.join("shop.test.db");
+    rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE mine (a)").unwrap();
+    let before = std::fs::read(&file).unwrap();
+
+    let (types, _, _) = order_types();
+    let database = TestDatabase::default();
+    database.goes_to(&project);
+    let loaded = finished(database.load(Schema::of(&types), Vec::new()));
+    assert!(loaded[0].as_ref().unwrap_err().contains("not made by the builder"), "{loaded:?}");
+    assert!(finished(database.moves_to(&project))[0].is_ok(), "it is there already");
+    let other = TestDatabase::default();
+    assert!(finished(other.moves_to(&project))[0].is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    drop((database, other));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn the_rows_go_along_when_a_project_is_saved_elsewhere() {
+    let folder = folder("moves");
+    let (mut types, order, _) = order_types();
+    let FieldType::CustomStruct(id) = order else { unreachable!() };
+    types.keep(id, true).unwrap();
+    let schema = Schema::of(&types);
+    let table = schema.table(id).unwrap();
+    let load = |database: &TestDatabase| {
+        finished(database.load(schema.clone(), vec![table.select()])).remove(0).unwrap()[0].len()
+    };
+
+    // In memory first, then in a file, then in another.
+    let database = TestDatabase::default();
+    assert_eq!(load(&database), 0);
+    let mut values = vec![Some("a".to_string())];
+    values.extend(table.columns[1..].iter().map(|column| Some(column.kind.blank())));
+    let insert = Change { sql: table.insert(), values };
+    assert_eq!(finished(database.save(vec![insert])), [Ok(())]);
+    for name in ["one.adui", "two.adui"] {
+        assert_eq!(finished(database.moves_to(&folder.join(name))), [Ok(())]);
+        assert_eq!(load(&database), 1);
+    }
+    // What was at a place before is not lost.
+    let fresh = TestDatabase::default();
+    assert_eq!(load(&fresh), 0);
+    assert_eq!(finished(fresh.moves_to(&folder.join("one.adui"))), [Ok(())]);
+    assert_eq!(load(&fresh), 0);
+    assert!(folder.join("one.test.db.old").exists());
+    drop((database, fresh));
+    let _ = std::fs::remove_dir_all(folder);
+}

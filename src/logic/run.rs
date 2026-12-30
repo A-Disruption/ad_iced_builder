@@ -7,6 +7,8 @@
 //! This and [`super::stand_ins`] are the only places that know about rawr.
 
 use super::parts;
+use crate::database::Schema;
+use crate::database::store::{self, Change, Row};
 use super::script::{EventKey, Origin, Program, Read};
 use crate::action_system::flow::Trigger;
 use crate::code_gen_version_two::CodeGeneratorV2;
@@ -15,6 +17,7 @@ use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType
 use rawr_package::Compiler;
 use rawr_runtime::{AST, CallFnOptions, Dynamic, Engine, Scope};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
 
 /// How much work one event may be. An endless loop stops here, in about a
@@ -22,9 +25,16 @@ use uuid::Uuid;
 const STEPS: u64 = 2_000_000;
 const DEPTH: usize = 200;
 
+/// How many rows the preview takes from the database. It reads them one value
+/// at a time, and this many take about half a second.
+pub const MOST_ROWS: usize = 20_000;
+
 /// How many pieces of a project may be broken before the run gives up on
 /// finding them all.
 const PROBLEMS: usize = 20;
+
+/// Rows are asked for by number, and no two projects use the same.
+static ASKED: AtomicU64 = AtomicU64::new(1);
 
 /// A value on its way into the script.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,6 +94,18 @@ pub struct Run {
     broken: Vec<Problem>,
     /// What went wrong in the last event.
     failed: Option<Problem>,
+    /// Whether the lists that are kept come from a database. Without one they
+    /// start empty and are gone afterwards.
+    pub database: bool,
+    /// Whether the rows have been asked for, and which asking counts.
+    wants_rows: bool,
+    pub asked: u64,
+    /// Whether there is something to save to.
+    saves: bool,
+    /// What the project changed in the database, to be sent off.
+    unsaved: Vec<Change>,
+    /// What went wrong with the database.
+    database_problem: Option<Problem>,
     /// Whether the project changed since the script was compiled.
     stale: bool,
     /// Whether the last change to the project started the run over.
@@ -120,6 +142,12 @@ impl Default for Run {
             without: BTreeSet::new(),
             broken: Vec::new(),
             failed: None,
+            database: false,
+            wants_rows: false,
+            asked: 0,
+            saves: false,
+            unsaved: Vec::new(),
+            database_problem: None,
             stale: false,
             restarted: false,
             values: Vec::new(),
@@ -133,6 +161,11 @@ impl Default for Run {
 }
 
 impl Run {
+    /// A run whose lists come from a database.
+    pub fn with_database() -> Self {
+        Self { database: true, ..Self::default() }
+    }
+
     /// Takes over the project as it is now. The views are there at once; the
     /// logic follows with [`Self::refresh`], so that typing in the editor
     /// does not wait for it.
@@ -195,6 +228,7 @@ impl Run {
             true => self.live.take().map(|live| live.state),
             false => None,
         };
+        let goes_on = state.is_some();
         let had_state = self.live.take().is_some();
         self.restarted = had_state && state.is_none();
         self.failed = None;
@@ -221,6 +255,9 @@ impl Run {
             }
         }
         self.program = program;
+        if !goes_on || state.is_none() {
+            self.load();
+        }
         self.flow_names =
             generator.flows.iter().map(|flow| (flow.id, flow.name.clone())).collect();
         self.signals = generator
@@ -256,7 +293,7 @@ impl Run {
         };
         let mut live = Live { script, state };
         let values =
-            self.read(&mut live).map_err(|error| problem(program, &error.to_string()))?;
+            self.read(program, &mut live, None).map_err(|error| problem(program, &error))?;
         Ok((live, values))
     }
 
@@ -267,10 +304,118 @@ impl Run {
             .map_err(|error| error.to_string())
     }
 
-    fn read(&self, live: &mut Live) -> Result<Vec<String>, String> {
-        self.call(live, "read", Vec::new())?
-            .into_typed_array::<String>()
-            .map_err(|found| format!("the values came back as {found}"))
+    /// Reads the state back. What is long is only read if the function that
+    /// just ran may have changed it.
+    fn read(
+        &self,
+        program: &Program,
+        live: &mut Live,
+        ran: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        let mut read = |name: &str| {
+            self.call(live, name, Vec::new())?
+                .into_typed_array::<String>()
+                .map_err(|found| format!("the values came back as {found}"))
+        };
+        let mut short = read("read")?.into_iter();
+        let touched = ran.and_then(|ran| program.touches.get(ran));
+        let mut values = Vec::with_capacity(program.reads.len());
+        for (at, its) in program.reads.iter().enumerate() {
+            values.push(match (&its.alone, touched) {
+                (None, _) => short.next().ok_or("a value is missing")?,
+                (Some(_), Some(touched)) if !touched.contains(&at) && at < self.values.len() => {
+                    self.values[at].clone()
+                }
+                (Some(name), _) => read(name)?.pop().unwrap_or_default(),
+            });
+        }
+        Ok(values)
+    }
+
+    /// Has the lists that are kept filled, by whoever has the database.
+    fn load(&mut self) {
+        self.saves = self.database;
+        self.wants_rows = false;
+        self.database_problem = None;
+        if self.program.kept.is_empty() || self.live.is_none() {
+            return;
+        }
+        self.asked = ASKED.fetch_add(1, Ordering::Relaxed);
+        match self.database {
+            true => self.wants_rows = true,
+            false => self.loaded(self.asked, Ok(Vec::new())),
+        }
+    }
+
+    /// What to ask the database for, once.
+    pub fn wanted_rows(&mut self) -> Option<Vec<String>> {
+        std::mem::take(&mut self.wants_rows).then(|| self.program.kept.clone())
+    }
+
+    /// The tables the project has a use for.
+    pub fn schema(&self) -> &Schema {
+        &self.program.schema
+    }
+
+    /// Asks for the rows again, after someone else changed them.
+    pub fn reload(&mut self) {
+        match self.program.kept.is_empty() {
+            true => {}
+            false => self.restart(),
+        }
+    }
+
+    /// Fills the lists that are kept. An answer that something newer was
+    /// asked for after is no use.
+    pub fn loaded(&mut self, asked: u64, rows: Result<Vec<Vec<Row>>, String>) {
+        if asked != self.asked {
+            return;
+        }
+        let rows = match rows {
+            Ok(rows) => rows,
+            Err(problem) => {
+                // What is in the table is not in the list, and saving that
+                // would make it so.
+                self.saves = false;
+                self.database_problem = Some(Problem { origin: None, text: problem });
+                Vec::new()
+            }
+        };
+        let Some(mut live) = self.live.take() else {
+            return;
+        };
+        let count: usize = rows.iter().map(Vec::len).sum();
+        self.engine.set_max_operations(STEPS + 1_000 * count as u64);
+        super::stand_ins::hand_over(rows);
+        let before = live.state.clone();
+        if let Err(error) = self.call(&mut live, "loaded", Vec::new()) {
+            live.state = before;
+            self.failed = Some(problem(&self.program, &error));
+            store::changes();
+        }
+        super::stand_ins::hand_over(Vec::new());
+        self.note_changes();
+        self.after(live, None);
+    }
+
+    /// Takes over what the project just did to its lists.
+    fn note_changes(&mut self) {
+        let changes = store::changes();
+        if self.saves {
+            self.unsaved.extend(changes);
+        }
+    }
+
+    /// What there is to save, once.
+    pub fn unsaved(&mut self) -> Vec<Change> {
+        std::mem::take(&mut self.unsaved)
+    }
+
+    /// How saving went.
+    pub fn saved(&mut self, saved: Result<(), String>) {
+        self.database_problem = saved
+            .err()
+            .map(|problem| Problem { origin: None, text: format!("Not saved: {problem}") });
     }
 
     /// Begins again with the starting values.
@@ -289,7 +434,8 @@ impl Run {
             }
             Err(error) => self.failed = Some(problem(&self.program, &error.to_string())),
         }
-        self.after(live);
+        self.after(live, None);
+        self.load();
     }
 
     /// Lets the project handle something a widget reported. If that fails,
@@ -327,8 +473,10 @@ impl Run {
         if let Err(error) = done {
             live.state = before;
             self.failed = Some(problem(&self.program, &error));
+            store::changes();
         }
-        self.after(live);
+        self.note_changes();
+        self.after(live, Some(name));
 
         let shows = self.window_shows();
         if shows != was_on
@@ -346,8 +494,8 @@ impl Run {
     }
 
     /// Reads the state back and puts it on screen.
-    fn after(&mut self, mut live: Live) {
-        match self.read(&mut live) {
+    fn after(&mut self, mut live: Live, ran: Option<&str>) {
+        match self.read(&self.program, &mut live, ran) {
             Ok(values) => self.values = values,
             Err(error) => self.failed = Some(problem(&self.program, &error)),
         }
@@ -357,7 +505,7 @@ impl Run {
 
     /// What is wrong with the project, and what went wrong just now.
     pub fn problems(&self) -> impl Iterator<Item = &Problem> {
-        self.failed.iter().chain(&self.broken)
+        self.failed.iter().chain(&self.database_problem).chain(&self.broken)
     }
 
     /// What is wrong in a flow, node by node.

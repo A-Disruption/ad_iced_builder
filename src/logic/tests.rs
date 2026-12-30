@@ -385,6 +385,81 @@ fn going_to_a_page_shows_it_and_timers_run() {
 }
 
 #[test]
+fn every_type_comes_back_from_the_database() {
+    use crate::code_gen_version_two::compile_check::pump;
+    use crate::database::test_db::TestDatabase;
+
+    let mut types = TypeSystem::new();
+    let kind = types.add_enum("Kind".into(), vec!["One".into(), "Two".into()]).unwrap();
+    let inner = types.add_struct("Inner".into()).unwrap();
+    types.add_struct_field(inner, "name".into(), FieldType::String).unwrap();
+    let of = types.add_enum("Of".into(), vec!["None_".into(), "Some_".into()]).unwrap();
+    let some = types.enums[&of].variants[1].id;
+    types.add_variant_field(of, some, "to".into(), FieldType::CustomStruct(inner)).unwrap();
+    let all = types.add_struct("All".into()).unwrap();
+    let day = "chrono::NaiveDate::from_ymd_opt(2026, 2, 3).unwrap()";
+    let given = [
+        (FieldType::String, "\"O'Brien; \\\"ü\\\"\\n\".to_string()".to_string()),
+        (FieldType::Bool, "true".into()),
+        (FieldType::I32, "-3".into()),
+        (FieldType::I64, "-4000000000".into()),
+        (FieldType::U32, "5".into()),
+        (FieldType::U64, "6".into()),
+        (FieldType::Usize, "7".into()),
+        (FieldType::F32, "0.5".into()),
+        (FieldType::F64, "1.25".into()),
+        (FieldType::Decimal, "\"10.10\".parse::<rust_decimal::Decimal>().unwrap()".into()),
+        (FieldType::Date, day.into()),
+        (FieldType::DateTime, format!("{day}.and_hms_opt(9, 30, 5).unwrap()")),
+        (FieldType::CustomEnum(kind), "Kind::Two".into()),
+        (FieldType::CustomEnum(of), "Of::Some_ { to: Inner { name: \"in\".to_string() } }".into()),
+        (FieldType::CustomStruct(inner), "Inner { name: \"x\".to_string() }".into()),
+        (
+            FieldType::Vec(Box::new(FieldType::Option(Box::new(FieldType::String)))),
+            "vec![Some(\"a\".to_string()), None]".into(),
+        ),
+    ];
+    let mut made = Vec::new();
+    for (at, (ty, value)) in given.into_iter().enumerate() {
+        let maybe = FieldType::Option(Box::new(ty.clone()));
+        for (name, ty, value) in [
+            (format!("a{at}"), ty, value.clone()),
+            (format!("b{at}"), maybe.clone(), format!("Some({value})")),
+            (format!("c{at}"), maybe, "None".to_string()),
+        ] {
+            types.add_struct_field(all, name.clone(), ty).unwrap();
+            made.push(format!("{name}: {value}"));
+        }
+    }
+    types.keep(all, true).unwrap();
+
+    let list = FieldType::Vec(Box::new(FieldType::CustomStruct(all)));
+    let (view, mut views) = page(&[("list", list, "")]);
+    views.get_mut(&view).unwrap().custom_state[0].kept = true;
+    let mut flow = AppFlow::new("Add", Trigger::Timer { interval_ms: 1000 });
+    let value = formula(&format!("All {{ id: uuid::Uuid::nil(), {} }}", made.join(", ")));
+    flow.then(TRIGGER, 0, NodeKind::AddItem { list: Some(own(&views, view, "list")), value });
+    let flows = [flow];
+
+    let database = TestDatabase::default();
+    let mut run = Run::with_database();
+    refresh_with(&mut run, &views, &types, &flows);
+    pump(&mut run, &database);
+    for _ in 0..2 {
+        run.signal(flows[0].id);
+        pump(&mut run, &database);
+    }
+    assert_eq!(problems(&run), Vec::<String>::new());
+    let before = run.value(view, "list").unwrap().to_string();
+    assert!(before.matches("a0: \"O'Brien").count() == 2, "{before}");
+    assert!(!before.contains("id: 00000000"), "{before}");
+    run.restart();
+    assert_eq!(run.value(view, "list"), Some("[]"));
+    pump(&mut run, &database);
+    assert_eq!(run.value(view, "list"), Some(before.as_str()));
+}
+
+#[test]
 fn a_flow_that_is_off_does_nothing() {
     let (id, mut views) = page(&[("n", FieldType::I32, "0")]);
     let n = own(&views, id, "n");
