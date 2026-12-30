@@ -1,8 +1,7 @@
 use iced::Widget as _;
 use crate::EnumEditorView;
-use crate::action_system::custom_state::CustomFieldType;
 use crate::data_structures::types::types::AppView;
-use crate::enum_builder::TypeSystem;
+use crate::enum_builder::{FieldType, TypeSystem};
 use crate::icon;
 use crate::widget_tree;
 use iced::{
@@ -27,7 +26,7 @@ pub enum Message {
     AddCustomStateField(Uuid),
     RemoveCustomStateField(Uuid, Uuid),
     SetCustomFieldName(Uuid, Uuid, String),
-    SetCustomFieldType(Uuid, Uuid, CustomFieldType),
+    SetCustomFieldType(Uuid, Uuid, FieldType),
     SetCustomFieldDefault(Uuid, Uuid, String),
 }
 
@@ -140,7 +139,7 @@ pub fn update<'a>(
         Message::SetCustomFieldType(view_id, field_id, field_type) => {
             if let Some(view) = views.get_mut(&view_id) {
                 if let Some(f) = view.custom_state.iter_mut().find(|f| f.id == field_id) {
-                    f.default_expr = field_type.default_expr();
+                    f.default_expr.clear();
                     f.field_type = field_type;
                 }
             }
@@ -148,7 +147,13 @@ pub fn update<'a>(
         Message::SetCustomFieldDefault(view_id, field_id, expr) => {
             if let Some(view) = views.get_mut(&view_id) {
                 if let Some(f) = view.custom_state.iter_mut().find(|f| f.id == field_id) {
-                    f.default_expr = expr;
+                    // Only worth keeping when it says something the type does
+                    // not say already.
+                    f.default_expr = if expr == f.field_type.default_value(type_system) {
+                        String::new()
+                    } else {
+                        expr
+                    };
                 }
             }
         }

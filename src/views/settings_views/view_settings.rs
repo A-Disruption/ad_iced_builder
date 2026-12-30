@@ -1,8 +1,7 @@
 use iced::Widget as _;
-use crate::action_system::custom_state::CustomFieldType;
 use crate::code_gen_version_two::builder::sanitize_name;
 use crate::data_structures::types::types::{AppView, Widget, WidgetType};
-use crate::enum_builder::TypeSystem;
+use crate::enum_builder::{TypeChoice, TypeSystem};
 use crate::icon;
 use crate::views::add_views::Message;
 use iced::widget::{
@@ -102,33 +101,6 @@ fn collect_stateful_widgets<'a>(
     }
 }
 
-fn custom_field_type_options(
-    type_system: &TypeSystem,
-    selected_type: Option<&CustomFieldType>,
-) -> Vec<CustomFieldType> {
-    let mut options = CustomFieldType::primitives();
-    options.extend(
-        type_system
-            .all_enums()
-            .into_iter()
-            .map(|enum_def| CustomFieldType::Enum(enum_def.name.clone())),
-    );
-    options.extend(
-        type_system
-            .all_structs()
-            .into_iter()
-            .map(|struct_def| CustomFieldType::Struct(struct_def.name.clone())),
-    );
-
-    if let Some(selected_type) = selected_type {
-        if !options.iter().any(|option| option == selected_type) {
-            options.push(selected_type.clone());
-        }
-    }
-
-    options
-}
-
 pub fn view<'a>(
     view: &'a AppView,
     type_system: &'a TypeSystem,
@@ -190,9 +162,9 @@ pub fn view<'a>(
         .map(|field| {
             let fid = field.id;
             let name_val = field.name.clone();
-            let default_val = field.default_expr.clone();
-            let selected_type = field.field_type.clone();
-            let type_options = custom_field_type_options(type_system, Some(&selected_type));
+            let default_val = field.initial(type_system);
+            let selected_type = TypeChoice::new(field.field_type.clone(), type_system);
+            let type_options = TypeChoice::all(type_system, &field.field_type);
 
             row![
                 text_input("name", name_val.clone())
@@ -204,8 +176,8 @@ pub fn view<'a>(
                     type_options,
                     ToString::to_string,
                 )
-                .on_select(move |t| {
-                    Message::SetCustomFieldType(vid, fid, t)
+                .on_select(move |t: TypeChoice| {
+                    Message::SetCustomFieldType(vid, fid, t.field_type)
                 })
                 .width(Length::Fixed(140.0))
                 .text_size(12),

@@ -1,3 +1,4 @@
+use crate::enum_builder::FieldType;
 use crate::data_structures::types::types::WidgetId;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -20,6 +21,21 @@ pub enum ActionValueType {
 }
 
 impl ActionValueType {
+    /// What the interpreter handles a value of this type as (best-effort).
+    pub fn of(field_type: &FieldType) -> Self {
+        match field_type {
+            FieldType::Bool => Self::Bool,
+            FieldType::I32
+            | FieldType::I64
+            | FieldType::U32
+            | FieldType::U64
+            | FieldType::Usize => Self::Usize,
+            FieldType::F32 => Self::F32,
+            FieldType::F64 => Self::F64,
+            _ => Self::String,
+        }
+    }
+
     pub fn display_name(&self) -> String {
         match self {
             Self::String => "String".to_string(),
@@ -235,7 +251,7 @@ pub(crate) fn collect_state_fields(all_views: &BTreeMap<Uuid, AppView>) -> Vec<S
                     field_id: cf.id,
                     field_name: cf.name.clone(),
                 },
-                field_type: cf.field_type.to_action_value_type(),
+                field_type: ActionValueType::of(&cf.field_type),
                 display_name: format!("{} / {} (custom)", view.name, cf.display_name),
             });
         }

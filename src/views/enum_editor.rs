@@ -36,7 +36,7 @@ impl FieldTypeOption {
                     .unwrap_or_else(|| "Unknown".to_string());
                 format!("{} (struct)", name)
             }
-            other => other.display_name(),
+            other => other.label(type_system),
         };
 
         Self {
@@ -63,7 +63,7 @@ fn field_type_options(
     owning_enum_id: Uuid,
     selected_type: Option<&FieldType>,
 ) -> Vec<FieldTypeOption> {
-    let mut options: Vec<FieldTypeOption> = FieldType::primitives()
+    let mut options: Vec<FieldTypeOption> = FieldType::PRIMITIVES
         .iter()
         .map(|ft| FieldTypeOption::from_field_type(ft, type_system))
         .collect();
@@ -270,9 +270,6 @@ pub enum Message {
     },
     SaveEnum(Uuid),
 
-    // Undo/Redo
-    Undo,
-    Redo,
 }
 
 // ==================== UPDATE ====================
@@ -284,7 +281,7 @@ pub fn update(
 ) -> Task<Message> {
     match message {
         Message::CreateNewEnum => {
-            let count = type_system.enum_count() + 1;
+            let count = type_system.enums.len() + 1;
             match type_system.add_enum(format!("NewEnum{}", count), vec!["Variant1".to_string()]) {
                 Ok(enum_id) => {
                     editor_view.sync_with_type_system(type_system);
@@ -302,7 +299,7 @@ pub fn update(
         }
 
         Message::DeleteEnum(enum_id) => {
-            match type_system.remove_enum(enum_id) {
+            match Ok::<_, String>(type_system.remove(TypeId::Enum(enum_id))) {
                 Ok(()) => {
                     editor_view.sync_with_type_system(type_system);
                 }
@@ -325,7 +322,7 @@ pub fn update(
                 .iter_mut()
                 .find(|s| s.enum_id == enum_id)
             {
-                match type_system.update_enum_name(enum_id, new_name) {
+                match type_system.rename(TypeId::Enum(enum_id), new_name) {
                     Ok(()) => {
                         state.validation_error = None;
                         state.is_expanded = false; // Collapse after save
@@ -433,7 +430,7 @@ pub fn update(
             enum_id,
             variant_id,
             field_id,
-        } => match type_system.remove_variant_field(enum_id, variant_id, field_id) {
+        } => match type_system.remove_field(FieldOwner::Variant { enum_id, variant_id }, field_id) {
             Ok(()) => {
                 if let Some(state) = editor_view
                     .editor_states
@@ -459,7 +456,7 @@ pub fn update(
             variant_id,
             field_id,
             new_name,
-        } => match type_system.update_variant_field_name(enum_id, variant_id, field_id, new_name) {
+        } => match type_system.rename_field(FieldOwner::Variant { enum_id, variant_id }, field_id, new_name) {
             Ok(()) => {
                 if let Some(state) = editor_view
                     .editor_states
@@ -485,7 +482,7 @@ pub fn update(
             variant_id,
             field_id,
             new_type,
-        } => match type_system.update_variant_field_type(enum_id, variant_id, field_id, new_type) {
+        } => match type_system.set_field_type(FieldOwner::Variant { enum_id, variant_id }, field_id, new_type) {
             Ok(()) => {
                 if let Some(state) = editor_view
                     .editor_states
@@ -576,7 +573,7 @@ pub fn update(
                 .find(|s| s.enum_id == enum_id)
             {
                 let new_name = state.name_input.clone();
-                match type_system.update_enum_name(enum_id, new_name) {
+                match type_system.rename(TypeId::Enum(enum_id), new_name) {
                     Ok(()) => {
                         state.validation_error = None;
                         state.is_expanded = false;
@@ -588,19 +585,6 @@ pub fn update(
             }
         }
 
-        Message::Undo => {
-            if let Err(e) = type_system.undo() {
-                eprintln!("Undo failed: {}", e);
-            }
-            editor_view.sync_with_type_system(type_system);
-        }
-
-        Message::Redo => {
-            if let Err(e) = type_system.redo() {
-                eprintln!("Redo failed: {}", e);
-            }
-            editor_view.sync_with_type_system(type_system);
-        }
     }
 
     Task::none()

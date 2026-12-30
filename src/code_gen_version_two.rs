@@ -6,7 +6,7 @@ use crate::action_system::semantic::build_view_reference_index;
 use crate::data_structures::types::types::*;
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
 use crate::design_system::{Design, DesignSystem};
-use crate::enum_builder::TypeSystem;
+use crate::enum_builder::{FieldType, TypeSystem};
 use crate::views::theme_and_stylefn_builder::CustomThemes;
 use crate::{Window, WindowEnum};
 use builder::{CodeBuilder, handle_whitespace, sanitize_name, to_pascal_case, to_snake_case};
@@ -261,6 +261,7 @@ impl<'a> CodeGeneratorV2<'a> {
                 needs_advanced_table,
                 &widget_features,
                 moon_theme.is_some(),
+                &self.type_crates(),
             ),
         );
 
@@ -347,6 +348,29 @@ impl<'a> CodeGeneratorV2<'a> {
         }
 
         files
+    }
+
+    /// The crates behind the types this project uses, as `Cargo.toml` lines.
+    fn type_crates(&self) -> String {
+        let views = self.views.into_iter().flat_map(|views| views.values());
+        let types: Vec<&FieldType> = self
+            .type_system
+            .field_types()
+            .chain(views.flat_map(|view| view.custom_state.iter().map(|field| &field.field_type)))
+            .map(FieldType::base)
+            .collect();
+
+        let mut crates = String::new();
+        if types.iter().any(|ty| matches!(ty, FieldType::Date | FieldType::DateTime)) {
+            crates += "chrono = \"0.4\"\n";
+        }
+        if types.contains(&&FieldType::Decimal) {
+            crates += "rust_decimal = \"1\"\n";
+        }
+        if types.contains(&&FieldType::Uuid) {
+            crates += "uuid = { version = \"1\", features = [\"v4\"] }\n";
+        }
+        crates
     }
 
     fn scan_cargo_features(
@@ -758,7 +782,7 @@ impl<'a> CodeGeneratorV2<'a> {
 #[cfg(test)]
 mod compile_check;
 #[cfg(test)]
-pub(crate) use compile_check::{build_dir, roles_view};
+pub(crate) use compile_check::{build_dir, order_types, roles_view};
 
 #[cfg(test)]
 mod tests {
@@ -1890,6 +1914,7 @@ fn generate_cargo_toml(
     needs_advanced_table: bool,
     widget_features: &BTreeSet<&'static str>,
     needs_moonveil: bool,
+    type_crates: &str,
 ) -> String {
     // `lazy` is not on this list: iced dropped the feature on the way to 0.15,
     // and asking for it fails resolution outright.
@@ -2022,7 +2047,7 @@ fn generate_cargo_toml(
         advanced_table_dep,
         native_frame_dep,
         widgets_dep,
-        moonveil_dep,
+        moonveil_dep + type_crates,
         build_deps,
         patch,
     )

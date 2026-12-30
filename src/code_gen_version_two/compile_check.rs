@@ -14,11 +14,12 @@ use super::CodeGeneratorV2;
 use super::tests as fixtures;
 use crate::action_system::flow::{AppFlow, FlowTrigger};
 use crate::data_structures::types::type_implementations::{
-    ContainerAlignX, ContainerSizingMode, FontType,
+    ContainerAlignX, ContainerSizingMode, DataTableColumn, FontType,
 };
 use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
 use crate::design_system::{Design, DesignSystem, Prop, TypeStep, Value, Weight};
-use crate::enum_builder::TypeSystem;
+use crate::action_system::custom_state::CustomStateField;
+use crate::enum_builder::{FieldType, TypeSystem};
 use crate::views::theme_and_stylefn_builder::{
     CustomThemes, EditingStatus, Message as StyleMessage, StatusColorField, ThemePaneEnum,
 };
@@ -48,6 +49,7 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("gallery", gallery_project()),
         ("styled", styled_project()),
         ("flows", flows_project()),
+        ("orders", orders_project()),
         ("roles_iced", roles_project(DesignSystem::Iced)),
         ("roles_moonveil", roles_project(DesignSystem::Moonveil)),
         ("hosted_moonveil", hosted_project()),
@@ -325,6 +327,92 @@ fn flows_project() -> Files {
 
 /// Every role, holding a title, a line of text, both kinds of button, a button
 /// with a label of its own, and a widget that decides something for itself.
+/// The order screen's types: every kind of type there is, in state, in structs
+/// and carried by an enum.
+pub(crate) fn order_types() -> (TypeSystem, FieldType, FieldType) {
+    let mut types = TypeSystem::new();
+    let list = |inner| FieldType::Vec(Box::new(inner));
+    let maybe = |inner| FieldType::Option(Box::new(inner));
+
+    let item = types.add_struct("Item".to_string()).unwrap();
+    let status = types
+        .add_enum("Status".to_string(), vec!["Open".to_string(), "Paid".to_string()])
+        .unwrap();
+    let paid = types.enums[&status].variants[1].id;
+    let order = types.add_struct("Order".to_string()).unwrap();
+
+    for (name, field_type) in [
+        ("name", FieldType::String),
+        ("price", FieldType::Decimal),
+        ("parts", list(FieldType::CustomStruct(item))),
+    ] {
+        types.add_struct_field(item, name.to_string(), field_type).unwrap();
+    }
+    for (name, field_type) in [
+        ("on", FieldType::Date),
+        ("receipt", maybe(FieldType::CustomStruct(item))),
+    ] {
+        types
+            .add_variant_field(status, paid, name.to_string(), field_type)
+            .unwrap();
+    }
+    for (name, field_type) in [
+        ("id", FieldType::Uuid),
+        ("customer", FieldType::String),
+        ("total", FieldType::Decimal),
+        ("rush", FieldType::Bool),
+        ("due", maybe(FieldType::Date)),
+        ("placed", FieldType::DateTime),
+        ("note", maybe(FieldType::String)),
+        ("status", FieldType::CustomEnum(status)),
+        ("items", list(FieldType::CustomStruct(item))),
+    ] {
+        types.add_struct_field(order, name.to_string(), field_type).unwrap();
+    }
+
+    (types, FieldType::CustomStruct(order), FieldType::CustomEnum(status))
+}
+
+/// State and both tables over the order screen's types.
+fn orders_project() -> Files {
+    let (types, order, status) = order_types();
+    let FieldType::CustomStruct(order_id) = order else {
+        unreachable!()
+    };
+
+    let mut view = AppView::with_id(uuid::Uuid::new_v4(), "Main View".to_string(), 0);
+    for (name, field_type) in [
+        ("orders", FieldType::Vec(Box::new(order.clone()))),
+        ("selected", FieldType::Option(Box::new(order.clone()))),
+        ("draft", order),
+        ("filter", status),
+    ] {
+        let mut field = CustomStateField::new(name.to_string());
+        field.field_type = field_type;
+        view.custom_state.push(field);
+    }
+
+    let root = view.hierarchy.root().id;
+    let column = add(&mut view, root, WidgetType::Column);
+    let table = add(&mut view, column, WidgetType::Table);
+    let grid = add(&mut view, column, WidgetType::DataTable);
+    let table = view.hierarchy.get_widget_by_id_mut(table).unwrap();
+    table.properties.table_referenced_struct = Some(order_id);
+    let grid = view.hierarchy.get_widget_by_id_mut(grid).unwrap();
+    grid.properties.data_table_referenced_struct = Some(order_id);
+    grid.properties.data_table_columns = types.structs[&order_id]
+        .fields
+        .iter()
+        .map(|field| DataTableColumn::new(field.name.clone()))
+        .collect();
+
+    generate(
+        BTreeMap::from([(view.id, view)]),
+        &types,
+        &CustomThemes::new(&iced::Theme::Dark),
+    )
+}
+
 pub(crate) fn roles_view(design: &Design) -> AppView {
     let mut view = AppView::with_id(uuid::Uuid::new_v4(), "Main View".to_string(), 0);
     let root = view.hierarchy.root().id;

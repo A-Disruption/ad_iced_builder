@@ -2015,6 +2015,15 @@ pub struct DataTableColumn {
     pub sticky: bool,
 }
 
+impl DataTableColumn {
+    pub fn new(field: String) -> Self {
+        Self {
+            field,
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for DataTableColumn {
     fn default() -> Self {
         Self {

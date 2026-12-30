@@ -179,7 +179,7 @@ pub fn generate_app_struct(
         b.line(&format!(
             "pub {}: {},",
             field.name,
-            field.field_type.rust_type()
+            field.field_type.rust_type(type_system)
         ));
     }
     b.decrease_indent();
@@ -821,7 +821,7 @@ fn emit_new_fields(
     }
     generate_state_initializers(b, root, names, type_system, view_refs);
     for field in custom_state {
-        b.line(&format!("{}: {},", field.name, field.default_expr));
+        b.line(&format!("{}: {},", field.name, field.initial(type_system)));
     }
 }
 

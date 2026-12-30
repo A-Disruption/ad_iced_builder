@@ -2,6 +2,7 @@ pub mod serde_iced;
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use serde_json::{Value as Json, json};
 use uuid::Uuid;
 
 use crate::action_system::flow::AppFlow;
@@ -11,7 +12,8 @@ use crate::enum_builder::TypeSystem;
 use crate::styles::style_enum::SavedStyleDefinition;
 use crate::views::theme_and_stylefn_builder::ThemePaneEnum;
 
-pub const FORMAT_VERSION: u32 = 1;
+/// 2: a view's state refers to the user's types by ID rather than by name.
+pub const FORMAT_VERSION: u32 = 2;
 
 /// The serializable subset of CustomThemes — only the parts we persist.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Default, Clone)]
@@ -127,6 +129,7 @@ pub fn save_project(data: &ProjectData, path: &Path) -> Result<(), String> {
 
 /// Serialize and write without requiring Clone on any field.
 pub fn save_project_ref(data: &ProjectDataRef<'_>, path: &Path) -> Result<(), String> {
+    keep_old_version(path)?;
     let json = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
     std::fs::write(path, json).map_err(|e| e.to_string())
 }
@@ -147,12 +150,106 @@ pub fn deserialize_project(json: &str) -> Result<ProjectData, String> {
 }
 
 fn migrate_and_deserialize(
-    val: serde_json::Value,
+    mut val: serde_json::Value,
     from_version: u32,
 ) -> Result<ProjectData, String> {
-    // Future migrations: if from_version < 2 { ... }
-    let _ = from_version; // no migrations yet beyond serde(default)
+    if from_version > FORMAT_VERSION {
+        return Err("This project was saved by a newer version of the builder".to_string());
+    }
+    if from_version < 2 {
+        state_types_by_id(&mut val);
+    }
     serde_json::from_value(val).map_err(|e| e.to_string())
+}
+
+/// Turns the type names in every view's state into IDs.
+fn state_types_by_id(project: &mut Json) {
+    let ids = |kind: &str| -> BTreeMap<String, Json> {
+        project["type_system"][kind]
+            .as_object()
+            .into_iter()
+            .flat_map(|types| types.values())
+            .filter_map(|def| Some((def["name"].as_str()?.to_string(), def["id"].clone())))
+            .collect()
+    };
+    let (enums, structs) = (ids("enums"), ids("structs"));
+
+    fn by_id(
+        old: &Json,
+        enums: &BTreeMap<String, Json>,
+        structs: &BTreeMap<String, Json>,
+    ) -> Json {
+        let Some((kind, inner)) = old.as_object().and_then(|old| old.iter().next()) else {
+            return old.clone();
+        };
+        let known = |ids: &BTreeMap<String, Json>, kind: &str| {
+            inner
+                .as_str()
+                .and_then(|name| ids.get(name))
+                .map_or_else(|| json!({ "Missing": inner }), |id| json!({ kind: id }))
+        };
+        match kind.as_str() {
+            "Enum" => known(enums, "CustomEnum"),
+            "Struct" => known(structs, "CustomStruct"),
+            _ => json!({ kind: by_id(inner, enums, structs) }),
+        }
+    }
+
+    /// The value the old version filled in by itself, which only says what
+    /// the type already does.
+    fn old_default(old: &Json) -> String {
+        if let Some(name) = old["Enum"].as_str().or(old["Struct"].as_str()) {
+            return format!("{name}::new()");
+        }
+        match old.as_str() {
+            Some("Bool") => "false",
+            Some("String") => "String::new()",
+            Some("F32" | "F64") => "0.0",
+            Some(_) => "0",
+            None if old.get("Vec").is_some() => "Vec::new()",
+            None => "None",
+        }
+        .to_string()
+    }
+
+    let views = project["views"].as_object_mut().into_iter();
+    for view in views.flat_map(|views| views.values_mut()) {
+        let fields = view.get_mut("custom_state").and_then(Json::as_array_mut);
+        for field in fields.into_iter().flatten() {
+            let old = field["field_type"].clone();
+            if field["default_expr"].as_str() == Some(&old_default(&old)) {
+                field["default_expr"] = json!("");
+            }
+            field["field_type"] = by_id(&old, &enums, &structs);
+        }
+    }
+}
+
+/// Keeps a file from an older version before it is written over, because that
+/// version will not open the new one.
+fn keep_old_version(path: &Path) -> Result<(), String> {
+    #[derive(serde::Deserialize)]
+    struct Version {
+        #[serde(default)]
+        format_version: u32,
+    }
+
+    let Some(old) = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Version>(&text).ok())
+        .map(|version| version.format_version)
+        .filter(|version| *version < FORMAT_VERSION)
+    else {
+        return Ok(());
+    };
+
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let kept = path.with_file_name(format!("{name}.v{old}.adui"));
+    if !kept.exists() {
+        std::fs::copy(path, &kept)
+            .map_err(|error| format!("Could not keep a copy of the old file: {error}"))?;
+    }
+    Ok(())
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
@@ -274,11 +371,81 @@ mod tests {
     }
 
     #[test]
+    fn state_saved_with_type_names_finds_its_types() {
+        use crate::enum_builder::FieldType;
+
+        let mut types = TypeSystem::new();
+        let status = types
+            .add_enum("Status".to_string(), vec!["Open".to_string()])
+            .unwrap();
+        let order = types.add_struct("Order".to_string()).unwrap();
+
+        let mut data = ProjectData::new("Old");
+        data.type_system = types;
+        let view = AppView::new("Main".to_string(), 0);
+        let view_id = view.id;
+        data.views.insert(view_id, view);
+
+        let field = |name: &str, field_type: Json, default: &str| {
+            json!({
+                "id": Uuid::new_v4(), "name": name, "display_name": name,
+                "field_type": field_type, "default_expr": default,
+            })
+        };
+        let mut old = serde_json::to_value(&data).unwrap();
+        old["format_version"] = json!(1);
+        old["type_system"]["history"] = json!([]);
+        old["views"][view_id.to_string()]["custom_state"] = json!([
+            field("status", json!({ "Enum": "Status" }), "Status::new()"),
+            field("orders", json!({ "Vec": { "Struct": "Order" } }), "Vec::new()"),
+            field("gone", json!({ "Option": { "Struct": "Gone" } }), "Some(Gone::new())"),
+            field("count", json!("I32"), "7"),
+        ]);
+
+        let loaded = deserialize_project(&old.to_string()).unwrap();
+        let state: Vec<_> = loaded.views[&view_id]
+            .custom_state
+            .iter()
+            .map(|field| (field.field_type.clone(), field.default_expr.as_str()))
+            .collect();
+        assert_eq!(
+            state,
+            [
+                (FieldType::CustomEnum(status), ""),
+                (FieldType::Vec(Box::new(FieldType::CustomStruct(order))), ""),
+                (
+                    FieldType::Option(Box::new(FieldType::Missing("Gone".to_string()))),
+                    "Some(Gone::new())"
+                ),
+                (FieldType::I32, "7"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_file_an_old_version_saved_is_kept() {
+        let dir = std::env::temp_dir().join(format!("adui-{}", Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("shop.adui");
+        let old = r#"{"format_version": 1}"#;
+        std::fs::write(&path, old).unwrap();
+
+        keep_old_version(&path).unwrap();
+        std::fs::write(&path, format!(r#"{{"format_version": {FORMAT_VERSION}}}"#)).unwrap();
+        keep_old_version(&path).unwrap();
+
+        assert_eq!(std::fs::read_to_string(dir.join("shop.v1.adui")).unwrap(), old);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn test_roundtrip_custom_state() {
-        use crate::action_system::custom_state::{CustomFieldType, CustomStateField};
+        use crate::action_system::custom_state::CustomStateField;
+        use crate::enum_builder::FieldType;
 
         let mut field = CustomStateField::new("user_count".to_string());
-        field.field_type = CustomFieldType::I32;
+        field.field_type = FieldType::I32;
         field.default_expr = "0".to_string();
 
         let json = serde_json::to_string(&field).unwrap();

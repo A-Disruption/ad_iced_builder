@@ -4605,6 +4605,17 @@ fn sample_value_for_type(
             .get_struct(*id)
             .map(|s| format!("{}::new()", s.name))
             .unwrap_or_else(|| "?".to_string()),
+        FieldType::Date => format!("2026-01-{:02}", row_idx % 28 + 1),
+        FieldType::DateTime => format!("2026-01-{:02} 09:30:00", row_idx % 28 + 1),
+        FieldType::Decimal => ["19.99", "4.50", "120.00"][row_idx % 3].to_string(),
+        FieldType::Uuid => format!("{:08x}-…", row_idx + 1),
+        // The generated table shows how many there are, not what they are.
+        FieldType::Vec(_) => format!("{} items", row_idx % 3 + 1),
+        FieldType::Option(inner) => match row_idx % 3 {
+            2 => String::new(),
+            _ => sample_value_for_type(inner, type_system, row_idx),
+        },
+        FieldType::Missing(_) => "?".to_string(),
     }
 }
 

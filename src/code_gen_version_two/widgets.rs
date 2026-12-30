@@ -4276,16 +4276,10 @@ fn generate_table(
 
         for field in &sdef.fields {
             b.indent();
-            // Custom enum/struct fields need string conversion before rendering in table cells.
-            let cell_expr = match &field.field_type {
-                crate::enum_builder::FieldType::CustomEnum(_) => {
-                    format!("text(row.{}.to_string())", field.name)
-                }
-                crate::enum_builder::FieldType::CustomStruct(_) => {
-                    format!("text(row.{}.to_string())", field.name)
-                }
-                _ => format!("text(&row.{})", field.name),
-            };
+            let cell_expr = format!(
+                "text({})",
+                field.field_type.shown_expr(&format!("row.{}", field.name))
+            );
             if props.table_bold_headers {
                 b.push(&format!(
                     "table::column(text(\"{}\").font(Font {{ weight: font::Weight::Bold, ..Font::DEFAULT }}), |row: &{}| {}),",
@@ -4759,26 +4753,17 @@ fn data_table_column_label(column: &DataTableColumn) -> String {
 
 /// One cell: the field, rendered.
 ///
-/// A custom enum or struct has no `Display` for `text` to borrow, so it goes
-/// through `to_string` — the same rule `generate_table` follows.
+/// `text` borrows from few types, so every one goes through a `String` — the
+/// same rule `generate_table` follows.
 fn data_table_cell_expr(
     struct_def: &crate::enum_builder::StructDef,
     field_name: &str,
 ) -> String {
-    use crate::enum_builder::FieldType;
-
-    let field_type = struct_def
-        .fields
-        .iter()
-        .find(|field| field.name == field_name)
-        .map(|field| field.field_type.clone());
-
-    match field_type {
-        Some(FieldType::CustomEnum(_)) | Some(FieldType::CustomStruct(_)) => {
-            format!("text(row.{field_name}.to_string()).boxed()")
-        }
-        Some(FieldType::String) => format!("text(&row.{field_name}).boxed()"),
-        Some(_) => format!("text(row.{field_name}.to_string()).boxed()"),
+    match struct_def.fields.iter().find(|field| field.name == field_name) {
+        Some(field) => format!(
+            "text({}).boxed()",
+            field.field_type.shown_expr(&format!("row.{field_name}"))
+        ),
         // The struct lost the field. Better an empty cell than a reference to
         // something that is not there.
         None => "text(\"\").boxed()".to_string(),

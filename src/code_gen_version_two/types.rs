@@ -16,7 +16,7 @@ pub fn generate_view_enum(b: &mut CodeBuilder, view_variants: &[(Uuid, String)])
 }
 
 pub fn generate_enum_definitions(b: &mut CodeBuilder, type_system: &TypeSystem) {
-    for enum_def in type_system.enums.values() {
+    for enum_def in type_system.all_enums() {
         generate_enum_code(b, enum_def, type_system);
         b.newline();
         b.newline();
@@ -178,7 +178,7 @@ fn generate_enum_default_impl(b: &mut CodeBuilder, enum_def: &EnumDef) {
 }
 
 pub fn generate_struct_definitions(b: &mut CodeBuilder, type_system: &TypeSystem) {
-    for struct_def in type_system.structs.values() {
+    for struct_def in type_system.all_structs() {
         generate_struct_code(b, struct_def, type_system);
         b.newline();
         b.newline();
@@ -187,7 +187,8 @@ pub fn generate_struct_definitions(b: &mut CodeBuilder, type_system: &TypeSystem
 
 fn generate_struct_code(b: &mut CodeBuilder, struct_def: &StructDef, type_system: &TypeSystem) {
     b.line(&format!("// {} struct", struct_def.name));
-    b.line("#[derive(Debug, Clone)]");
+    // An enum compares its variants, and one of them may hold this.
+    b.line("#[derive(Debug, Clone, PartialEq)]");
     b.line(&format!("pub struct {} {{", struct_def.name));
     b.increase_indent();
 
@@ -320,7 +321,9 @@ mod tests {
         let busy_variant_id = type_system
             .get_enum(status_id)
             .expect("enum")
-            .get_variant_by_name("Busy")
+            .variants
+            .iter()
+            .find(|variant| variant.name == "Busy")
             .expect("variant")
             .id;
         type_system

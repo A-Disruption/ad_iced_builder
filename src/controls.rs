@@ -3,13 +3,12 @@ pub mod batch_edit;
 pub mod control_styling;
 pub mod single_edit;
 
-use crate::action_system::custom_state::CustomFieldType;
 use crate::data_structures::properties::messages::*;
 use crate::data_structures::properties::properties::*;
 use crate::data_structures::types::type_implementations::*;
 use crate::data_structures::types::types::*;
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
-use crate::enum_builder::TypeSystem;
+use crate::enum_builder::{FieldType, TypeSystem};
 use crate::design_system::Prop;
 use crate::icon;
 use crate::icon_lucide;
@@ -4973,7 +4972,7 @@ pub fn table_controls<'a>(
                                     text(format!(
                                         "  {} : {}",
                                         field.name,
-                                        field.field_type.display_name()
+                                        field.field_type.label(type_system)
                                     ))
                                     .size(LABEL_SIZE)
                                     .boxed()
@@ -6228,7 +6227,7 @@ fn collect_condition_fields(
     if let Some(view) = views.get(&view_id) {
         for field in &view.custom_state {
             out.push((
-                format!("{} ({})", field.name, field.field_type.rust_type()),
+                format!("{} ({})", field.name, field.field_type.label(type_system)),
                 field.name.clone(),
                 condition_variants_for_custom_field(&field.field_type, type_system),
             ));
@@ -6522,13 +6521,13 @@ fn custom_style_picker<'a>(
 }
 
 fn condition_variants_for_custom_field(
-    field_type: &CustomFieldType,
+    field_type: &FieldType,
     type_system: &TypeSystem,
 ) -> Vec<String> {
     match field_type {
-        CustomFieldType::Bool => vec!["true".to_string(), "false".to_string()],
-        CustomFieldType::Enum(name) => type_system
-            .get_enum_by_name(name)
+        FieldType::Bool => vec!["true".to_string(), "false".to_string()],
+        FieldType::CustomEnum(id) => type_system
+            .get_enum(*id)
             .map(|enum_def| {
                 enum_def
                     .variants

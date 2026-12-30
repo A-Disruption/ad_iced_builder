@@ -3,6 +3,7 @@ use iced::widget::{button, column, container, row, text, text_editor};
 use iced::{Element, Length, Subscription, Task, Theme, event, keyboard, window};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use uuid::Uuid;
 
 mod action_system;
@@ -15,6 +16,7 @@ mod icon;
 mod icon_lucide;
 mod persistence;
 mod preview_runtime;
+mod schema;
 mod styles;
 mod views;
 
@@ -40,21 +42,22 @@ fn main() {
     app.fonts(icon::FONTS.iter().copied()).run().unwrap()
 }
 
-/// How many tree edits Ctrl+Z can walk back through.
-///
-/// Each entry is one view's serialized hierarchy, so the cost is a few
-/// kilobytes per step rather than a whole project.
+/// How many edits Ctrl+Z can walk back through.
 const UNDO_DEPTH: usize = 100;
 
 /// The project as it stood before an edit.
 ///
-/// One view's hierarchy, serialized, because that is what a tree edit changes
-/// and `WidgetHierarchy` is no more `Clone` than the widgets in it. The design
-/// goes along with it: a role is edited for the whole project.
+/// Views are serialized, because `WidgetHierarchy` is no more `Clone` than the
+/// widgets in it. One an edit did not touch shares its text with the step
+/// before, so a step costs one view rather than all of them.
+///
+/// Flows are not in here: the action editor's edits cannot be undone, and
+/// putting back old flows would drop them.
 struct UndoStep {
-    view_id: Uuid,
-    hierarchy: String,
+    selected_view_id: Uuid,
+    views: BTreeMap<Uuid, Arc<str>>,
     design: Design,
+    type_system: enum_builder::TypeSystem,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +121,8 @@ struct AdUiBuilder {
     /// The project as it was before each edit, for Ctrl+Z. Oldest entries are
     /// dropped past [`UNDO_DEPTH`].
     undo_stack: Vec<UndoStep>,
+    /// What Ctrl+Z took back, until the next edit.
+    redo_stack: Vec<UndoStep>,
 
     /// The project's design system, roles and named steps.
     design: Design,
@@ -195,8 +200,10 @@ enum Message {
     PasteIntoFocusedRow,
     /// Delete — remove the focused row.
     DeleteFocusedRow,
-    /// Ctrl+Z — put the widget tree back the way it was.
+    /// Ctrl+Z — put the project back the way it was before the last edit.
     Undo,
+    /// Ctrl+Y or Ctrl+Shift+Z — make the edit after all.
+    Redo,
     /// Up or Down while the add-widget picker is open.
     PickerHighlight(i32),
 }
@@ -264,6 +271,7 @@ impl AdUiBuilder {
             inspector_splits: views::inspector::Splits::default(),
             widget_clipboard: None,
             undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
             design: Design::default(),
             design_page: Default::default(),
             moon_host: None,
@@ -411,21 +419,48 @@ impl AdUiBuilder {
                         return result.map(|m| Message::ViewMessages(ViewMessage::WidgetTree(m)));
                     }
                     ViewMessage::EnumEditor(msg) => {
-                        let result =
-                            enum_editor::update(msg, &mut self.type_system, &mut self.type_editor);
-
-                        self.regenerate_code();
-                        return result.map(|m| Message::ViewMessages(ViewMessage::EnumEditor(m)));
+                        if let enum_editor::Message::DeleteEnum(id) = msg
+                            && let Some(refusal) = self.still_used(enum_builder::TypeId::Enum(id))
+                        {
+                            self.type_editor.sync_with_type_system(&self.type_system);
+                            for state in &mut self.type_editor.editor_states {
+                                if state.enum_id == id {
+                                    state.validation_error = Some(refusal.clone());
+                                }
+                            }
+                            return Task::none();
+                        }
+                        return self
+                            .edit_types(|app| {
+                                enum_editor::update(
+                                    msg,
+                                    &mut app.type_system,
+                                    &mut app.type_editor,
+                                )
+                            })
+                            .map(|m| Message::ViewMessages(ViewMessage::EnumEditor(m)));
                     }
                     ViewMessage::StructEditor(msg) => {
-                        let result = struct_editor::update(
-                            msg,
-                            &mut self.type_system,
-                            &mut self.struct_editor,
-                        );
-
-                        self.regenerate_code();
-                        return result.map(|m| Message::ViewMessages(ViewMessage::StructEditor(m)));
+                        if let struct_editor::Message::DeleteStruct(id) = msg
+                            && let Some(refusal) = self.still_used(enum_builder::TypeId::Struct(id))
+                        {
+                            self.struct_editor.sync_with_type_system(&self.type_system);
+                            for state in &mut self.struct_editor.editor_states {
+                                if state.struct_id == id {
+                                    state.validation_error = Some(refusal.clone());
+                                }
+                            }
+                            return Task::none();
+                        }
+                        return self
+                            .edit_types(|app| {
+                                struct_editor::update(
+                                    msg,
+                                    &mut app.type_system,
+                                    &mut app.struct_editor,
+                                )
+                            })
+                            .map(|m| Message::ViewMessages(ViewMessage::StructEditor(m)));
                     }
                     ViewMessage::SwitchTypeEditorTab(tab) => {
                         self.type_editor_tab = tab;
@@ -530,6 +565,7 @@ impl AdUiBuilder {
                         if should_regenerate {
                             self.push_undo();
                         }
+                        let names = schema::Names::new(&self.type_system, &self.views);
 
                         let result = add_views::update(
                             &mut self.views,
@@ -540,6 +576,7 @@ impl AdUiBuilder {
                         );
 
                         if should_regenerate {
+                            names.follow(&self.type_system, &mut self.views, &mut self.flows);
                             self.regenerate_code();
                         }
                         return result.map(|m| Message::ViewMessages(ViewMessage::AddViews(m)));
@@ -954,39 +991,20 @@ impl AdUiBuilder {
             }
 
             Message::Undo => {
-                let Some(UndoStep {
-                    view_id,
-                    hierarchy: json,
-                    design,
-                }) = self.undo_stack.pop()
-                else {
-                    return Task::none();
-                };
+                if let Some(step) = self.undo_stack.pop() {
+                    let now = self.undo_step();
+                    self.restore(step);
+                    self.redo_stack.push(now);
+                }
+                return Task::none();
+            }
 
-                let hierarchy: data_structures::widget_hierarchy::WidgetHierarchy =
-                    match serde_json::from_str(&json) {
-                        Ok(hierarchy) => hierarchy,
-                        Err(error) => {
-                            return Task::done(Message::PersistenceError(format!(
-                                "Could not undo: {error}"
-                            )));
-                        }
-                    };
-
-                let Some(view) = self.views.get_mut(&view_id) else {
-                    return Task::none();
-                };
-
-                self.design = design;
-                view.hierarchy = hierarchy;
-                // The transient fields — next id, selection — are `serde(skip)`,
-                // so a restored tree needs the same repair a loaded one does.
-                view.hierarchy.post_load();
-
-                self.selected_view_id = view_id;
-                self.focused_row = None;
-                self.regenerate_code();
-
+            Message::Redo => {
+                if let Some(step) = self.redo_stack.pop() {
+                    let now = self.undo_step();
+                    self.restore(step);
+                    self.undo_stack.push(now);
+                }
                 return Task::none();
             }
 
@@ -1632,31 +1650,96 @@ impl AdUiBuilder {
         )
     }
 
-    /// Records the selected view's tree as it stands, before something changes
-    /// it.
+    /// Records the project as it stands, before something changes it.
     ///
     /// Called on the way *in* to an edit rather than after it, so the top of
     /// the stack is always the state to go back to. An edit that turns out to
     /// be a no-op pops its own entry again, so Ctrl+Z never appears to do
     /// nothing.
     fn push_undo(&mut self) {
-        let Some(view) = self.views.get(&self.selected_view_id) else {
-            return;
-        };
-
-        let Ok(json) = serde_json::to_string(&view.hierarchy) else {
-            return;
-        };
-
-        self.undo_stack.push(UndoStep {
-            view_id: self.selected_view_id,
-            hierarchy: json,
-            design: self.design.clone(),
-        });
+        let step = self.undo_step();
+        self.undo_stack.push(step);
+        self.redo_stack.clear();
 
         if self.undo_stack.len() > UNDO_DEPTH {
             self.undo_stack.remove(0);
         }
+    }
+
+    fn undo_step(&self) -> UndoStep {
+        let before = self.undo_stack.last().map(|step| &step.views);
+
+        UndoStep {
+            selected_view_id: self.selected_view_id,
+            views: self
+                .views
+                .iter()
+                .filter_map(|(id, view)| {
+                    let json = serde_json::to_string(view).ok()?;
+                    let same = before
+                        .and_then(|views| views.get(id))
+                        .filter(|before| ***before == *json);
+                    Some((*id, same.cloned().unwrap_or_else(|| json.into())))
+                })
+                .collect(),
+            design: self.design.clone(),
+            type_system: self.type_system.clone(),
+        }
+    }
+
+    fn restore(&mut self, step: UndoStep) {
+        let names = schema::Names::new(&self.type_system, &self.views);
+        let now = self.undo_step().views;
+
+        self.views.retain(|id, _| step.views.contains_key(id));
+        for (id, json) in &step.views {
+            if now.get(id) == Some(json) {
+                continue;
+            }
+            let Ok(mut view) = serde_json::from_str::<AppView>(json) else {
+                continue;
+            };
+            // The transient fields — next id, selection — are `serde(skip)`, so
+            // a restored tree needs the same repair a loaded one does.
+            view.hierarchy.post_load();
+            // What the preview has been used for is not an edit.
+            if let Some(current) = self.views.get_mut(id) {
+                view.custom_state_values = std::mem::take(&mut current.custom_state_values);
+            }
+            self.views.insert(*id, view);
+        }
+
+        self.design = step.design;
+        self.type_system = step.type_system;
+        if self.views.contains_key(&step.selected_view_id) {
+            self.selected_view_id = step.selected_view_id;
+        }
+        names.follow(&self.type_system, &mut self.views, &mut self.flows);
+        self.focused_row = None;
+        self.regenerate_code();
+    }
+
+    /// Why a type cannot be deleted, if something still uses it.
+    fn still_used(&self, id: enum_builder::TypeId) -> Option<String> {
+        let uses = schema::uses(id, &self.type_system, &self.views, &self.flows);
+        (!uses.is_empty()).then(|| format!("Still used by {}", uses.join(", ")))
+    }
+
+    /// Makes an edit to types or state: one undo step, or none if nothing
+    /// changed, with whatever goes by name told about the new ones.
+    fn edit_types<T>(&mut self, edit: impl FnOnce(&mut Self) -> T) -> T {
+        self.push_undo();
+        let names = schema::Names::new(&self.type_system, &self.views);
+        let result = edit(self);
+
+        let step = self.undo_stack.last().expect("just pushed");
+        if step.type_system == self.type_system && step.views == self.undo_step().views {
+            self.undo_stack.pop();
+        } else {
+            names.follow(&self.type_system, &mut self.views, &mut self.flows);
+            self.regenerate_code();
+        }
+        result
     }
 
     /// What the open picker is currently offering, in the order it draws them.
@@ -1866,6 +1949,7 @@ impl AdUiBuilder {
             inspector_splits: views::inspector::Splits::default(),
             widget_clipboard: None,
             undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
             design,
             design_page: Default::default(),
             moon_host: None,
@@ -1957,6 +2041,12 @@ fn handle_event(
                     }
                     keyboard::Key::Character(c) if c.as_str() == "v" => {
                         Some(Message::PasteIntoFocusedRow)
+                    }
+                    keyboard::Key::Character(c)
+                        if c.as_str() == "y"
+                            || (c.as_str().eq_ignore_ascii_case("z") && modifiers.shift()) =>
+                    {
+                        Some(Message::Redo)
                     }
                     keyboard::Key::Character(c) if c.as_str() == "z" => Some(Message::Undo),
                     _ => None,
@@ -2067,6 +2157,94 @@ mod tests {
 
         let _ = app.update(Message::Undo);
         assert_eq!(sizes(&app), before);
+    }
+
+    /// Types are found by ID, but columns, conditions and flows go by name.
+    #[test]
+    fn a_new_name_reaches_everything_that_uses_the_old_one() {
+        use enum_builder::{FieldOwner, FieldType, TypeId};
+
+        let (mut app, _) = AdUiBuilder::new();
+        let (types, order, status) = code_gen_version_two::order_types();
+        app.type_system = types;
+        let (FieldType::CustomStruct(order_id), FieldType::CustomEnum(status_id)) = (order.clone(), status)
+        else {
+            unreachable!()
+        };
+
+        let view = app.views.get_mut(&app.selected_view_id).unwrap();
+        let mut state = action_system::custom_state::CustomStateField::new("draft".to_string());
+        state.field_type = order;
+        view.custom_state.push(state);
+        let root = view.hierarchy.root().id;
+        let column = view
+            .hierarchy
+            .add_child(root, data_structures::types::types::WidgetType::Column)
+            .unwrap();
+        let grid = view
+            .hierarchy
+            .add_child(column, data_structures::types::types::WidgetType::DataTable)
+            .unwrap();
+        let props = &mut view.hierarchy.get_widget_by_id_mut(grid).unwrap().properties;
+        props.data_table_referenced_struct = Some(order_id);
+        props.data_table_columns =
+            vec![data_structures::types::type_implementations::DataTableColumn::new("total".to_string())];
+        props.style_condition_value = Some("Status::Paid".to_string());
+
+        app.flows.push(AppFlow::new("Pay".to_string(), action_system::flow::FlowTrigger::Callable));
+        let mut node = action_system::graph::ActionNodeData::new(
+            99,
+            action_system::node_kinds::ActionNodeKind::Match {
+                arms: vec!["Paid".to_string()],
+                enum_type: Some("Status".to_string()),
+            },
+            iced::Point::ORIGIN,
+        );
+        node.selected = false;
+        app.flows[0].graph.nodes.push(node);
+
+        assert!(app.still_used(TypeId::Struct(order_id)).unwrap().contains("draft"));
+        assert!(app.still_used(TypeId::Enum(status_id)).unwrap().contains("Pay"));
+
+        let total = app.type_system.structs[&order_id].fields[2].id;
+        let paid = app.type_system.enums[&status_id].variants[1].id;
+        let look = |app: &AdUiBuilder| {
+            let view = &app.views[&app.selected_view_id];
+            let props = &view.hierarchy.get_widget_by_id(grid).unwrap().properties;
+            (
+                props.data_table_columns[0].field.clone(),
+                props.style_condition_value.clone().unwrap(),
+                format!("{:?}", app.flows[0].graph.nodes.last().unwrap().kind),
+                app.generated_files["main.rs"].contains("pub draft: Purchase"),
+            )
+        };
+        app.regenerate_code();
+        let before = look(&app);
+
+        app.edit_types(|app| {
+            let types = &mut app.type_system;
+            types.rename(TypeId::Struct(order_id), "Purchase".to_string()).unwrap();
+            types.rename(TypeId::Enum(status_id), "Stage".to_string()).unwrap();
+            types.update_variant(status_id, paid, "Settled".to_string()).unwrap();
+            types
+                .rename_field(FieldOwner::Struct(order_id), total, "sum".to_string())
+                .unwrap();
+        });
+
+        let (column, condition, node, renamed) = look(&app);
+        assert_eq!((column.as_str(), condition.as_str()), ("sum", "Stage::Settled"));
+        assert!(node.contains("Stage") && node.contains("Settled"), "{node}");
+        assert!(renamed);
+
+        let _ = app.update(Message::Undo);
+        assert_eq!(look(&app), before);
+        let _ = app.update(Message::Redo);
+        assert_eq!(look(&app).0, "sum");
+
+        // Nothing happened, so there is nothing to undo.
+        let steps = app.undo_stack.len();
+        app.edit_types(|_| ());
+        assert_eq!(app.undo_stack.len(), steps);
     }
 
     /// The whole way through: an edit on the Design page reaches the generated
