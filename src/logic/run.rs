@@ -218,10 +218,9 @@ impl Run {
             .filter(|flow| self.program.flows.contains_key(&flow.id))
             .map(|flow| (flow.id, flow.trigger.clone()))
             .collect();
-        let notes = self.program.notes.iter().map(|note| Problem {
-            origin: Some(Origin::Flow { flow: note.flow, node: note.node }),
-            text: note.text.clone(),
-        });
+        let notes = self.program.notes.iter();
+        let notes =
+            notes.map(|(origin, text)| Problem { origin: Some(origin.clone()), text: text.clone() });
         self.broken.extend(notes);
         if self.live.is_none() {
             self.values.clear();
@@ -348,6 +347,16 @@ impl Run {
     /// What is wrong with the project, and what went wrong just now.
     pub fn problems(&self) -> impl Iterator<Item = &Problem> {
         self.failed.iter().chain(&self.broken)
+    }
+
+    /// What is wrong in a flow, node by node.
+    pub fn problems_in(&self, flow: Uuid) -> impl Iterator<Item = (u64, &str)> {
+        self.problems().filter_map(move |problem| match problem.origin {
+            Some(Origin::Flow { flow: id, node }) if id == flow => {
+                Some((node, problem.text.as_str()))
+            }
+            _ => None,
+        })
     }
 
     pub fn flow_name(&self, flow: Uuid) -> &str {
@@ -531,6 +540,16 @@ fn in_short(error: &str) -> String {
         Some(rest) => rest.split_once("]: ").map_or(first, |(_, text)| text),
         None => first,
     };
+    match first {
+        "Too many operations" => return "It ran for too long and was stopped".to_string(),
+        "Stack overflow" => return "It keeps calling itself and was stopped".to_string(),
+        // This is what comes after every line of the script.
+        "expected expression, found `;`" => return "Something is missing at the end".to_string(),
+        _ if first.contains("not supported") => {
+            return format!("The preview cannot run this: {first}");
+        }
+        _ => {}
+    }
     // What follows the arrow under the code says which type it was about.
     let detail = error
         .lines()
@@ -538,7 +557,12 @@ fn in_short(error: &str) -> String {
         .map(|(_, rest)| rest.trim_start_matches('^').trim())
         .find(|detail| !detail.is_empty());
     match detail {
-        Some(detail) if first != detail => format!("{first}: {detail}"),
+        Some(detail)
+            if !first.contains(detail)
+                && !["unknown field", "not found in this scope"].contains(&detail) =>
+        {
+            format!("{first}: {detail}")
+        }
         _ => first.to_string(),
     }
 }

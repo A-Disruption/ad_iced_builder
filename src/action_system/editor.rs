@@ -5,6 +5,7 @@
 
 use super::flow::{AppFlow, NodeKind, TRIGGER, Trigger, Wire};
 use super::node_body::{self, Choices, NODE_WIDTH};
+use crate::logic::Run;
 use iced::Widget as _;
 use iced::widget::{button, checkbox, column, container, row, scrollable, space, text, text_input};
 use iced::{Alignment, Element, Length, Point, Vector};
@@ -247,19 +248,23 @@ fn keep_ways(flow: &mut AppFlow, id: u64, choices: &Choices) {
     flow.wires.retain(|wire| wire.from != id || wire.way < ways);
 }
 
+/// `run` knows what does not work.
 pub fn view<'a>(
     flows: &'a [AppFlow],
     editor: &'a Editor,
     choices: &'a Choices,
+    run: &'a Run,
 ) -> Element<'a, Message> {
     let open = editor.open(flows);
     let list = flows.iter().map(|flow| {
         let selected = open.is_some_and(|open| open.id == flow.id);
-        let what = match flow.enabled {
-            true => flow.trigger.label(),
-            false => "Off",
+        let what = match (flow.enabled, run.problems_in(flow.id).count()) {
+            (false, _) => text("Off"),
+            (true, 0) => text(flow.trigger.label()),
+            (true, 1) => text("1 problem").style(problem),
+            (true, n) => text(format!("{n} problems")).style(problem),
         };
-        button(column![text(&flow.name).size(13), text(what).size(10)].spacing(2))
+        button(column![text(&flow.name).size(13), what.size(10)].spacing(2))
             .on_press(Message::Opened(flow.id))
             .style(if selected { button::secondary } else { button::text })
             .width(Length::Fill)
@@ -277,7 +282,7 @@ pub fn view<'a>(
     .height(Length::Fill);
 
     let page: Element<'a, Message> = match open {
-        Some(flow) => column![bar(flow), canvas(flow, editor, choices)].boxed(),
+        Some(flow) => column![bar(flow), canvas(flow, editor, choices, run)].boxed(),
         None => container(
             text("A flow says what happens when a button is pressed, when time passes, or when the application starts.")
                 .size(14),
@@ -314,6 +319,7 @@ fn canvas<'a>(
     flow: &'a AppFlow,
     editor: &'a Editor,
     choices: &'a Choices,
+    run: &'a Run,
 ) -> Element<'a, Message> {
     let mut graph = NodeGraph::<'a, FlowIds, Message>::new()
         .camera(flow.camera, flow.zoom)
@@ -327,10 +333,22 @@ fn canvas<'a>(
         .can_connect(|from, to| from.direction() != to.direction());
 
     let body = node_body::trigger_body(flow, choices);
-    graph = graph.push_node(node(TRIGGER, flow.trigger_position, card("Trigger", body)));
+    let put = |id, at, title, body| {
+        let mut wrong: Vec<_> = run.problems_in(flow.id).filter(|(node, _)| *node == id).collect();
+        wrong.dedup();
+        let is_wrong = !wrong.is_empty();
+        node(id, at, card(title, body, wrong)).style(move |theme: &iced::Theme, status| {
+            let mut style = iced_nodegraph::style::default_node_style(theme, status);
+            if is_wrong {
+                style.border_color = theme.palette().danger.base.color.into();
+            }
+            style
+        })
+    };
+    graph = graph.push_node(put(TRIGGER, flow.trigger_position, "Trigger", body));
     for data in &flow.nodes {
         let body = node_body::body(data, flow, choices);
-        graph = graph.push_node(node(data.id, data.position, card(data.kind.label(), body)));
+        graph = graph.push_node(put(data.id, data.position, data.kind.label(), body));
     }
     for wire in &flow.wires {
         let there = wire.to != TRIGGER && flow.node(wire.to).is_some();
@@ -359,8 +377,19 @@ fn canvas<'a>(
     iced::widget::stack![canvas, list].boxed()
 }
 
-fn card<'a>(title: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
-    container(column![text(title).size(13), body].spacing(6))
+fn problem(theme: &iced::Theme) -> text::Style {
+    text::Style { color: Some(theme.palette().danger.base.color), ..Default::default() }
+}
+
+fn card<'a>(
+    title: &'a str,
+    body: Element<'a, Message>,
+    wrong: Vec<(u64, &'a str)>,
+) -> Element<'a, Message> {
+    let wrong = wrong.into_iter().map(|(_, why)| {
+        container(text(why).size(11).style(problem)).padding([0, 18]).boxed()
+    });
+    container(column![text(title).size(13), body].spacing(6).extend(wrong))
         .padding([6, 4])
         .width(Length::Fixed(NODE_WIDTH))
         .boxed()

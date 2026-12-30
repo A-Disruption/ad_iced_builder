@@ -655,6 +655,7 @@ impl<'p> Writer<'p> {
 
     /// A formula, which says `self` and means the view the flow is about.
     fn formula(&self, code: &str) -> Result<String, String> {
+        super::check::formula(code)?;
         let path = self
             .project
             .path(self.owner, self.home)
@@ -1104,31 +1105,12 @@ pub fn renamed_field(code: &str, from: &str, to: &str) -> String {
 /// Goes through the names in a piece of Rust, leaving text and characters
 /// alone, and puts others in their place.
 fn each_name(code: &str, mut replace: impl FnMut(&str) -> Option<String>) -> String {
-    let mut out = String::new();
-    let mut rest = code;
-    while let Some(first) = rest.chars().next() {
-        if first == '"' {
-            let mut escaped = false;
-            let end = rest[1..]
-                .char_indices()
-                .find(|(_, c)| {
-                    let ends = *c == '"' && !escaped;
-                    escaped = *c == '\\' && !escaped;
-                    ends
-                })
-                .map_or(rest.len(), |(at, _)| at + 2);
-            out.push_str(&rest[..end]);
-            rest = &rest[end..];
-        } else if first.is_alphanumeric() || first == '_' {
-            let end =
-                rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len());
-            let name = &rest[..end];
-            out.push_str(&replace(name).unwrap_or_else(|| name.to_string()));
-            rest = &rest[end..];
-        } else {
-            out.push(first);
-            rest = &rest[first.len_utf8()..];
-        }
-    }
-    out
+    use super::check::{Token, tokens};
+
+    tokens(code)
+        .map(|(token, piece)| match token {
+            Token::Name => replace(piece).unwrap_or_else(|| piece.to_string()),
+            _ => piece.to_string(),
+        })
+        .collect()
 }

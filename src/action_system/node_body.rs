@@ -70,6 +70,8 @@ pub struct Choices {
     pub destinations: Vec<Choice<Destination>>,
     /// The flows that wait to be run by another.
     pub called: Vec<Choice<Uuid>>,
+    /// How a formula in each flow writes each field.
+    pub written: HashMap<Uuid, Vec<(FieldRef, String)>>,
     /// What each flow's events bring along.
     pub brought: HashMap<Uuid, Vec<(String, Option<FieldType>)>>,
 }
@@ -118,6 +120,13 @@ impl Choices {
         }
 
         for flow in flows {
+            let home = crate::logic::flows::home(flow, project.main);
+            let written = choices.fields.iter().filter_map(|(field, found)| {
+                let path = project.path(home, field.value.view)?;
+                Some((field.value.clone(), format!("self{path}.{}", found.rust)))
+            });
+            let written = written.collect();
+            choices.written.insert(flow.id, written);
             if flow.trigger == Trigger::Called {
                 choices.called.push(choice(&flow.name, flow.id));
             }
@@ -290,7 +299,17 @@ fn value_editor<'a>(
     sources.extend(
         brought.first().map(|(name, _)| choice("From event", Value::Event(name.clone()))),
     );
-    sources.push(choice("Formula", Value::Formula(String::new())));
+    // A formula goes on from what is there.
+    let begun = match value {
+        Value::Field(field) => choices
+            .written
+            .get(&flow)
+            .and_then(|written| written.iter().find(|(other, _)| other == field))
+            .map(|(_, code)| code.clone()),
+        Value::Event(name) => Some(name.clone()),
+        _ => None,
+    };
+    sources.push(choice("Formula", Value::Formula(begun.unwrap_or_default())));
 
     let same = |a: &Value, b: &Value| match (a, b) {
         (Value::Typed(_) | Value::Variant(_), Value::Typed(_) | Value::Variant(_)) => true,

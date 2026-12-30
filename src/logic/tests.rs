@@ -401,3 +401,52 @@ fn a_flow_that_is_off_does_nothing() {
     assert!(run.signals.is_empty());
     assert_eq!(run.value(id, "n"), Some("0"));
 }
+
+#[test]
+fn a_wrong_formula_says_why_on_its_node() {
+    for (code, why) in [
+        ("self.n + \"one\"", "cannot add `&str` to `i32`"),
+        ("self.nn + 1", "no field `nn` on type `App`"),
+        ("self.n +", "Something is missing at the end"),
+        ("self.name", "expected `i32`, found `String`"),
+        ("(self.n", "A ) is missing"),
+        ("self.n // more", "no room for comments"),
+        ("self.n / 0", "divide by zero"),
+        ("self.list[3]", "out of bounds"),
+        ("loop {}", "ran for too long"),
+    ] {
+        let list = FieldType::Vec(Box::new(FieldType::I32));
+        let (id, mut views) =
+            page(&[("n", FieldType::I32, "1"), ("name", FieldType::String, ""), ("list", list, "")]);
+        let n = own(&views, id, "n");
+        let (button, flow) = pressed(&mut views, id, |flow| {
+            flow.then(TRIGGER, 0, set(&n, formula(code)));
+        });
+        // What is beside it goes on working.
+        let (other, good) = pressed(&mut views, id, |flow| {
+            flow.then(TRIGGER, 0, set(&n, formula("self.n + 1")));
+        });
+        let broken = flow.id;
+        let mut run = Run::default();
+        refresh_with(&mut run, &views, &TypeSystem::new(), &[flow, good]);
+        run.event((id, other, "on_press"), Vec::new());
+        assert_eq!(run.value(id, "n"), Some("2"), "{code}");
+        run.event((id, button, "on_press"), Vec::new());
+
+        let found: Vec<_> = run.problems().map(|problem| problem.text.clone()).collect();
+        assert!(found.len() == 1 && found[0].contains(why), "{code}: {found:?}");
+        if code != "loop {}" {
+            assert_eq!(run.problems_in(broken).map(|(node, _)| node).collect::<Vec<_>>(), [1]);
+        }
+        assert_eq!(run.value(id, "n"), Some("2"), "{code}");
+    }
+}
+
+#[test]
+fn a_starting_value_that_is_not_closed_is_named() {
+    let (id, views) = page(&[("n", FieldType::I32, "(3"), ("m", FieldType::I32, "4")]);
+    let mut run = Run::default();
+    refresh(&mut run, &views, &TypeSystem::new());
+    assert_eq!(problems(&run), ["A ) is missing"]);
+    assert_eq!((run.value(id, "n"), run.value(id, "m")), (Some("0"), Some("4")));
+}

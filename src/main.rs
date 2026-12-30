@@ -1155,7 +1155,12 @@ impl AdUiBuilder {
                 .boxed()
             }
             navigation_bar::ViewSelection::Actions => {
-                action_system::editor::view(&self.flows, &self.flow_editor, &self.flow_choices)
+                action_system::editor::view(
+                    &self.flows,
+                    &self.flow_editor,
+                    &self.flow_choices,
+                    &self.run,
+                )
                     .map(|msg| Message::ViewMessages(ViewMessage::Flows(msg)))
                     .boxed()
             }
@@ -2620,11 +2625,23 @@ mod tests {
         (app.views, app.flows, app.type_system) = code_gen_version_two::actions_project();
         app.selected_view_id = app.views.values().find(|view| view.is_main).unwrap().id;
         app.regenerate_code();
+        if name == "Broken" {
+            use action_system::flow::{NodeKind, Value};
+
+            let flow = app.flows.iter_mut().find(|flow| flow.name == "Count").unwrap();
+            flow.name = name.clone();
+            let NodeKind::Set(changes) = &mut flow.nodes[0].kind else { unreachable!() };
+            changes.truncate(1);
+            changes[0].value = Value::Formula("self.count + \"one\"".to_string());
+            flow.then(1, 0, NodeKind::GoTo(None));
+            app.regenerate_code();
+            app.refresh_run();
+        }
         let id = app.flows.iter().find(|flow| flow.name == name).unwrap().id;
         let _ = app.update(Message::ViewMessages(ViewMessage::Flows(Edit::Opened(id))));
 
         let page =
-            action_system::editor::view(&app.flows, &app.flow_editor, &app.flow_choices)
+            action_system::editor::view(&app.flows, &app.flow_editor, &app.flow_choices, &app.run)
                 .map(|msg| Message::ViewMessages(ViewMessage::Flows(msg)))
                 .boxed();
         shoot(&format!("flow_{name}"), [1800.0, 1000.0], page, &app);

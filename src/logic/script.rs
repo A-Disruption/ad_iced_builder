@@ -4,7 +4,8 @@
 //! stand-ins before it and a way in and out after it. What draws the
 //! interface is left out: the preview does that itself.
 
-use super::flows::{Logic, Method, Note};
+use super::check;
+use super::flows::{Logic, Method};
 use super::parts::{self, Field, WidgetEvent};
 use super::project::Project;
 use super::stand_ins;
@@ -57,7 +58,8 @@ pub struct Program {
     /// The pages the window can show, by their variants of `View`.
     pub pages: Vec<(Uuid, String)>,
     /// What is not finished in the flows.
-    pub notes: Vec<Note>,
+    /// What is wrong that needs no compiler.
+    pub notes: Vec<(Origin, String)>,
     /// The view the application starts on.
     pub main: Option<Uuid>,
     /// Where each line comes from, by its number.
@@ -249,8 +251,13 @@ impl CodeGeneratorV2<'_> {
             bodies.push(&b.build());
         }
         bodies.push("}");
+        let mut notes: Vec<_> = logic
+            .notes
+            .iter()
+            .map(|note| (Origin::Flow { flow: note.flow, node: note.node }, note.text.clone()))
+            .collect();
         for view in &all {
-            write_state(&mut bodies, view, &modules, without, types);
+            write_state(&mut bodies, view, &modules, without, types, &mut notes);
         }
         bodies.push("pub struct Run {");
         for (id, place) in &places.roots {
@@ -307,7 +314,7 @@ impl CodeGeneratorV2<'_> {
         let mut reads = Vec::new();
         for view in &all {
             let shown = shown.remove(&view.id).unwrap_or_default();
-            write_reads(&mut bodies, view, &shown, without, &mut reads);
+            write_reads(&mut bodies, view, &shown, without, &mut reads, &mut notes);
         }
         bodies.push("fn read(run: &mut Run) -> Vec<String> {\nlet mut all = Vec::new();");
         for view in &all {
@@ -363,7 +370,7 @@ impl CodeGeneratorV2<'_> {
             reads,
             flows,
             pages,
-            notes: logic.notes,
+            notes,
             main: project.main,
             origins: out.origins,
         }
@@ -423,6 +430,7 @@ fn write_state(
     modules: &HashMap<&str, &str>,
     without: &BTreeSet<Origin>,
     types: &TypeSystem,
+    notes: &mut Vec<(Origin, String)>,
 ) {
     out.push(&format!("mod {} {{", view.module));
     out.push("use crate::types::*;");
@@ -458,10 +466,12 @@ fn write_state(
     out.push("pub fn new() -> (Self, i64) { (Self {");
     for (field, custom) in &view.fields {
         let origin = Origin::Field { view: view.id, name: field.name.clone() };
-        match *custom && without.contains(&origin) {
+        let open = check::formula(&field.initial).err().filter(|_| *custom);
+        match *custom && (open.is_some() || without.contains(&origin)) {
             true => out.push(&format!("{}: {},", field.name, starting_over(field, types))),
-            false => out.push_from(Some(origin), &field.initializer()),
+            false => out.push_from(Some(origin.clone()), &field.initializer()),
         }
+        notes.extend(open.map(|why| (origin, why)));
     }
     for held in &view.held {
         out.push(&format!("{}: {}::new().0,", held.field_name, held.struct_name));
@@ -493,6 +503,7 @@ fn write_reads(
     shown: &BTreeSet<String>,
     without: &BTreeSet<Origin>,
     reads: &mut Vec<Read>,
+    notes: &mut Vec<(Origin, String)>,
 ) {
     let mut body = Writer::default();
     let held = |field: &Field| {
@@ -509,7 +520,9 @@ fn write_reads(
     }
     for code in shown {
         let origin = Origin::Shown { view: view.id, code: code.clone() };
-        if !without.contains(&origin) {
+        if let Err(why) = check::formula(code) {
+            notes.push((origin, why));
+        } else if !without.contains(&origin) {
             body.push_from(Some(origin), &format!("({code}).to_string(),"));
             reads.push(Read { view: view.id, key: code.clone(), ty: None });
         }
