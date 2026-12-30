@@ -1,7 +1,7 @@
 pub mod serde_iced;
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
 
@@ -11,11 +11,14 @@ use crate::database::exported::Exported;
 use crate::database::test_db::Starting;
 use crate::design_system::Design;
 use crate::enum_builder::TypeSystem;
+use crate::project_file;
 use crate::styles::style_enum::SavedStyleDefinition;
 use crate::views::theme_and_stylefn_builder::ThemePaneEnum;
 
 /// 2: a view's state refers to the user's types by ID rather than by name.
-pub const FORMAT_VERSION: u32 = 2;
+/// 3: the text of [`project_file`], which leaves out what is as it is anyway.
+/// When a default it relies on changes, this has to go up.
+pub const FORMAT_VERSION: u32 = 3;
 
 /// The serializable subset of CustomThemes — only the parts we persist.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Default, Clone)]
@@ -153,16 +156,48 @@ pub struct ProjectDataRef<'a> {
     pub starting: Option<Starting>,
 }
 
-pub fn save_project(data: &ProjectData, path: &Path) -> Result<(), String> {
-    let json = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())
+/// Writes a project down, and returns the text it wrote.
+pub fn save_project_ref(data: &ProjectDataRef<'_>, path: &Path) -> Result<String, String> {
+    keep_old_version(path)?;
+    let mut text = project_file::write(data);
+    if let Err(troubles) = project_file::read(&text) {
+        // Better a file nobody can read than one that does not open.
+        eprintln!("The project did not fit its format, so it is saved as JSON: {troubles:?}");
+        text = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
+    } else {
+        save_rows(data.starting.as_ref(), path)?;
+    }
+    replace(path, &text)?;
+    Ok(text)
 }
 
-/// Serialize and write without requiring Clone on any field.
-pub fn save_project_ref(data: &ProjectDataRef<'_>, path: &Path) -> Result<(), String> {
-    keep_old_version(path)?;
-    let json = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())
+/// Writes a file in one go, so nobody ever reads half of it.
+fn replace(path: &Path, text: &str) -> Result<(), String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let new = path.with_file_name(format!("{name}.new"));
+    std::fs::write(&new, text)
+        .and_then(|()| std::fs::rename(&new, path))
+        .map_err(|error| {
+            let _ = std::fs::remove_file(&new);
+            error.to_string()
+        })
+}
+
+/// The file with the rows a new database starts with.
+pub fn rows_beside(project: &Path) -> PathBuf {
+    project.with_extension("rows.json")
+}
+
+fn save_rows(starting: Option<&Starting>, project: &Path) -> Result<(), String> {
+    let path = rows_beside(project);
+    match starting {
+        Some(starting) => {
+            replace(&path, &serde_json::to_string_pretty(starting).map_err(|e| e.to_string())?)
+        }
+        // Emptied rather than deleted: it says that there are none any more.
+        None if path.exists() => replace(&path, "null\n"),
+        None => Ok(()),
+    }
 }
 
 // ─── Load ────────────────────────────────────────────────────────────────────
@@ -171,7 +206,27 @@ pub fn load_project(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| e.to_string())
 }
 
-pub fn deserialize_project(json: &str) -> Result<ProjectData, String> {
+/// Reads the text of a project, and the rows it has beside it.
+pub fn open_project(path: &Path, text: &str) -> Result<ProjectData, String> {
+    let mut data = deserialize_project(text)?;
+    if data.starting.is_none()
+        && let Ok(rows) = std::fs::read_to_string(rows_beside(path))
+    {
+        data.starting = serde_json::from_str(&rows)
+            .map_err(|error| format!("The starting rows cannot be read: {error}"))?;
+    }
+    Ok(data)
+}
+
+/// Reads the text of a project, in the format of today or the JSON of before.
+pub fn deserialize_project(text: &str) -> Result<ProjectData, String> {
+    if !text.trim_start().starts_with('{') {
+        return project_file::read(text).map(|read| read.data).map_err(|troubles| {
+            let lines = troubles.iter().map(|trouble| format!("line {}: {}", trouble.line, trouble.text));
+            lines.collect::<Vec<_>>().join("\n")
+        });
+    }
+    let json = text;
     let raw: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let version = raw
         .get("format_version")

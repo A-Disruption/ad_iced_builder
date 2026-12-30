@@ -95,6 +95,7 @@ fn generate_with_flows(
         Window::new(iced::window::Id::unique(), WindowEnum::Visualizer),
     )]);
     let theme = iced::Theme::Dark;
+    crate::project_file::tests::check_parts(&views, type_system, flows, &Design::default(), styles);
 
     CodeGeneratorV2::new(&views, &windows, &theme, type_system, flows)
         .generate_project_structure(styles)
@@ -513,7 +514,11 @@ pub(crate) fn order_types() -> (TypeSystem, FieldType, FieldType) {
 /// State and both tables over the order screen's types.
 /// A file from an older builder, through loading and out the other side.
 fn old_project() -> Files {
-    let app = crate::saved_before_the_schema_page();
+    let mut app = crate::saved_before_the_schema_page();
+    for view in app.views.values_mut() {
+        // The one it is generated with.
+        view.hierarchy.refresh_looks(&Design::default());
+    }
 
     generate(app.views, &app.type_system, &app.custom_styles)
 }
@@ -746,6 +751,10 @@ impl Compared {
     fn files(&self) -> Files {
         let windows = BTreeMap::new();
         let theme = iced::Theme::Dark;
+        let styles = CustomThemes::new(&theme);
+        crate::project_file::tests::check_parts(
+            &self.views, &self.types, &self.flows, &self.design, &styles,
+        );
         let mut generator =
             CodeGeneratorV2::new(&self.views, &windows, &theme, &self.types, &self.flows);
         generator.set_design(&self.design);
@@ -2553,4 +2562,31 @@ fn programs(dir: &Path, packages: &[&str]) -> HashMap<String, PathBuf> {
             Some((line["target"]["name"].as_str()?.to_string(), PathBuf::from(program)))
         })
         .collect()
+}
+
+/// Every project is the same after it was saved and opened.
+#[test]
+fn projects_come_back_as_they_were() {
+    let makes: [(&str, fn() -> Files); 17] = [
+        ("gallery", gallery_project),
+        ("styled", styled_project),
+        ("names", names_project),
+        ("flows", flows_project),
+        ("events", events_project),
+        ("orders", orders_project),
+        ("old_save", old_project),
+        ("actions", || actions_app().files()),
+        ("shown", || shown_app().files()),
+        ("lists", || lists_app().files()),
+        ("order_app", || order_app().files()),
+        ("kept_app", || kept_app().files()),
+        ("order_screen", || order_screen().files()),
+        ("fields_iced", || made_pages(true, DesignSystem::Iced).files()),
+        ("fields_moonveil", || made_pages(true, DesignSystem::Moonveil).files()),
+        ("templates_iced", || templates_app(DesignSystem::Iced).files()),
+        ("templates_moonveil", || templates_app(DesignSystem::Moonveil).files()),
+    ];
+    let failed = makes.into_iter().filter(|(_, make)| std::panic::catch_unwind(make).is_err());
+    let failed: Vec<_> = failed.map(|(name, _)| name).collect();
+    assert!(failed.is_empty(), "{failed:?}");
 }

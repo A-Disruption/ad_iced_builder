@@ -311,7 +311,7 @@ impl NodeKind {
     }
 
     /// About how tall it is drawn.
-    fn height(&self) -> f32 {
+    pub fn height(&self) -> f32 {
         let rows = match self {
             Self::Set(changes) => 2 + 2 * changes.len(),
             Self::If { tests, .. } => 3 + 4 * tests.len(),

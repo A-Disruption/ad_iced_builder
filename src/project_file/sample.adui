@@ -1,0 +1,82 @@
+app: Tickets
+
+types:
+  Ticket:
+    key: id
+    fields:
+      id: i64
+      title: String
+      level: Level
+      open: bool
+  Level:
+    variants: [Low, Normal, Urgent]
+
+pages:
+  Tickets:
+    main: true
+    state:
+      tickets: { type: Vec<Ticket>, kept: true }
+      level: Level
+      note: String
+      urgent: i64
+    layout:
+      column:
+      spacing: 12
+      padding: 20
+      children:
+        - text: "{self.tickets.len()} tickets, {self.urgent} urgent"
+        - text_input: What is wrong?
+          name: title
+        - row:
+          spacing: 8
+          children:
+            - button: Add
+              name: add
+            - button: Close all
+              name: close_all
+        - text: "{self.note}"
+  Help:
+    layout:
+      text: Ask somebody.
+
+flows:
+  Add:
+    when: [add.on_press, title.on_submit]
+    do:
+      - if any:
+          - =title_value is empty
+          - =title_value starts with "#"
+        then:
+          - set: { note: "A title can't be empty or start with #" }
+          - stop
+      - match: =level
+        cases:
+          Low:
+            - set: { note: "Added: it can wait" }
+          Urgent:
+            - if: =urgent is more than 5
+              then:
+                - set: { note: Too many urgent tickets }
+                - continue at: tidy up
+            - set: { urgent: =self.urgent + 1, note: "Added: we hurry" }
+          otherwise:
+            - set: { note: Added }
+      - make: Ticket
+        as: new_ticket
+        with: { title: =title_value, level: =level, open: "true" }
+      - add: =new_ticket
+        to: tickets
+      - set: { title_value: "" }
+        label: tidy up
+      - clear: level
+
+  Close all:
+    when: close_all.on_press
+    do:
+      - for each: tickets
+        as: ticket
+        do:
+          - change: tickets
+            where: { id: =ticket.id }
+            set: { open: "false" }
+      - go to: Help

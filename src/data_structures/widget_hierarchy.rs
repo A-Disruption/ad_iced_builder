@@ -165,14 +165,25 @@ impl WidgetHierarchy {
         let Some(parent) = self.get_widget_by_id(parent_id) else {
             return Err("Parent not found".into());
         };
+        // Reordering inside the parent it already belongs to needs no slot.
+        let taken = if reordering { 0 } else { parent.children.len() };
+        self.takes_child(parent, child_type, taken)
+    }
 
+    /// The same for a parent that has this many children so far.
+    pub fn takes_child(
+        &self,
+        parent: &Widget,
+        child_type: WidgetType,
+        taken: usize,
+    ) -> Result<(), String> {
         if !can_have_children(&parent.widget_type) {
             return Err(format!("{:?} cannot have children", parent.widget_type));
         }
 
         // The root is a container the project cannot replace, so it takes only
         // the handful of widgets that make sense as a whole view.
-        let (capacity, allowed): (Option<usize>, Option<&[WidgetType]>) = if parent_id
+        let (capacity, allowed): (Option<usize>, Option<&[WidgetType]>) = if parent.id
             == self.root.id
         {
             (
@@ -241,10 +252,8 @@ impl WidgetHierarchy {
             ));
         }
 
-        // Reordering inside the parent it already belongs to needs no slot.
         if let Some(capacity) = capacity
-            && !reordering
-            && parent.children.len() >= capacity
+            && taken >= capacity
         {
             return Err(match capacity {
                 1 => format!("{:?} holds a single child", parent.widget_type),

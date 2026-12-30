@@ -18,6 +18,7 @@ mod icon;
 mod icon_lucide;
 mod logic;
 mod persistence;
+mod project_file;
 mod schema;
 mod styles;
 mod templates;
@@ -1121,6 +1122,8 @@ impl AdUiBuilder {
                             self.unsaved_changes = false;
                         }
                         Err(e) => {
+                            // Starting over now would lose the project.
+                            self.pending_new_project = false;
                             eprintln!("Save failed: {e}");
                         }
                     }
@@ -1400,7 +1403,7 @@ impl AdUiBuilder {
                 });
             }
 
-            Message::ProjectLoaded(path, json) => match persistence::deserialize_project(&json) {
+            Message::ProjectLoaded(path, json) => match persistence::open_project(&path, &json) {
                 Ok(data) => {
                     let windows = std::mem::take(&mut self.windows);
                     let frame = self.frame.clone();
@@ -2377,12 +2380,14 @@ impl AdUiBuilder {
     }
 
     fn save_to_path(&self, path: &std::path::Path) -> Result<(), String> {
-        use persistence::serde_iced::iced_theme_opt::theme_key_str;
-        use persistence::{
-            FORMAT_VERSION, ProjectDataRef, SerializableThemesRef, save_project_ref,
-        };
+        persistence::save_project_ref(&self.project_data(), path).map(drop)
+    }
 
-        let data = ProjectDataRef {
+    fn project_data(&self) -> persistence::ProjectDataRef<'_> {
+        use persistence::serde_iced::iced_theme_opt::theme_key_str;
+        use persistence::{FORMAT_VERSION, ProjectDataRef, SerializableThemesRef};
+
+        ProjectDataRef {
             format_version: FORMAT_VERSION,
             app_name: &self.app_name,
             flows: &self.flows,
@@ -2400,8 +2405,7 @@ impl AdUiBuilder {
             exports_starting: self.exports_starting,
             exported: &self.exported,
             starting: self.database.starting(),
-        };
-        save_project_ref(&data, path)
+        }
     }
 
     /// The config describing the window the generated application opens.
@@ -2732,13 +2736,8 @@ mod tests {
             .properties
             .width = iced::Length::Fill;
 
-        let path = std::env::temp_dir().join(format!("{}.adui", Uuid::new_v4()));
-        app.save_to_path(&path).unwrap();
-        let json = persistence::load_project(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
-
         // What the same project looks like when an older builder saved it.
-        let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let mut old = serde_json::to_value(app.project_data()).unwrap();
         old.as_object_mut().unwrap().remove("design").unwrap();
 
         let app = AdUiBuilder::from_project_data(
@@ -3090,6 +3089,9 @@ mod tests {
     /// `WRITE_EXAMPLES` set.
     #[test]
     fn the_order_screen_opens() {
+        // The old kind of file still does, too.
+        assert_eq!(saved_before_the_schema_page().views.len(), 1);
+
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/order_screen.adui");
         let path = path.as_path();
         if std::env::var_os("WRITE_EXAMPLES").is_some() {
