@@ -380,3 +380,50 @@ fn what_belongs_to_a_row_goes_along_with_its_key() {
     look(&mut all);
     let _ = of;
 }
+
+#[test]
+fn an_application_in_use_takes_over_its_rows() {
+    use super::exported::{Exported, starting_text};
+    use super::test_db::Starting;
+
+    let (mut all, order, [_, customer, total, ..]) = orders();
+    let schema = Schema::of(&all.types);
+    let first = Exported::default().with(&schema);
+    assert_eq!(first.with(&schema), first, "nothing changed");
+    let cells = |db: &mut Db, sql: &str| -> Vec<Vec<Option<String>>> {
+        db.rows(sql).unwrap().into_iter().map(|row| row.0).collect()
+    };
+    let rows = schema.tables.iter().map(|table| cells(&mut all.db, &table.select())).collect();
+    let starting = Starting { schema, rows };
+
+    let owner = FieldOwner::Struct(order);
+    all.types.rename_field(owner, customer, "buyer".into()).unwrap();
+    all.types.set_field_type(owner, total, FieldType::Decimal).unwrap();
+    let schema = Schema::of(&all.types);
+    let second = first.with(&schema);
+    assert_eq!((second.updates.len(), second.goes_on_from(&first)), (2, true));
+    assert_eq!(&second.updates[..1], &first.updates[..]);
+
+    let text = starting_text(&starting, &schema).unwrap();
+    let run = |db: &mut Db, exported: &Exported, text: &str| {
+        db.update(&exported.updates.iter().map(String::as_str).collect::<Vec<_>>(), text)
+    };
+    let look = "SELECT id, buyer, total FROM orders";
+    let mut new = Db::default();
+    new.open(None).unwrap();
+    run(&mut new, &second, &text).unwrap();
+    let row = |cells: [&str; 3]| cells.map(|cell| Some(cell.to_string())).to_vec();
+    assert_eq!(cells(&mut new, look), [row(["a", "Ann", "12.50"]), row(["b", "O'Brien", "0"])]);
+
+    // One that is in use has its own rows, and gets no others.
+    let mut used = Db::default();
+    used.open(None).unwrap();
+    run(&mut used, &first, "").unwrap();
+    let mine = "INSERT INTO orders (id, customer, total) VALUES ('c', 'Mine', '3')";
+    used.connection().unwrap().execute_batch(mine).unwrap();
+    for _ in 0..2 {
+        run(&mut used, &second, &text).unwrap();
+        assert_eq!(cells(&mut used, look), [row(["c", "Mine", "3"])]);
+    }
+    assert!(run(&mut used, &first, "").unwrap_err().contains("newer version"));
+}

@@ -42,6 +42,10 @@ const DATABASE_CRATES: &str = "rusqlite = { version = \"0.44\", features = [\"bu
 
 pub struct CodeGeneratorV2<'a> {
     design: Option<&'a Design>,
+    /// What applications exported before have in their databases.
+    exported: Option<&'a crate::database::exported::Exported>,
+    /// Whether the application starts with rows, out of `starting.json`.
+    has_starting: bool,
     pub(crate) views: Option<&'a BTreeMap<Uuid, AppView>>,
     windows: Option<&'a BTreeMap<window::Id, Window>>,
     current_hierarchy: Option<&'a WidgetHierarchy>,
@@ -70,6 +74,8 @@ impl<'a> CodeGeneratorV2<'a> {
             type_system,
             theme,
             design: None,
+            exported: None,
+            has_starting: false,
         }
     }
 
@@ -88,6 +94,8 @@ impl<'a> CodeGeneratorV2<'a> {
             type_system,
             theme,
             design: None,
+            exported: None,
+            has_starting: false,
         };
         generator.widget_names = unique_names(hierarchy.root(), &HashMap::new());
         generator
@@ -96,6 +104,14 @@ impl<'a> CodeGeneratorV2<'a> {
     /// The design the project is drawn in. Without one it is iced's.
     pub fn set_design(&mut self, design: &'a Design) {
         self.design = Some(design);
+    }
+
+    pub fn set_database(
+        &mut self,
+        exported: &'a crate::database::exported::Exported,
+        has_starting: bool,
+    ) {
+        (self.exported, self.has_starting) = (Some(exported), has_starting);
     }
 
     pub fn set_app_name(&mut self, name: String) {
@@ -308,7 +324,7 @@ impl<'a> CodeGeneratorV2<'a> {
             };
 
             let struct_name = if view_entry.is_main {
-                self.app_name.clone()
+                "App".to_string()
             } else {
                 generated_view_type_name(&view_entry.name)
             };
@@ -379,8 +395,19 @@ pub fn know(names: Vec<(&'static str, Vec<store::Row>)>) {
 "#,
             ),
         };
-        let create: String = schema.tables.iter().map(|table| table.create()).collect();
-        let app = to_snake_case(&self.app_name);
+        let before = self.exported.cloned().unwrap_or_default();
+        let updates: String = before
+            .with(&schema)
+            .updates
+            .iter()
+            .map(|update| format!("r#\"\n{update}\"#, "))
+            .collect();
+        let updates = updates.trim_end_matches(", ");
+        let starting = match self.has_starting {
+            true => "include_str!(\"starting.json\")",
+            false => "\"\"",
+        };
+        let app = package_name(&self.app_name);
         format!(
             r##"//! What this application keeps in its database.
 
@@ -395,8 +422,10 @@ static WORKER: LazyLock<Worker> = LazyLock::new(Worker::start);
 
 /// What was done to the tables over time. A file that is older gets what it
 /// missed, so nothing in here may change once the application is in use.
-const UPDATES: &[&str] = &[r#"
-{create}"#];
+const UPDATES: &[&str] = &[{updates}];
+
+/// The rows a new file starts with. Whoever has the application can read them.
+const STARTING: &str = {starting};
 
 /// The lists as they are in the file.
 #[derive(Debug, Clone, Default)]
@@ -426,7 +455,7 @@ pub fn load() -> Task<Result<Lists, String>> {{
         let path = path().ok_or("There is no folder to keep the data in")?;
         let mut read = || {{
             db.open(Some(&path))?;
-            db.update(UPDATES)?;
+            db.update(UPDATES, STARTING)?;
             Ok(Lists {{
 {}{names_read}            }})
         }};
@@ -887,19 +916,9 @@ mod tests {
         dir: &std::path::Path,
         files: &std::collections::HashMap<String, String>,
     ) {
-        let src = dir.join("src");
-        std::fs::create_dir_all(&src).unwrap();
-
         for (name, contents) in files {
-            let path = match name.as_str() {
-                "Cargo.toml" | "build.rs" => dir.join(name),
-                "icons.toml" => {
-                    std::fs::create_dir_all(dir.join("fonts")).unwrap();
-                    dir.join("fonts").join(name)
-                }
-                _ => src.join(name),
-            };
-
+            let path = dir.join(crate::export::path_of(name));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, contents).unwrap();
         }
     }
@@ -1751,6 +1770,30 @@ mod tests {
     }
 }
 
+/// What an application is called where only plain names will do: its package,
+/// and the folder its database is in.
+pub(crate) fn package_name(app_name: &str) -> String {
+    let words = app_name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase);
+    match words.collect::<Vec<_>>().join("_") {
+        name if name.is_empty() => "app".to_string(),
+        name if name.starts_with(|c: char| c.is_ascii_digit()) => format!("app_{name}"),
+        // Cargo takes no keywords, and it cannot be one of its own libraries.
+        name if crate::enum_builder::validate_field_name(&name).is_err()
+            || name.starts_with("iced")
+            || ["test", "core", "std", "alloc", "tokio", "widgets", "moonveil", "chrono"]
+                .contains(&name.as_str())
+            || ["uuid", "rust_decimal", "rusqlite", "serde_json", "advanced_table"]
+                .contains(&name.as_str()) =>
+        {
+            format!("{name}_app")
+        }
+        name => name,
+    }
+}
+
 fn generate_build_rs() -> String {
     r#"pub fn main() {
     println!("cargo::rerun-if-changed=fonts/icons.toml");
@@ -1970,7 +2013,7 @@ fn generate_cargo_toml(
 
     format!(
         "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\niced = {{ version = \"0.15.0-dev\", features = [\n{}\n] }}\n{}{}{}{}{}{}{}",
-        to_snake_case(app_name),
+        package_name(app_name),
         features_str,
         iced_split_dep,
         advanced_table_dep,

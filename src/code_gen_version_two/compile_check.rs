@@ -20,7 +20,8 @@ use crate::data_structures::types::type_implementations::{
     ContainerAlignX, ContainerSizingMode, DataTableColumn, DataTableSelection, FontType,
 };
 use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
-use crate::database::test_db::TestDatabase;
+use crate::database::exported::{Exported, starting_text};
+use crate::database::test_db::{Starting, TestDatabase};
 use crate::design_system::{Design, DesignSystem, Prop, TypeStep, Value, Weight};
 use crate::action_system::custom_state::CustomStateField;
 use crate::enum_builder::{FieldType, TypeSystem};
@@ -715,6 +716,10 @@ struct Compared {
     /// over, and `List>One`
     /// presses the second of them while what the first opened is there.
     presses: Vec<String>,
+    /// What an application exported before had in its database.
+    exported: Exported,
+    /// The rows it starts with.
+    starting: Option<Starting>,
 }
 
 impl Compared {
@@ -744,7 +749,13 @@ impl Compared {
         let mut generator =
             CodeGeneratorV2::new(&self.views, &windows, &theme, &self.types, &self.flows);
         generator.set_design(&self.design);
-        generator.generate_project_structure(&CustomThemes::new(&theme))
+        generator.set_database(&self.exported, self.starting.is_some());
+        let mut files = generator.generate_project_structure(&CustomThemes::new(&theme));
+        if let Some(starting) = &self.starting {
+            let text = starting_text(starting, &crate::database::Schema::of(&self.types)).unwrap();
+            files.insert("starting.json".to_string(), text);
+        }
+        files
     }
 }
 
@@ -752,6 +763,8 @@ fn roles_app(system: DesignSystem) -> Compared {
     let design = Design { system, ..Design::default() };
     let view = roles_view(&design);
     Compared {
+        exported: Default::default(),
+        starting: None,
         design,
         main: view.id,
         views: BTreeMap::from([(view.id, view)]),
@@ -827,6 +840,8 @@ fn all_pages_of(types: TypeSystem, order: FieldType, shell: bool, system: Design
         "New", "Total<x", "Save", "Cancel", "New", "Customer<Ann", "Total<12.5", "Save", "Ann", "Edit", "Note<Soon", "Open>Paid", "Save", "Ann", "Back", "Ann", "Delete",
     ];
     Compared {
+        exported: Default::default(),
+        starting: None,
         design,
         views,
         main,
@@ -1013,6 +1028,7 @@ fn order_screen() -> Compared {
     let [unpaid, paid] = [0, 1].map(|at| types.enums[&status].variants[at].id);
     let list = |item| FieldType::Vec(Box::new(FieldType::CustomStruct(item)));
     for (owner, name, ty) in [
+        (order, "id", FieldType::I64),
         (customer, "name", FieldType::String),
         (item, "name", FieldType::String),
         (item, "price", FieldType::Decimal),
@@ -1026,6 +1042,26 @@ fn order_screen() -> Compared {
     for (name, ty) in [("on", FieldType::Date), ("amount", FieldType::Decimal)] {
         types.add_variant_field(status, paid, name.to_string(), ty).unwrap();
     }
+    types.keep(order, true).unwrap();
+    let schema = crate::database::Schema::of(&types);
+    // Exported once when an order had no status yet, and its items were called
+    // something else.
+    let mut old = types.clone();
+    let field = |name: &str| {
+        types.structs[&order].fields.iter().find(|field| field.name == name).unwrap().id
+    };
+    let owner = crate::enum_builder::FieldOwner::Struct(order);
+    old.remove_field(owner, field("status")).unwrap();
+    old.rename_field(owner, field("items"), "lines".to_string()).unwrap();
+    let exported = Exported::default().with(&crate::database::Schema::of(&old));
+    let row = |cells: &[&str]| cells.iter().map(|cell| Some(cell.to_string())).collect::<Vec<_>>();
+    let starting = Starting {
+        schema,
+        rows: vec![
+            vec![row(&["1", r#"{"value":"","value.name":"O'Brien"}"#, r#"{"value":"Unpaid"}"#])],
+            vec![row(&["1", "0", "Lamp", "12.50", "2"]), row(&["1", "1", "Desk", "40", "1"])],
+        ],
+    };
     let inside = |owner: uuid::Uuid, name: &str| {
         types.structs[&owner].fields.iter().find(|field| field.name == name).unwrap().id
     };
@@ -1060,7 +1096,11 @@ fn order_screen() -> Compared {
                 builtin::button("Pay").lead().named("pay"),
                 builtin::button("Remove item").named("remove item"),
                 builtin::button("Start over").named("start over"),
+                builtin::button("Save order").named("save order"),
             ]),
+            builtin::text("Saved: {self.orders.iter().map(|order| format!(\"{} ({})\", \
+                           order.customer.name, order.items.len()))\
+                           .collect::<Vec<_>>().join(\", \")}"),
         ]),
     ]);
     let mut views = BTreeMap::new();
@@ -1071,6 +1111,7 @@ fn order_screen() -> Compared {
     let mut own = std::collections::HashMap::new();
     for (name, ty, initial) in [
         ("order", FieldType::CustomStruct(order), "Order::new()"),
+        ("orders", list(order), "Vec::new()"),
         ("total", FieldType::Decimal, "rust_decimal::Decimal::ZERO"),
         ("discount", FieldType::Decimal, "rust_decimal::Decimal::ZERO"),
         ("problem", FieldType::String, "String::new()"),
@@ -1084,6 +1125,7 @@ fn order_screen() -> Compared {
         let mut field = CustomStateField::new(name.to_string());
         field.field_type = ty;
         field.default_expr = initial.to_string();
+        field.kept = name == "orders";
         let source = FieldSource::Own(field.id);
         own.insert(name, FieldRef { view: main, source, path: Vec::new() });
         view.custom_state.push(field);
@@ -1194,19 +1236,34 @@ fn order_screen() -> Compared {
     let cleared = restart.then(blank, 0, NodeKind::Set(clear.to_vec()));
     restart.then(cleared, 0, run());
 
+    let mut save = flow("Save order", "save order", "on_press");
+    let left = From::Formula("self.order.items.is_empty()".to_string());
+    let nothing = Test { left, is: Is::Yes, right: From::default() };
+    let test = save.then(TRIGGER, 0, NodeKind::If { tests: vec![nothing], any: false });
+    save.then(test, 0, says("There is nothing to save"));
+    let value = From::Field(own["order"].clone());
+    let saved = save.then(test, 1, NodeKind::AddItem { list: at("orders", &[]), value });
+    let blank = save.then(saved, 0, NodeKind::Clear(at("order", &[])));
+    let clear = inputs.map(|name| set(Some(input(name)), typed("")));
+    let cleared = save.then(blank, 0, NodeKind::Set(clear.to_vec()));
+    save.then(cleared, 0, run());
+
     let design = Design::default();
     views.get_mut(&main).unwrap().hierarchy.refresh_looks(&design);
     Compared {
+        exported,
+        starting: Some(starting),
         design,
         views,
         main,
-        flows: vec![name_customer, add_item, choose, remove, pay, restart, add_up],
+        flows: vec![name_customer, add_item, choose, remove, pay, restart, save, add_up],
         types,
         size: [900.0, 1100.0],
         presses: [
             "Pay", "Customer<Ann", "Item<Desk", "Price<40", "Count<x", "Add", "Remove item",
             "Count<2", "Add", "Start over", "Item<Desk", "Price<40", "Count<2", "Add", "Item<Pen",
             "Price<10.5", "Count<3", "Add", "Desk", "Remove item", "Pay", "Item<Late", "Add",
+            "Customer<Ann", "Save order", "Save order", "!!",
         ]
         .map(String::from)
         .to_vec(),
@@ -1230,6 +1287,8 @@ fn in_shell(
     }
 
     Compared {
+        exported: Default::default(),
+        starting: None,
         design,
         views,
         main,
@@ -1288,6 +1347,7 @@ fn draw_preview(app: &Compared, path: &Path) -> Vec<Vec<String>> {
         let _ = std::fs::remove_file(left);
     }
     database.goes_to(path);
+    database.start_with(app.starting.clone());
     pump(&mut run, &database);
     run.page = Some(app.main);
     let mut states = Vec::new();
@@ -1637,6 +1697,8 @@ fn shown_app() -> Compared {
     let design = Design::default();
     view.hierarchy.refresh_looks(&design);
     Compared {
+        exported: Default::default(),
+        starting: None,
         design,
         views: BTreeMap::from([(main, view)]),
         main,
@@ -1841,6 +1903,8 @@ fn lists_app() -> Compared {
     let design = Design::default();
     views.get_mut(&main).unwrap().hierarchy.refresh_looks(&design);
     Compared {
+        exported: Default::default(),
+        starting: None,
         design,
         views,
         main,
@@ -2196,6 +2260,8 @@ fn actions_app() -> Compared {
         view.hierarchy.refresh_looks(&design);
     }
     Compared {
+        exported: Default::default(),
+        starting: None,
         design,
         views,
         main: start,

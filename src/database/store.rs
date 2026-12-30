@@ -240,8 +240,9 @@ impl Db {
     }
 
     /// Brings the tables up to date. The file knows how many of the updates
-    /// it has had, and each is done whole or not at all.
-    pub fn update(&mut self, updates: &[&str]) -> Result<(), String> {
+    /// it has had. A new one gets the rows to start with, which are never
+    /// added again. All of it is done, or nothing.
+    pub fn update(&mut self, updates: &[&str], starting: &str) -> Result<(), String> {
         let connection = self.connection()?;
         let had: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -249,13 +250,26 @@ impl Db {
         if had as usize > updates.len() {
             return Err("The database was made by a newer version of this application".to_string());
         }
-        for (at, update) in updates.iter().enumerate().skip(had as usize) {
-            let step = connection.transaction().map_err(said)?;
-            step.execute_batch(update).map_err(said)?;
-            step.pragma_update(None, "user_version", at as i64 + 1).map_err(said)?;
-            step.commit().map_err(said)?;
+        if had as usize == updates.len() {
+            return Ok(());
         }
-        Ok(())
+        let step = connection.transaction().map_err(said)?;
+        for update in updates.iter().skip(had as usize) {
+            step.execute_batch(update).map_err(said)?;
+        }
+        if had == 0 && !starting.is_empty() {
+            // The SQL for a row of each table, and the rows.
+            let tables: Vec<(String, Vec<Vec<Option<String>>>)> = serde_json::from_str(starting)
+                .map_err(|error| format!("The rows to start with cannot be read: {error}"))?;
+            for (sql, rows) in tables {
+                let mut statement = step.prepare(&sql).map_err(said)?;
+                for row in rows {
+                    statement.execute(params_from_iter(&row)).map_err(said)?;
+                }
+            }
+        }
+        step.pragma_update(None, "user_version", updates.len() as i64).map_err(said)?;
+        step.commit().map_err(said)
     }
 
     pub fn rows(&mut self, sql: &str) -> Result<Vec<Row>, String> {

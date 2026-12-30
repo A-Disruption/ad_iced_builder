@@ -4,6 +4,7 @@
 //! how a struct becomes a row and back, for the exported application and the
 //! preview alike.
 
+pub mod exported;
 pub mod other;
 pub mod store;
 pub mod test_db;

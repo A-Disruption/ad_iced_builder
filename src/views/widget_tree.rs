@@ -63,6 +63,8 @@ pub enum Message {
 
     // text_editor actions for code views
     CodeViewEdit(text_editor::Action),
+    /// The bar above the code.
+    Export(crate::export::Message),
     WidgetPreviewEdit(text_editor::Action),
 }
 
@@ -192,6 +194,7 @@ pub fn update(
         Message::CopyCode(code) => return clipboard::write(code).discard(),
         Message::CodeTabSelected(_) => {}   // Handled in main.rs
         Message::CodeViewEdit(_) => {}      // Handled in main.rs
+        Message::Export(_) => {}            // Handled in main.rs
         Message::WidgetPreviewEdit(_) => {} // Handled in main.rs
     }
 

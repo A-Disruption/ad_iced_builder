@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::action_system::flow::AppFlow;
 use crate::data_structures::types::types::{AppView, WindowConfig};
+use crate::database::exported::Exported;
 use crate::database::test_db::Starting;
 use crate::design_system::Design;
 use crate::enum_builder::TypeSystem;
@@ -80,6 +81,18 @@ pub struct ProjectData {
     /// The rows a new database starts with.
     #[serde(default)]
     pub starting: Option<Starting>,
+
+    /// Whether the exported application starts with them too.
+    #[serde(default = "yes")]
+    pub exports_starting: bool,
+
+    /// What the applications exported so far have in their databases.
+    #[serde(default)]
+    pub exported: Exported,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_format_version() -> u32 {
@@ -105,6 +118,8 @@ impl ProjectData {
             design: None,
             schema_layout: Default::default(),
             starting: None,
+            exports_starting: true,
+            exported: Default::default(),
         }
     }
 }
@@ -132,6 +147,8 @@ pub struct ProjectDataRef<'a> {
     pub window: Option<&'a WindowConfig>,
     pub design: &'a Design,
     pub schema_layout: &'a crate::schema::Layout,
+    pub exports_starting: bool,
+    pub exported: &'a Exported,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub starting: Option<Starting>,
 }

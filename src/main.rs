@@ -13,6 +13,7 @@ mod data_structures;
 mod database;
 mod design_system;
 mod enum_builder;
+mod export;
 mod icon;
 mod icon_lucide;
 mod logic;
@@ -140,6 +141,11 @@ struct AdUiBuilder {
     rows_page: views::rows_page::State,
     /// Where the tables are on the schema page.
     schema_layout: schema::Layout,
+    /// What the applications exported so far have in their databases.
+    exported: database::exported::Exported,
+    /// Whether the exported application starts with the starting rows.
+    exports_starting: bool,
+    export: export::State,
     /// The iced theme the project is drawn in while it is on Moonveil.
     moon_host: Option<Theme>,
 
@@ -321,6 +327,9 @@ impl AdUiBuilder {
             schema_page: Default::default(),
             rows_page: Default::default(),
             schema_layout: Default::default(),
+            exported: Default::default(),
+            exports_starting: true,
+            export: Default::default(),
             moon_host: None,
             panes: views::editor_panes::new_state(),
             flows: Vec::new(),
@@ -452,7 +461,7 @@ impl AdUiBuilder {
                 .map(|starting| Message::Database(DatabaseAnswer::Starting(starting))),
             Some(Action::StartWith(false)) => {
                 self.database.start_with(None);
-                self.unsaved_changes = true;
+                self.regenerate_code();
                 Task::none()
             }
             Some(Action::OpenFile) => Task::future(async {
@@ -505,6 +514,109 @@ impl AdUiBuilder {
             .map(|done| Message::Database(DatabaseAnswer::Changed(done)))
     }
 
+    fn export_bar(&self) -> full_code_view::ExportBar<'_> {
+        let rows = self.database.starting().map(|starting| starting.rows.iter().map(Vec::len).sum());
+        full_code_view::ExportBar {
+            state: &self.export,
+            name: &self.app_name,
+            rows: rows.filter(|_| self.generated_files.contains_key("database.rs")),
+            with_rows: self.exports_starting,
+        }
+    }
+
+    fn update_export(&mut self, message: export::Message) -> Task<Message> {
+        use export::Message as Export;
+
+        let say = |message| {
+            Message::ViewMessages(ViewMessage::WidgetTree(widget_tree::Message::Export(message)))
+        };
+        let changed = std::mem::take(&mut self.export.changed);
+        self.export.note = None;
+        match message {
+            Export::Name(name) => {
+                self.app_name = name;
+                self.regenerate_code();
+            }
+            Export::WithRows(with) => {
+                self.exports_starting = with;
+                self.regenerate_code();
+            }
+            Export::Choose => {
+                let last = self.export.folder.clone();
+                return Task::future(async move {
+                    let mut dialog = rfd::AsyncFileDialog::new().set_title("Export the project to");
+                    if let Some(last) = last {
+                        dialog = dialog.set_directory(last);
+                    }
+                    match dialog.pick_folder().await {
+                        Some(folder) => say(Export::To(folder.path().to_path_buf())),
+                        None => say(Export::Cancel),
+                    }
+                });
+            }
+            Export::To(chosen) => {
+                let package = code_gen_version_two::package_name(&self.app_name);
+                self.export.folder = Some(export::place(&chosen, &package));
+                self.export_project(false);
+            }
+            Export::Replace if !changed.is_empty() => self.export_project(true),
+            Export::Replace | Export::Cancel => {}
+        }
+        Task::none()
+    }
+
+    /// Writes the generated project to the chosen folder.
+    fn export_project(&mut self, replace: bool) {
+        let Some(folder) = self.export.folder.clone() else { return };
+        match self.write_project(&folder, replace) {
+            Ok(rows) => {
+                let rows = match rows {
+                    0 => String::new(),
+                    1 => ". It comes with 1 starting row, which anybody who has it can read".to_string(),
+                    rows => format!(
+                        ". It comes with {rows} starting rows, which anybody who has it can read"
+                    ),
+                };
+                let words = format!("Exported to {}{rows}", folder.display());
+                self.export.note = Some((false, words));
+            }
+            Err(export::Refused::Changed(files)) => self.export.changed = files,
+            Err(export::Refused::Because(why)) => self.export.note = Some((true, why)),
+        }
+    }
+
+    /// Gives how many rows go with it.
+    fn write_project(
+        &mut self,
+        folder: &std::path::Path,
+        replace: bool,
+    ) -> Result<usize, export::Refused> {
+        let views: Vec<Uuid> = self.views.keys().copied().collect();
+        let before = export::exported(folder, &views, &self.exported)?;
+        if before != self.exported {
+            self.exported = before;
+            self.regenerate_code();
+        }
+        let mut files = self.generated_files.clone();
+        let mut now = self.exported.clone();
+        let mut rows = 0;
+        if files.contains_key("database.rs") {
+            let schema = database::Schema::of(&self.type_system);
+            now = now.with(&schema);
+            if let Some(starting) = self.database.starting().filter(|_| self.exports_starting) {
+                let text = database::exported::starting_text(&starting, &schema)?;
+                files.insert("starting.json".to_string(), text);
+                rows = starting.rows.iter().map(Vec::len).sum();
+            }
+        }
+        export::write(folder, &files, views, now.clone(), replace)?;
+        if now != self.exported {
+            self.exported = now;
+            self.unsaved_changes = true;
+        }
+        Ok(rows)
+    }
+
     fn handle(&mut self, message: Message) -> Task<Message> {
         println!("Message: {:?}", message);
         match message {
@@ -544,6 +656,9 @@ impl AdUiBuilder {
                                 self.update_code_view_content();
                             }
                             return Task::none();
+                        }
+                        if let widget_tree::Message::Export(msg) = msg {
+                            return self.update_export(msg);
                         }
                         if let widget_tree::Message::CodeViewEdit(action) = msg {
                             match action {
@@ -967,7 +1082,7 @@ impl AdUiBuilder {
                 self.rows_page.note = Some(match starting {
                     Ok(starting) => {
                         self.database.start_with(Some(starting));
-                        self.unsaved_changes = true;
+                        self.regenerate_code();
                         let words = "A reset puts these rows back, and the exported application \
                                      comes with them. They are saved in the project";
                         (false, words.to_string())
@@ -1329,6 +1444,7 @@ impl AdUiBuilder {
             None => None,
         };
         let code_view = full_code_view::view(
+            Some(self.export_bar()),
             &self.generated_files,
             &self.active_code_tab,
             &self.code_view_content,
@@ -1581,6 +1697,7 @@ impl AdUiBuilder {
 
         generator.set_app_name(self.app_name.clone());
         generator.set_design(&self.design);
+        generator.set_database(&self.exported, self.exports_starting && self.database.starting().is_some());
 
         if let Some(project) = generator.project() {
             self.flow_choices = action_system::node_body::Choices::gather(&project, &self.flows);
@@ -1750,6 +1867,7 @@ impl AdUiBuilder {
                 }).boxed(),
 
                 PaneKind::Code => full_code_view::view(
+                    None,
                     &self.generated_files,
                     &self.active_code_tab,
                     &self.code_view_content,
@@ -2279,6 +2397,8 @@ impl AdUiBuilder {
             window: self.generated_window_config(),
             design: &self.design,
             schema_layout: &self.schema_layout,
+            exports_starting: self.exports_starting,
+            exported: &self.exported,
             starting: self.database.starting(),
         };
         save_project_ref(&data, path)
@@ -2380,6 +2500,9 @@ impl AdUiBuilder {
             schema_page: Default::default(),
             rows_page: Default::default(),
             schema_layout: data.schema_layout,
+            exported: data.exported,
+            exports_starting: data.exports_starting,
+            export: Default::default(),
             moon_host: None,
             panes: views::editor_panes::new_state(),
             flows,
@@ -2981,7 +3104,7 @@ mod tests {
         let mut app =
             AdUiBuilder::from_project_data(persistence::deserialize_project(&json).unwrap());
         app.refresh_run();
-        assert_eq!(app.flows.len(), 7);
+        assert_eq!(app.flows.len(), 8);
         assert_eq!(app.run.problems().next(), None);
     }
 
@@ -3325,6 +3448,50 @@ mod tests {
     }
 
     #[test]
+    fn a_project_is_exported_with_its_rows() {
+        use export::Message as Export;
+        use views::rows_page::Message as Rows;
+
+        let folder = std::env::temp_dir().join(format!("adui-exported-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut app = kept_orders_app();
+        for message in [Rows::New, Rows::Cell(1, Some("Ann".into())), Rows::Save] {
+            rows_message(&mut app, message);
+        }
+        rows_message(&mut app, Rows::StartWith(true));
+        let send = |app: &mut AdUiBuilder, message| {
+            let message = widget_tree::Message::Export(message);
+            settle(app, Message::ViewMessages(ViewMessage::WidgetTree(message)));
+        };
+        send(&mut app, Export::Name("Ann's shop".into()));
+        send(&mut app, Export::To(folder.clone()));
+        assert_eq!(app.export.note.as_ref().map(|(bad, _)| *bad), Some(false), "{:?}", app.export);
+        let read = |file: &str| std::fs::read_to_string(folder.join("ann_s_shop").join(file)).unwrap();
+        assert!(read("Cargo.toml").contains("name = \"ann_s_shop\""));
+        assert!(read("src/starting.json").contains("Ann"));
+        assert!(read("src/database.rs").contains("include_str!(\"starting.json\")"));
+        assert_eq!(app.exported.updates.len(), 1);
+
+        // A second version, from a project that forgot about the first.
+        app.exported = Default::default();
+        send(&mut app, Export::WithRows(false));
+        let order = struct_id(&app, "Order");
+        let add = views::schema_page::Message::Edit(schema::Edit::AddRow(order));
+        settle(&mut app, Message::ViewMessages(ViewMessage::SchemaPage(add)));
+        std::fs::write(folder.join("ann_s_shop/src/main.rs"), "mine").unwrap();
+        send(&mut app, Export::To(folder.clone()));
+        assert_eq!(app.export.changed, ["src/main.rs"]);
+        assert_eq!(read("src/main.rs"), "mine");
+        send(&mut app, Export::Replace);
+        assert_eq!(app.export.note.as_ref().map(|(bad, _)| *bad), Some(false), "{:?}", app.export);
+        assert_ne!(read("src/main.rs"), "mine");
+        assert_eq!(app.exported.updates.len(), 2);
+        assert!(read("src/database.rs").contains("ALTER TABLE"));
+        assert!(!folder.join("ann_s_shop/src/starting.json").exists());
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn the_starting_rows_are_in_the_project() {
         use views::rows_page::Message as Rows;
 
@@ -3389,6 +3556,14 @@ mod tests {
                 rows_message(&mut app, Rows::Save);
                 rows_message(&mut app, Rows::Pick(1));
             }
+            "rows_export" => {
+                rows_message(&mut app, Rows::StartWith(true));
+                app.export.note = Some((false, "Exported to D:\\apps\\shop".into()));
+                app.export.changed = vec!["src/main.rs".into(), "Cargo.toml".into()];
+                app.active_code_tab = "database.rs".into();
+                app.update_code_view_content();
+                app.selected_view = navigation_bar::ViewSelection::Code;
+            }
             "rows_left" => {
                 let order = struct_id(&app, "Order");
                 let id = order.type_id().unwrap().uuid();
@@ -3404,9 +3579,19 @@ mod tests {
             }
             _ => {}
         }
-        let page = views::rows_page::view(&app.rows_page, false)
-            .map(|msg| Message::ViewMessages(ViewMessage::SchemaPage(views::schema_page::Message::Rows(msg))))
-            .boxed();
+        let page = match name.as_str() {
+            "rows_export" => full_code_view::view(
+                Some(app.export_bar()),
+                &app.generated_files,
+                &app.active_code_tab,
+                &app.code_view_content,
+            )
+            .map(|msg| Message::ViewMessages(ViewMessage::WidgetTree(msg)))
+            .boxed(),
+            _ => views::rows_page::view(&app.rows_page, false)
+                .map(|msg| Message::ViewMessages(ViewMessage::SchemaPage(views::schema_page::Message::Rows(msg))))
+                .boxed(),
+        };
         shoot(&name, [1400.0, 900.0], page, &app);
     }
 

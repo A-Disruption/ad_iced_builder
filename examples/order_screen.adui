@@ -3,14 +3,14 @@
   "app_name": "Order screen",
   "flows": [
     {
-      "id": "5e161632-77b4-48b1-8236-e000097ebee7",
+      "id": "24db53c0-1f90-4f5d-921e-047e6840969b",
       "name": "Name customer",
       "enabled": true,
       "trigger": {
         "Events": [
           {
             "widget": [
-              "715a5257-49f5-43be-a89b-2a53e88e2607",
+              "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
               5
             ],
             "event": "on_input"
@@ -28,13 +28,13 @@
             "Set": [
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
-                    "Own": "7dde185c-a766-4836-b782-8bc54a28ab8c"
+                    "Own": "13534f6e-b360-4f1d-8852-2ec7c9fa0b49"
                   },
                   "path": [
-                    "e83d2397-94a5-45e4-bcd9-2f60fa67b152",
-                    "4fdcf07d-6ea1-4679-961a-f311e346b108"
+                    "6abbc830-97b3-40db-8e92-d04cb26fc3dc",
+                    "a45a5043-5295-4e7d-ad7f-35074182ff31"
                   ]
                 },
                 "value": {
@@ -63,14 +63,14 @@
       "zoom": 1.0
     },
     {
-      "id": "0212933c-e699-4ea1-893d-5a3ef457af3e",
+      "id": "09837cbc-fc0b-4248-8729-2af3cf1c8656",
       "name": "Add item",
       "enabled": true,
       "trigger": {
         "Events": [
           {
             "widget": [
-              "715a5257-49f5-43be-a89b-2a53e88e2607",
+              "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
               18
             ],
             "event": "on_press"
@@ -90,18 +90,18 @@
                 {
                   "left": {
                     "Field": {
-                      "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                      "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                       "source": {
-                        "Own": "7dde185c-a766-4836-b782-8bc54a28ab8c"
+                        "Own": "13534f6e-b360-4f1d-8852-2ec7c9fa0b49"
                       },
                       "path": [
-                        "30133056-3c85-4a5f-8f94-3cdfb9e7faeb"
+                        "e85342f0-e878-4e8d-8adc-e56b452ce810"
                       ]
                     }
                   },
                   "is": "Different",
                   "right": {
-                    "Variant": "d57ed050-34a2-453b-b996-4336946c3dc3"
+                    "Variant": "ac8a129d-50d6-404d-aa62-618628528bbe"
                   }
                 }
               ],
@@ -119,9 +119,9 @@
             "Set": [
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
-                    "Own": "f8ce61e4-73e9-4ae9-a739-3c942d13f4c5"
+                    "Own": "36087ca3-7914-4347-8e4a-3119205f847a"
                   },
                   "path": []
                 },
@@ -142,7 +142,7 @@
             "Read": {
               "from": {
                 "Field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
                     "Widget": [
                       13,
@@ -167,7 +167,7 @@
             "Read": {
               "from": {
                 "Field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
                     "Widget": [
                       16,
@@ -190,14 +190,14 @@
           "id": 5,
           "kind": {
             "Make": {
-              "of": "9c89ac4e-f5ab-4745-9bce-7b08c8ab5aaf",
+              "of": "2cc51d0e-9e50-4ee9-b394-0b8ab75c4938",
               "name": "new_item",
               "fields": [
                 {
-                  "field": "57db32c6-4bf5-4ef3-9b3e-fdefb9d59c36",
+                  "field": "ef585c79-6c97-4dd9-85e4-87ad7751e5dc",
                   "value": {
                     "Field": {
-                      "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                      "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                       "source": {
                         "Widget": [
                           10,
@@ -209,13 +209,13 @@
                   }
                 },
                 {
-                  "field": "46e06540-1179-4b04-a958-b06405f23a5c",
+                  "field": "1c0171f2-2dcb-4b0f-a622-d04d0dc14715",
                   "value": {
                     "Event": "new_price"
                   }
                 },
                 {
-                  "field": "7259f431-557d-4069-a521-777d792ba6e3",
+                  "field": "c68cba8e-40cd-4a8b-bb7c-183a2852a281",
                   "value": {
                     "Event": "new_count"
                   }
@@ -233,12 +233,12 @@
           "kind": {
             "AddItem": {
               "list": {
-                "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                 "source": {
-                  "Own": "7dde185c-a766-4836-b782-8bc54a28ab8c"
+                  "Own": "13534f6e-b360-4f1d-8852-2ec7c9fa0b49"
                 },
                 "path": [
-                  "8d49d5eb-fa8e-4726-a37d-8f1cb5597b0e"
+                  "e307a978-7268-40f4-91db-211bd3f69828"
                 ]
               },
               "value": {
@@ -257,7 +257,7 @@
             "Set": [
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
                     "Widget": [
                       10,
@@ -272,7 +272,7 @@
               },
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
                     "Widget": [
                       13,
@@ -287,7 +287,7 @@
               },
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
                     "Widget": [
                       16,
@@ -310,7 +310,7 @@
         {
           "id": 8,
           "kind": {
-            "Run": "dacc3577-bda6-4038-ab36-baa1b2eca141"
+            "Run": "454e275b-1d5f-4400-a70f-34c8afc5a509"
           },
           "position": [
             2720.0,
@@ -323,9 +323,9 @@
             "Set": [
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
-                    "Own": "f8ce61e4-73e9-4ae9-a739-3c942d13f4c5"
+                    "Own": "36087ca3-7914-4347-8e4a-3119205f847a"
                   },
                   "path": []
                 },
@@ -346,9 +346,9 @@
             "Set": [
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
-                    "Own": "f8ce61e4-73e9-4ae9-a739-3c942d13f4c5"
+                    "Own": "36087ca3-7914-4347-8e4a-3119205f847a"
                   },
                   "path": []
                 },
@@ -423,14 +423,14 @@
       "zoom": 1.0
     },
     {
-      "id": "88bfcdff-9a08-4895-8680-9444c871f597",
+      "id": "93e2aa7e-1b0b-431e-9785-0318c4eab9d3",
       "name": "Choose item",
       "enabled": true,
       "trigger": {
         "Events": [
           {
             "widget": [
-              "715a5257-49f5-43be-a89b-2a53e88e2607",
+              "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
               20
             ],
             "event": "on_rows_selected"
@@ -448,9 +448,9 @@
             "Set": [
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
-                    "Own": "d4405e17-8754-4483-aff9-093e37975d4c"
+                    "Own": "6ebb1325-b406-448b-9e6c-6eb1dd15a230"
                   },
                   "path": []
                 },
@@ -480,14 +480,14 @@
       "zoom": 1.0
     },
     {
-      "id": "cc5c5ba1-c322-438a-97ec-358c1255aa55",
+      "id": "e4996d36-f41d-49f8-9502-990355740b4f",
       "name": "Remove item",
       "enabled": true,
       "trigger": {
         "Events": [
           {
             "widget": [
-              "715a5257-49f5-43be-a89b-2a53e88e2607",
+              "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
               28
             ],
             "event": "on_press"
@@ -504,20 +504,20 @@
           "kind": {
             "RemoveItem": {
               "list": {
-                "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                 "source": {
-                  "Own": "7dde185c-a766-4836-b782-8bc54a28ab8c"
+                  "Own": "13534f6e-b360-4f1d-8852-2ec7c9fa0b49"
                 },
                 "path": [
-                  "8d49d5eb-fa8e-4726-a37d-8f1cb5597b0e"
+                  "e307a978-7268-40f4-91db-211bd3f69828"
                 ]
               },
               "which": {
                 "At": {
                   "Field": {
-                    "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                    "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                     "source": {
-                      "Own": "d4405e17-8754-4483-aff9-093e37975d4c"
+                      "Own": "6ebb1325-b406-448b-9e6c-6eb1dd15a230"
                     },
                     "path": []
                   }
@@ -534,9 +534,9 @@
           "id": 2,
           "kind": {
             "Clear": {
-              "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+              "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
               "source": {
-                "Own": "d4405e17-8754-4483-aff9-093e37975d4c"
+                "Own": "6ebb1325-b406-448b-9e6c-6eb1dd15a230"
               },
               "path": []
             }
@@ -552,7 +552,7 @@
             "Set": [
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
                     "Widget": [
                       20,
@@ -575,7 +575,7 @@
         {
           "id": 4,
           "kind": {
-            "Run": "dacc3577-bda6-4038-ab36-baa1b2eca141"
+            "Run": "454e275b-1d5f-4400-a70f-34c8afc5a509"
           },
           "position": [
             1580.0,
@@ -588,9 +588,9 @@
             "Set": [
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
-                    "Own": "f8ce61e4-73e9-4ae9-a739-3c942d13f4c5"
+                    "Own": "36087ca3-7914-4347-8e4a-3119205f847a"
                   },
                   "path": []
                 },
@@ -640,14 +640,14 @@
       "zoom": 1.0
     },
     {
-      "id": "52cbe9ec-8fbb-4ae7-824e-52335d9a4e8c",
+      "id": "3d3fcaff-bc9f-4008-95c3-db114e9de5fb",
       "name": "Pay",
       "enabled": true,
       "trigger": {
         "Events": [
           {
             "widget": [
-              "715a5257-49f5-43be-a89b-2a53e88e2607",
+              "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
               27
             ],
             "event": "on_press"
@@ -688,9 +688,9 @@
             "Set": [
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
-                    "Own": "f8ce61e4-73e9-4ae9-a739-3c942d13f4c5"
+                    "Own": "36087ca3-7914-4347-8e4a-3119205f847a"
                   },
                   "path": []
                 },
@@ -711,12 +711,12 @@
             "Set": [
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
-                    "Own": "7dde185c-a766-4836-b782-8bc54a28ab8c"
+                    "Own": "13534f6e-b360-4f1d-8852-2ec7c9fa0b49"
                   },
                   "path": [
-                    "30133056-3c85-4a5f-8f94-3cdfb9e7faeb"
+                    "e85342f0-e878-4e8d-8adc-e56b452ce810"
                   ]
                 },
                 "value": {
@@ -725,9 +725,9 @@
               },
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
-                    "Own": "f8ce61e4-73e9-4ae9-a739-3c942d13f4c5"
+                    "Own": "36087ca3-7914-4347-8e4a-3119205f847a"
                   },
                   "path": []
                 },
@@ -767,14 +767,14 @@
       "zoom": 1.0
     },
     {
-      "id": "6a95b6a6-5f71-43d4-a227-12783d8ee112",
+      "id": "a9e361eb-b5e8-4195-861f-3a3bf303c03f",
       "name": "Start over",
       "enabled": true,
       "trigger": {
         "Events": [
           {
             "widget": [
-              "715a5257-49f5-43be-a89b-2a53e88e2607",
+              "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
               29
             ],
             "event": "on_press"
@@ -790,9 +790,9 @@
           "id": 1,
           "kind": {
             "Clear": {
-              "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+              "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
               "source": {
-                "Own": "7dde185c-a766-4836-b782-8bc54a28ab8c"
+                "Own": "13534f6e-b360-4f1d-8852-2ec7c9fa0b49"
               },
               "path": []
             }
@@ -808,7 +808,7 @@
             "Set": [
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
                     "Widget": [
                       5,
@@ -823,7 +823,7 @@
               },
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
                     "Widget": [
                       10,
@@ -838,7 +838,7 @@
               },
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
                     "Widget": [
                       13,
@@ -853,7 +853,7 @@
               },
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
                     "Widget": [
                       16,
@@ -876,7 +876,7 @@
         {
           "id": 3,
           "kind": {
-            "Run": "dacc3577-bda6-4038-ab36-baa1b2eca141"
+            "Run": "454e275b-1d5f-4400-a70f-34c8afc5a509"
           },
           "position": [
             1200.0,
@@ -908,7 +908,236 @@
       "zoom": 1.0
     },
     {
-      "id": "dacc3577-bda6-4038-ab36-baa1b2eca141",
+      "id": "40b8e34a-b867-4deb-a85e-56d388e9d7e6",
+      "name": "Save order",
+      "enabled": true,
+      "trigger": {
+        "Events": [
+          {
+            "widget": [
+              "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
+              30
+            ],
+            "event": "on_press"
+          }
+        ]
+      },
+      "trigger_position": [
+        60.0,
+        80.0
+      ],
+      "nodes": [
+        {
+          "id": 1,
+          "kind": {
+            "If": {
+              "tests": [
+                {
+                  "left": {
+                    "Formula": "self.order.items.is_empty()"
+                  },
+                  "is": "Yes",
+                  "right": {
+                    "Typed": ""
+                  }
+                }
+              ],
+              "any": false
+            }
+          },
+          "position": [
+            440.0,
+            80.0
+          ]
+        },
+        {
+          "id": 2,
+          "kind": {
+            "Set": [
+              {
+                "field": {
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
+                  "source": {
+                    "Own": "36087ca3-7914-4347-8e4a-3119205f847a"
+                  },
+                  "path": []
+                },
+                "value": {
+                  "Typed": "There is nothing to save"
+                }
+              }
+            ]
+          },
+          "position": [
+            820.0,
+            80.0
+          ]
+        },
+        {
+          "id": 3,
+          "kind": {
+            "AddItem": {
+              "list": {
+                "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
+                "source": {
+                  "Own": "19a37606-0d7f-48a3-9e81-91c3ea660446"
+                },
+                "path": []
+              },
+              "value": {
+                "Field": {
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
+                  "source": {
+                    "Own": "13534f6e-b360-4f1d-8852-2ec7c9fa0b49"
+                  },
+                  "path": []
+                }
+              }
+            }
+          },
+          "position": [
+            820.0,
+            254.0
+          ]
+        },
+        {
+          "id": 4,
+          "kind": {
+            "Clear": {
+              "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
+              "source": {
+                "Own": "13534f6e-b360-4f1d-8852-2ec7c9fa0b49"
+              },
+              "path": []
+            }
+          },
+          "position": [
+            1200.0,
+            254.0
+          ]
+        },
+        {
+          "id": 5,
+          "kind": {
+            "Set": [
+              {
+                "field": {
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
+                  "source": {
+                    "Widget": [
+                      5,
+                      "_value"
+                    ]
+                  },
+                  "path": []
+                },
+                "value": {
+                  "Typed": ""
+                }
+              },
+              {
+                "field": {
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
+                  "source": {
+                    "Widget": [
+                      10,
+                      "_value"
+                    ]
+                  },
+                  "path": []
+                },
+                "value": {
+                  "Typed": ""
+                }
+              },
+              {
+                "field": {
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
+                  "source": {
+                    "Widget": [
+                      13,
+                      "_value"
+                    ]
+                  },
+                  "path": []
+                },
+                "value": {
+                  "Typed": ""
+                }
+              },
+              {
+                "field": {
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
+                  "source": {
+                    "Widget": [
+                      16,
+                      "_value"
+                    ]
+                  },
+                  "path": []
+                },
+                "value": {
+                  "Typed": ""
+                }
+              }
+            ]
+          },
+          "position": [
+            1580.0,
+            254.0
+          ]
+        },
+        {
+          "id": 6,
+          "kind": {
+            "Run": "454e275b-1d5f-4400-a70f-34c8afc5a509"
+          },
+          "position": [
+            1960.0,
+            254.0
+          ]
+        }
+      ],
+      "wires": [
+        {
+          "from": 0,
+          "way": 0,
+          "to": 1
+        },
+        {
+          "from": 1,
+          "way": 0,
+          "to": 2
+        },
+        {
+          "from": 1,
+          "way": 1,
+          "to": 3
+        },
+        {
+          "from": 3,
+          "way": 0,
+          "to": 4
+        },
+        {
+          "from": 4,
+          "way": 0,
+          "to": 5
+        },
+        {
+          "from": 5,
+          "way": 0,
+          "to": 6
+        }
+      ],
+      "camera": [
+        0.0,
+        0.0
+      ],
+      "zoom": 1.0
+    },
+    {
+      "id": "454e275b-1d5f-4400-a70f-34c8afc5a509",
       "name": "Add up",
       "enabled": true,
       "trigger": "Called",
@@ -933,9 +1162,9 @@
             "Set": [
               {
                 "field": {
-                  "view": "715a5257-49f5-43be-a89b-2a53e88e2607",
+                  "view": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
                   "source": {
-                    "Own": "f8ce61e4-73e9-4ae9-a739-3c942d13f4c5"
+                    "Own": "36087ca3-7914-4347-8e4a-3119205f847a"
                   },
                   "path": []
                 },
@@ -971,8 +1200,8 @@
     }
   ],
   "views": {
-    "715a5257-49f5-43be-a89b-2a53e88e2607": {
-      "id": "715a5257-49f5-43be-a89b-2a53e88e2607",
+    "1a4e83bb-9d15-47eb-89e9-b39b2af52039": {
+      "id": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
       "name": "Order screen",
       "show_widget_bounds": false,
       "hierarchy": {
@@ -1228,6 +1457,7 @@
               "Option 2",
               "Option 3"
             ],
+            "picklist_linked": null,
             "scroll_dir": "Vertical",
             "anchor_x": "Start",
             "anchor_y": "Start",
@@ -1582,6 +1812,7 @@
                   "Option 2",
                   "Option 3"
                 ],
+                "picklist_linked": null,
                 "scroll_dir": "Vertical",
                 "anchor_x": "Start",
                 "anchor_y": "Start",
@@ -1936,6 +2167,7 @@
                       "Option 2",
                       "Option 3"
                     ],
+                    "picklist_linked": null,
                     "scroll_dir": "Vertical",
                     "anchor_x": "Start",
                     "anchor_y": "Start",
@@ -2294,6 +2526,7 @@
                       "Option 2",
                       "Option 3"
                     ],
+                    "picklist_linked": null,
                     "scroll_dir": "Vertical",
                     "anchor_x": "Start",
                     "anchor_y": "Start",
@@ -2648,6 +2881,7 @@
                           "Option 2",
                           "Option 3"
                         ],
+                        "picklist_linked": null,
                         "scroll_dir": "Vertical",
                         "anchor_x": "Start",
                         "anchor_y": "Start",
@@ -3003,6 +3237,7 @@
                           "Option 2",
                           "Option 3"
                         ],
+                        "picklist_linked": null,
                         "scroll_dir": "Vertical",
                         "anchor_x": "Start",
                         "anchor_y": "Start",
@@ -3367,6 +3602,7 @@
                       "Option 2",
                       "Option 3"
                     ],
+                    "picklist_linked": null,
                     "scroll_dir": "Vertical",
                     "anchor_x": "Start",
                     "anchor_y": "Start",
@@ -3721,6 +3957,7 @@
                           "Option 2",
                           "Option 3"
                         ],
+                        "picklist_linked": null,
                         "scroll_dir": "Vertical",
                         "anchor_x": "Start",
                         "anchor_y": "Start",
@@ -4075,6 +4312,7 @@
                               "Option 2",
                               "Option 3"
                             ],
+                            "picklist_linked": null,
                             "scroll_dir": "Vertical",
                             "anchor_x": "Start",
                             "anchor_y": "Start",
@@ -4429,6 +4667,7 @@
                                   "Option 2",
                                   "Option 3"
                                 ],
+                                "picklist_linked": null,
                                 "scroll_dir": "Vertical",
                                 "anchor_x": "Start",
                                 "anchor_y": "Start",
@@ -4784,6 +5023,7 @@
                                   "Option 2",
                                   "Option 3"
                                 ],
+                                "picklist_linked": null,
                                 "scroll_dir": "Vertical",
                                 "anchor_x": "Start",
                                 "anchor_y": "Start",
@@ -5148,6 +5388,7 @@
                               "Option 2",
                               "Option 3"
                             ],
+                            "picklist_linked": null,
                             "scroll_dir": "Vertical",
                             "anchor_x": "Start",
                             "anchor_y": "Start",
@@ -5502,6 +5743,7 @@
                                   "Option 2",
                                   "Option 3"
                                 ],
+                                "picklist_linked": null,
                                 "scroll_dir": "Vertical",
                                 "anchor_x": "Start",
                                 "anchor_y": "Start",
@@ -5857,6 +6099,7 @@
                                   "Option 2",
                                   "Option 3"
                                 ],
+                                "picklist_linked": null,
                                 "scroll_dir": "Vertical",
                                 "anchor_x": "Start",
                                 "anchor_y": "Start",
@@ -6221,6 +6464,7 @@
                               "Option 2",
                               "Option 3"
                             ],
+                            "picklist_linked": null,
                             "scroll_dir": "Vertical",
                             "anchor_x": "Start",
                             "anchor_y": "Start",
@@ -6575,6 +6819,7 @@
                                   "Option 2",
                                   "Option 3"
                                 ],
+                                "picklist_linked": null,
                                 "scroll_dir": "Vertical",
                                 "anchor_x": "Start",
                                 "anchor_y": "Start",
@@ -6930,6 +7175,7 @@
                                   "Option 2",
                                   "Option 3"
                                 ],
+                                "picklist_linked": null,
                                 "scroll_dir": "Vertical",
                                 "anchor_x": "Start",
                                 "anchor_y": "Start",
@@ -7294,6 +7540,7 @@
                               "Option 2",
                               "Option 3"
                             ],
+                            "picklist_linked": null,
                             "scroll_dir": "Vertical",
                             "anchor_x": "Start",
                             "anchor_y": "Start",
@@ -7648,6 +7895,7 @@
                                   "Option 2",
                                   "Option 3"
                                 ],
+                                "picklist_linked": null,
                                 "scroll_dir": "Vertical",
                                 "anchor_x": "Start",
                                 "anchor_y": "Start",
@@ -8006,6 +8254,7 @@
                                   "Option 2",
                                   "Option 3"
                                 ],
+                                "picklist_linked": null,
                                 "scroll_dir": "Vertical",
                                 "anchor_x": "Start",
                                 "anchor_y": "Start",
@@ -8377,6 +8626,7 @@
                       "Option 2",
                       "Option 3"
                     ],
+                    "picklist_linked": null,
                     "scroll_dir": "Vertical",
                     "anchor_x": "Start",
                     "anchor_y": "Start",
@@ -8421,7 +8671,7 @@
                     "table_separator_x": 1.0,
                     "table_separator_y": 1.0,
                     "table_bold_headers": false,
-                    "data_table_referenced_struct": "9c89ac4e-f5ab-4745-9bce-7b08c8ab5aaf",
+                    "data_table_referenced_struct": "2cc51d0e-9e50-4ee9-b394-0b8ab75c4938",
                     "data_table_columns": [
                       {
                         "field": "name",
@@ -8772,6 +9022,7 @@
                       "Option 2",
                       "Option 3"
                     ],
+                    "picklist_linked": null,
                     "scroll_dir": "Vertical",
                     "anchor_x": "Start",
                     "anchor_y": "Start",
@@ -9126,6 +9377,7 @@
                           "Option 2",
                           "Option 3"
                         ],
+                        "picklist_linked": null,
                         "scroll_dir": "Vertical",
                         "anchor_x": "Start",
                         "anchor_y": "Start",
@@ -9480,6 +9732,7 @@
                               "Option 2",
                               "Option 3"
                             ],
+                            "picklist_linked": null,
                             "scroll_dir": "Vertical",
                             "anchor_x": "Start",
                             "anchor_y": "Start",
@@ -9835,6 +10088,7 @@
                               "Option 2",
                               "Option 3"
                             ],
+                            "picklist_linked": null,
                             "scroll_dir": "Vertical",
                             "anchor_x": "Start",
                             "anchor_y": "Start",
@@ -10193,6 +10447,7 @@
                               "Option 2",
                               "Option 3"
                             ],
+                            "picklist_linked": null,
                             "scroll_dir": "Vertical",
                             "anchor_x": "Start",
                             "anchor_y": "Start",
@@ -10548,6 +10803,7 @@
                               "Option 2",
                               "Option 3"
                             ],
+                            "picklist_linked": null,
                             "scroll_dir": "Vertical",
                             "anchor_x": "Start",
                             "anchor_y": "Start",
@@ -10902,6 +11158,7 @@
                                   "Option 2",
                                   "Option 3"
                                 ],
+                                "picklist_linked": null,
                                 "scroll_dir": "Vertical",
                                 "anchor_x": "Start",
                                 "anchor_y": "Start",
@@ -11260,6 +11517,7 @@
                                   "Option 2",
                                   "Option 3"
                                 ],
+                                "picklist_linked": null,
                                 "scroll_dir": "Vertical",
                                 "anchor_x": "Start",
                                 "anchor_y": "Start",
@@ -11615,6 +11873,7 @@
                                   "Option 2",
                                   "Option 3"
                                 ],
+                                "picklist_linked": null,
                                 "scroll_dir": "Vertical",
                                 "anchor_x": "Start",
                                 "anchor_y": "Start",
@@ -11717,6 +11976,362 @@
                                 "grid_fluid_max_width": 200.0
                               },
                               "children": []
+                            },
+                            {
+                              "id": 30,
+                              "widget_type": "Button",
+                              "name": "Button",
+                              "properties": {
+                                "width": "Fit",
+                                "height": "Fit",
+                                "max_width": null,
+                                "max_height": null,
+                                "clip": false,
+                                "padding": {
+                                  "top": 5.0,
+                                  "bottom": 5.0,
+                                  "left": 10.0,
+                                  "right": 10.0
+                                },
+                                "widget_id": null,
+                                "custom_style_name": null,
+                                "menu_style_name": null,
+                                "active_style_name": null,
+                                "style_condition_field": null,
+                                "style_condition_value": null,
+                                "draft_fixed_width": "",
+                                "draft_fixed_height": "",
+                                "draft_fill_portion_width": "",
+                                "draft_fill_portion_height": "",
+                                "draft_text_color": "",
+                                "padding_mode": "Symmetric",
+                                "align_x": "Left",
+                                "align_y": "Top",
+                                "border_width": 1.0,
+                                "border_radius": 5.0,
+                                "border_color": [
+                                  0.5,
+                                  0.5,
+                                  0.5,
+                                  1.0
+                                ],
+                                "background_color": [
+                                  0.0,
+                                  0.0,
+                                  0.0,
+                                  0.0
+                                ],
+                                "has_shadow": false,
+                                "shadow_offset": [
+                                  0.0,
+                                  2.0
+                                ],
+                                "shadow_blur": 5.0,
+                                "shadow_color": [
+                                  0.0,
+                                  0.0,
+                                  0.0,
+                                  0.3
+                                ],
+                                "container_sizing_mode": "Manual",
+                                "container_center_length": "Fill",
+                                "is_wrapping_row": false,
+                                "wrapping_vertical_spacing": 0.0,
+                                "match_horizontal_spacing": false,
+                                "wrapping_align_x": "Left",
+                                "spacing": 0.0,
+                                "align_items": "Start",
+                                "text_content": "Save order",
+                                "text_size": 16.0,
+                                "text_color": [
+                                  0.0,
+                                  0.0,
+                                  0.0,
+                                  0.0
+                                ],
+                                "font": "Default",
+                                "line_height": {
+                                  "Relative": 1.375
+                                },
+                                "wrap": "Word",
+                                "shaping": "Auto",
+                                "text_align_x": "Default",
+                                "text_align_y": "Top",
+                                "button_on_press_maybe_enabled": false,
+                                "button_on_press_with_enabled": false,
+                                "button_on_press_enabled": true,
+                                "text_editor_content": "",
+                                "text_editor_placeholder": "Start typing...",
+                                "text_editor_size": 16.0,
+                                "text_editor_padding": 5.0,
+                                "text_editor_font": "Default",
+                                "text_editor_line_height": {
+                                  "Relative": 1.375
+                                },
+                                "text_editor_wrapping": "Word",
+                                "text_input_value": "",
+                                "text_input_placeholder": "Enter text...",
+                                "is_secure": false,
+                                "text_input_on_submit": false,
+                                "text_input_on_paste": false,
+                                "text_input_font": "Default",
+                                "text_input_line_height": {
+                                  "Relative": 1.375
+                                },
+                                "text_input_alignment": "Left",
+                                "text_input_icon_enabled": false,
+                                "text_input_icon_family": "lucide",
+                                "text_input_icon_name": "house",
+                                "text_input_icon_codepoint": 57815,
+                                "text_input_icon_size": 0.0,
+                                "text_input_icon_spacing": 5.0,
+                                "text_input_icon_side": "Left",
+                                "text_input_icon_picker_filter": "",
+                                "checkbox_checked": false,
+                                "checkbox_label": "Check me",
+                                "checkbox_size": 16.0,
+                                "checkbox_spacing": 8.0,
+                                "radio_selected_index": 0,
+                                "radio_options": [
+                                  "Option 1",
+                                  "Option 2",
+                                  "Option 3"
+                                ],
+                                "radio_label": "Radio Option",
+                                "radio_size": 16.0,
+                                "radio_spacing": 8.0,
+                                "slider_value": 50.0,
+                                "slider_min": 0.0,
+                                "slider_max": 100.0,
+                                "slider_step": 1.0,
+                                "slider_width": 16.0,
+                                "slider_height": 16.0,
+                                "progress_value": 0.5,
+                                "progress_min": 0.0,
+                                "progress_max": 1.0,
+                                "progress_length": "Fill",
+                                "progress_girth": 30.0,
+                                "progress_vertical": false,
+                                "toggler_active": false,
+                                "toggler_label": "Toggle me",
+                                "toggler_size": 16.0,
+                                "toggler_spacing": 8.0,
+                                "collapsible_title": "Collapsible",
+                                "collapsible_header_height": 32.0,
+                                "collapsible_header_clickable": true,
+                                "collapsible_expanded": false,
+                                "overlay_title": "Overlay",
+                                "overlay_width": {
+                                  "Fixed": {
+                                    "value": 400.0
+                                  }
+                                },
+                                "overlay_height": "Shrink",
+                                "overlay_width_dynamic": false,
+                                "overlay_height_dynamic": false,
+                                "overlay_width_dynamic_factor": 1.0,
+                                "overlay_height_dynamic_factor": 1.0,
+                                "overlay_padding": 15.0,
+                                "overlay_radius": 12.0,
+                                "overlay_style_name": null,
+                                "overlay_on_hover": false,
+                                "overlay_hover_positions_on_click": false,
+                                "overlay_initially_open": false,
+                                "overlay_hover_position": "Right",
+                                "overlay_hover_gap": 5.0,
+                                "overlay_hover_alignment": "Center",
+                                "overlay_hover_mode": "Outside",
+                                "overlay_hover_snap": true,
+                                "overlay_close_on_click_outside": false,
+                                "overlay_opaque": false,
+                                "overlay_opaque_alpha": 0.3,
+                                "overlay_hide_header": false,
+                                "overlay_hide_close_button": false,
+                                "overlay_block_dragging": false,
+                                "overlay_resizable": "None",
+                                "overlay_reset_on_close": false,
+                                "overlay_interactive_base": false,
+                                "overlay_animate": false,
+                                "overlay_animation_preset": "Default",
+                                "overlay_safe_triangle": true,
+                                "overlay_min_width": 0.0,
+                                "overlay_max_width": null,
+                                "menu_submenu_gap": -4.0,
+                                "menu_item_padding": {
+                                  "top": 4.0,
+                                  "bottom": 4.0,
+                                  "left": 8.0,
+                                  "right": 8.0
+                                },
+                                "menu_trigger_padding": {
+                                  "top": 4.0,
+                                  "bottom": 4.0,
+                                  "left": 10.0,
+                                  "right": 10.0
+                                },
+                                "menu_plain_trigger": false,
+                                "menu_check_side": "Leading",
+                                "menu_gutter_spacing": 8.0,
+                                "menu_item_kind": "Entry",
+                                "menu_item_checked": false,
+                                "menu_item_enabled": true,
+                                "menu_item_icon_enabled": false,
+                                "menu_item_icon_family": "lucide",
+                                "menu_item_icon_name": "circle",
+                                "menu_item_icon_size": 0.0,
+                                "layer_min_height": 0.0,
+                                "layer_stretch": false,
+                                "layer_anchor": "Center",
+                                "layer_position_enabled": false,
+                                "layer_position_x": 0.0,
+                                "layer_position_y": 0.0,
+                                "layer_dismiss_on_escape": true,
+                                "toast_anchor": "BottomRight",
+                                "toast_margin": 16.0,
+                                "toast_spacing": 10.0,
+                                "toast_width": 360.0,
+                                "toast_variant": "Neutral",
+                                "toast_without_icon": false,
+                                "toast_timeout_secs": 0.0,
+                                "date_picker_position_enabled": false,
+                                "date_picker_position_x": 0.0,
+                                "date_picker_position_y": 0.0,
+                                "draft_overlay_width_fixed": "",
+                                "draft_overlay_width_fill_portion": "",
+                                "draft_overlay_width_dynamic": "",
+                                "draft_overlay_height_fixed": "",
+                                "draft_overlay_height_fill_portion": "",
+                                "draft_overlay_height_dynamic": "",
+                                "date_picker_mode": "Single",
+                                "date_picker_show_time": false,
+                                "date_picker_initially_open": false,
+                                "date_picker_initial_single_date": "",
+                                "date_picker_initial_range_start": "",
+                                "date_picker_initial_range_end": "",
+                                "date_picker_initial_hour": 0,
+                                "date_picker_initial_minute": 0,
+                                "split_at": 0.5,
+                                "split_strategy": "Relative",
+                                "split_handle_width": 11.0,
+                                "float_scale": 1.0,
+                                "float_translate_x": 0.0,
+                                "float_translate_y": 0.0,
+                                "responsive_breakpoint": 720.0,
+                                "sensor_on_show": false,
+                                "sensor_on_resize": false,
+                                "sensor_on_hide": false,
+                                "sensor_anticipate": 0.0,
+                                "sensor_delay_ms": 0,
+                                "picklist_selected": null,
+                                "picklist_placeholder": "",
+                                "picklist_options": [
+                                  "Option 1",
+                                  "Option 2",
+                                  "Option 3"
+                                ],
+                                "picklist_linked": null,
+                                "scroll_dir": "Vertical",
+                                "anchor_x": "Start",
+                                "anchor_y": "Start",
+                                "rule_thickness": 5.0,
+                                "orientation": "Horizontal",
+                                "image_path": "",
+                                "image_fit": "Contain",
+                                "svg_path": "",
+                                "svg_fit": "Contain",
+                                "tooltip_text": "Tooltip",
+                                "tooltip_position": "Top",
+                                "combobox_placeholder": "Type to search...",
+                                "combobox_selected": null,
+                                "combobox_options": [
+                                  "Option 1",
+                                  "Option 2",
+                                  "Option 3"
+                                ],
+                                "combobox_size": 16.0,
+                                "combobox_use_on_input": false,
+                                "combobox_use_on_option_hovered": false,
+                                "combobox_use_on_open": false,
+                                "combobox_use_on_close": false,
+                                "referenced_enum": null,
+                                "combobox_icon_enabled": false,
+                                "combobox_icon_family": "lucide",
+                                "combobox_icon_name": "house",
+                                "combobox_icon_codepoint": 57815,
+                                "combobox_icon_size": 0.0,
+                                "combobox_icon_spacing": 5.0,
+                                "combobox_icon_side": "Left",
+                                "combobox_icon_picker_filter": "",
+                                "markdown_source": "",
+                                "markdown_text_size": 16.0,
+                                "qrcode_link": "https://example.com",
+                                "qrcode_cell_size": 4.0,
+                                "themer_theme": null,
+                                "rows_from": "",
+                                "table_referenced_struct": null,
+                                "table_padding_x": 10.0,
+                                "table_padding_y": 5.0,
+                                "table_separator_x": 1.0,
+                                "table_separator_y": 1.0,
+                                "table_bold_headers": false,
+                                "data_table_referenced_struct": null,
+                                "data_table_columns": [],
+                                "data_table_groups": [],
+                                "data_table_spacing": 0.0,
+                                "data_table_overflow": "Scroll",
+                                "data_table_measure_all": false,
+                                "data_table_measure_sample": 200.0,
+                                "data_table_min_row_height": 0.0,
+                                "data_table_scrollbar_width": 10.0,
+                                "data_table_vertical_scroll": "Auto",
+                                "data_table_horizontal_scroll": "Auto",
+                                "data_table_gutter": 8.0,
+                                "data_table_resizable": true,
+                                "data_table_min_column_width": 32.0,
+                                "data_table_row_selection": "None",
+                                "data_table_column_selection": "None",
+                                "data_table_cell_selection": "None",
+                                "data_table_sorting": false,
+                                "data_table_reorderable": false,
+                                "data_table_on_copy": false,
+                                "data_table_on_right_click": false,
+                                "data_table_bold_headers": false,
+                                "pin_point": [
+                                  0.0,
+                                  0.0
+                                ],
+                                "draft_pin_x": "",
+                                "draft_pin_y": "",
+                                "mousearea_on_press": false,
+                                "mousearea_on_release": false,
+                                "mousearea_on_double_click": false,
+                                "mousearea_on_right_press": false,
+                                "mousearea_on_right_release": false,
+                                "mousearea_on_middle_press": false,
+                                "mousearea_on_middle_release": false,
+                                "mousearea_on_scroll": false,
+                                "mousearea_on_enter": false,
+                                "mousearea_on_move": false,
+                                "mousearea_on_exit": false,
+                                "mousearea_interaction": null,
+                                "show_widget_bounds": false,
+                                "widget_name": "save order",
+                                "saved_height_before_scrollable": null,
+                                "saved_width_before_scrollable": null,
+                                "referenced_view_id": null,
+                                "extra_view_ids": [],
+                                "icon_family": "lucide",
+                                "icon_name": "house",
+                                "icon_codepoint": 57589,
+                                "icon_size": 16.0,
+                                "icon_picker_filter": "",
+                                "grid_columns": 3,
+                                "grid_spacing": 0.0,
+                                "grid_fixed_width": null,
+                                "grid_use_fluid": false,
+                                "grid_fluid_max_width": 200.0
+                              },
+                              "children": []
                             }
                           ],
                           "design": {
@@ -11726,6 +12341,362 @@
                               }
                             }
                           }
+                        },
+                        {
+                          "id": 31,
+                          "widget_type": "Text",
+                          "name": "Text",
+                          "properties": {
+                            "width": "Shrink",
+                            "height": "Shrink",
+                            "max_width": null,
+                            "max_height": null,
+                            "clip": false,
+                            "padding": {
+                              "top": 0.0,
+                              "bottom": 0.0,
+                              "left": 0.0,
+                              "right": 0.0
+                            },
+                            "widget_id": null,
+                            "custom_style_name": null,
+                            "menu_style_name": null,
+                            "active_style_name": null,
+                            "style_condition_field": null,
+                            "style_condition_value": null,
+                            "draft_fixed_width": "",
+                            "draft_fixed_height": "",
+                            "draft_fill_portion_width": "",
+                            "draft_fill_portion_height": "",
+                            "draft_text_color": "",
+                            "padding_mode": "Uniform",
+                            "align_x": "Left",
+                            "align_y": "Top",
+                            "border_width": 1.0,
+                            "border_radius": 5.0,
+                            "border_color": [
+                              0.5,
+                              0.5,
+                              0.5,
+                              1.0
+                            ],
+                            "background_color": [
+                              0.0,
+                              0.0,
+                              0.0,
+                              0.0
+                            ],
+                            "has_shadow": false,
+                            "shadow_offset": [
+                              0.0,
+                              2.0
+                            ],
+                            "shadow_blur": 5.0,
+                            "shadow_color": [
+                              0.0,
+                              0.0,
+                              0.0,
+                              0.3
+                            ],
+                            "container_sizing_mode": "Manual",
+                            "container_center_length": "Fill",
+                            "is_wrapping_row": false,
+                            "wrapping_vertical_spacing": 0.0,
+                            "match_horizontal_spacing": false,
+                            "wrapping_align_x": "Left",
+                            "spacing": 0.0,
+                            "align_items": "Start",
+                            "text_content": "Saved: {self.orders.iter().map(|order| format!(\"{} ({})\", order.customer.name, order.items.len())).collect::<Vec<_>>().join(\", \")}",
+                            "text_size": 16.0,
+                            "text_color": [
+                              0.0,
+                              0.0,
+                              0.0,
+                              0.0
+                            ],
+                            "font": "Default",
+                            "line_height": {
+                              "Relative": 1.375
+                            },
+                            "wrap": "Word",
+                            "shaping": "Auto",
+                            "text_align_x": "Default",
+                            "text_align_y": "Top",
+                            "button_on_press_maybe_enabled": false,
+                            "button_on_press_with_enabled": false,
+                            "button_on_press_enabled": true,
+                            "text_editor_content": "",
+                            "text_editor_placeholder": "Start typing...",
+                            "text_editor_size": 16.0,
+                            "text_editor_padding": 5.0,
+                            "text_editor_font": "Default",
+                            "text_editor_line_height": {
+                              "Relative": 1.375
+                            },
+                            "text_editor_wrapping": "Word",
+                            "text_input_value": "",
+                            "text_input_placeholder": "Enter text...",
+                            "is_secure": false,
+                            "text_input_on_submit": false,
+                            "text_input_on_paste": false,
+                            "text_input_font": "Default",
+                            "text_input_line_height": {
+                              "Relative": 1.375
+                            },
+                            "text_input_alignment": "Left",
+                            "text_input_icon_enabled": false,
+                            "text_input_icon_family": "lucide",
+                            "text_input_icon_name": "house",
+                            "text_input_icon_codepoint": 57815,
+                            "text_input_icon_size": 0.0,
+                            "text_input_icon_spacing": 5.0,
+                            "text_input_icon_side": "Left",
+                            "text_input_icon_picker_filter": "",
+                            "checkbox_checked": false,
+                            "checkbox_label": "Check me",
+                            "checkbox_size": 16.0,
+                            "checkbox_spacing": 8.0,
+                            "radio_selected_index": 0,
+                            "radio_options": [
+                              "Option 1",
+                              "Option 2",
+                              "Option 3"
+                            ],
+                            "radio_label": "Radio Option",
+                            "radio_size": 16.0,
+                            "radio_spacing": 8.0,
+                            "slider_value": 50.0,
+                            "slider_min": 0.0,
+                            "slider_max": 100.0,
+                            "slider_step": 1.0,
+                            "slider_width": 16.0,
+                            "slider_height": 16.0,
+                            "progress_value": 0.5,
+                            "progress_min": 0.0,
+                            "progress_max": 1.0,
+                            "progress_length": "Fill",
+                            "progress_girth": 30.0,
+                            "progress_vertical": false,
+                            "toggler_active": false,
+                            "toggler_label": "Toggle me",
+                            "toggler_size": 16.0,
+                            "toggler_spacing": 8.0,
+                            "collapsible_title": "Collapsible",
+                            "collapsible_header_height": 32.0,
+                            "collapsible_header_clickable": true,
+                            "collapsible_expanded": false,
+                            "overlay_title": "Overlay",
+                            "overlay_width": {
+                              "Fixed": {
+                                "value": 400.0
+                              }
+                            },
+                            "overlay_height": "Shrink",
+                            "overlay_width_dynamic": false,
+                            "overlay_height_dynamic": false,
+                            "overlay_width_dynamic_factor": 1.0,
+                            "overlay_height_dynamic_factor": 1.0,
+                            "overlay_padding": 15.0,
+                            "overlay_radius": 12.0,
+                            "overlay_style_name": null,
+                            "overlay_on_hover": false,
+                            "overlay_hover_positions_on_click": false,
+                            "overlay_initially_open": false,
+                            "overlay_hover_position": "Right",
+                            "overlay_hover_gap": 5.0,
+                            "overlay_hover_alignment": "Center",
+                            "overlay_hover_mode": "Outside",
+                            "overlay_hover_snap": true,
+                            "overlay_close_on_click_outside": false,
+                            "overlay_opaque": false,
+                            "overlay_opaque_alpha": 0.3,
+                            "overlay_hide_header": false,
+                            "overlay_hide_close_button": false,
+                            "overlay_block_dragging": false,
+                            "overlay_resizable": "None",
+                            "overlay_reset_on_close": false,
+                            "overlay_interactive_base": false,
+                            "overlay_animate": false,
+                            "overlay_animation_preset": "Default",
+                            "overlay_safe_triangle": true,
+                            "overlay_min_width": 0.0,
+                            "overlay_max_width": null,
+                            "menu_submenu_gap": -4.0,
+                            "menu_item_padding": {
+                              "top": 4.0,
+                              "bottom": 4.0,
+                              "left": 8.0,
+                              "right": 8.0
+                            },
+                            "menu_trigger_padding": {
+                              "top": 4.0,
+                              "bottom": 4.0,
+                              "left": 10.0,
+                              "right": 10.0
+                            },
+                            "menu_plain_trigger": false,
+                            "menu_check_side": "Leading",
+                            "menu_gutter_spacing": 8.0,
+                            "menu_item_kind": "Entry",
+                            "menu_item_checked": false,
+                            "menu_item_enabled": true,
+                            "menu_item_icon_enabled": false,
+                            "menu_item_icon_family": "lucide",
+                            "menu_item_icon_name": "circle",
+                            "menu_item_icon_size": 0.0,
+                            "layer_min_height": 0.0,
+                            "layer_stretch": false,
+                            "layer_anchor": "Center",
+                            "layer_position_enabled": false,
+                            "layer_position_x": 0.0,
+                            "layer_position_y": 0.0,
+                            "layer_dismiss_on_escape": true,
+                            "toast_anchor": "BottomRight",
+                            "toast_margin": 16.0,
+                            "toast_spacing": 10.0,
+                            "toast_width": 360.0,
+                            "toast_variant": "Neutral",
+                            "toast_without_icon": false,
+                            "toast_timeout_secs": 0.0,
+                            "date_picker_position_enabled": false,
+                            "date_picker_position_x": 0.0,
+                            "date_picker_position_y": 0.0,
+                            "draft_overlay_width_fixed": "",
+                            "draft_overlay_width_fill_portion": "",
+                            "draft_overlay_width_dynamic": "",
+                            "draft_overlay_height_fixed": "",
+                            "draft_overlay_height_fill_portion": "",
+                            "draft_overlay_height_dynamic": "",
+                            "date_picker_mode": "Single",
+                            "date_picker_show_time": false,
+                            "date_picker_initially_open": false,
+                            "date_picker_initial_single_date": "",
+                            "date_picker_initial_range_start": "",
+                            "date_picker_initial_range_end": "",
+                            "date_picker_initial_hour": 0,
+                            "date_picker_initial_minute": 0,
+                            "split_at": 0.5,
+                            "split_strategy": "Relative",
+                            "split_handle_width": 11.0,
+                            "float_scale": 1.0,
+                            "float_translate_x": 0.0,
+                            "float_translate_y": 0.0,
+                            "responsive_breakpoint": 720.0,
+                            "sensor_on_show": false,
+                            "sensor_on_resize": false,
+                            "sensor_on_hide": false,
+                            "sensor_anticipate": 0.0,
+                            "sensor_delay_ms": 0,
+                            "picklist_selected": null,
+                            "picklist_placeholder": "",
+                            "picklist_options": [
+                              "Option 1",
+                              "Option 2",
+                              "Option 3"
+                            ],
+                            "picklist_linked": null,
+                            "scroll_dir": "Vertical",
+                            "anchor_x": "Start",
+                            "anchor_y": "Start",
+                            "rule_thickness": 5.0,
+                            "orientation": "Horizontal",
+                            "image_path": "",
+                            "image_fit": "Contain",
+                            "svg_path": "",
+                            "svg_fit": "Contain",
+                            "tooltip_text": "Tooltip",
+                            "tooltip_position": "Top",
+                            "combobox_placeholder": "Type to search...",
+                            "combobox_selected": null,
+                            "combobox_options": [
+                              "Option 1",
+                              "Option 2",
+                              "Option 3"
+                            ],
+                            "combobox_size": 16.0,
+                            "combobox_use_on_input": false,
+                            "combobox_use_on_option_hovered": false,
+                            "combobox_use_on_open": false,
+                            "combobox_use_on_close": false,
+                            "referenced_enum": null,
+                            "combobox_icon_enabled": false,
+                            "combobox_icon_family": "lucide",
+                            "combobox_icon_name": "house",
+                            "combobox_icon_codepoint": 57815,
+                            "combobox_icon_size": 0.0,
+                            "combobox_icon_spacing": 5.0,
+                            "combobox_icon_side": "Left",
+                            "combobox_icon_picker_filter": "",
+                            "markdown_source": "",
+                            "markdown_text_size": 16.0,
+                            "qrcode_link": "https://example.com",
+                            "qrcode_cell_size": 4.0,
+                            "themer_theme": null,
+                            "rows_from": "",
+                            "table_referenced_struct": null,
+                            "table_padding_x": 10.0,
+                            "table_padding_y": 5.0,
+                            "table_separator_x": 1.0,
+                            "table_separator_y": 1.0,
+                            "table_bold_headers": false,
+                            "data_table_referenced_struct": null,
+                            "data_table_columns": [],
+                            "data_table_groups": [],
+                            "data_table_spacing": 0.0,
+                            "data_table_overflow": "Scroll",
+                            "data_table_measure_all": false,
+                            "data_table_measure_sample": 200.0,
+                            "data_table_min_row_height": 0.0,
+                            "data_table_scrollbar_width": 10.0,
+                            "data_table_vertical_scroll": "Auto",
+                            "data_table_horizontal_scroll": "Auto",
+                            "data_table_gutter": 8.0,
+                            "data_table_resizable": true,
+                            "data_table_min_column_width": 32.0,
+                            "data_table_row_selection": "None",
+                            "data_table_column_selection": "None",
+                            "data_table_cell_selection": "None",
+                            "data_table_sorting": false,
+                            "data_table_reorderable": false,
+                            "data_table_on_copy": false,
+                            "data_table_on_right_click": false,
+                            "data_table_bold_headers": false,
+                            "pin_point": [
+                              0.0,
+                              0.0
+                            ],
+                            "draft_pin_x": "",
+                            "draft_pin_y": "",
+                            "mousearea_on_press": false,
+                            "mousearea_on_release": false,
+                            "mousearea_on_double_click": false,
+                            "mousearea_on_right_press": false,
+                            "mousearea_on_right_release": false,
+                            "mousearea_on_middle_press": false,
+                            "mousearea_on_middle_release": false,
+                            "mousearea_on_scroll": false,
+                            "mousearea_on_enter": false,
+                            "mousearea_on_move": false,
+                            "mousearea_on_exit": false,
+                            "mousearea_interaction": null,
+                            "show_widget_bounds": false,
+                            "widget_name": "",
+                            "saved_height_before_scrollable": null,
+                            "saved_width_before_scrollable": null,
+                            "referenced_view_id": null,
+                            "extra_view_ids": [],
+                            "icon_family": "lucide",
+                            "icon_name": "house",
+                            "icon_codepoint": 57589,
+                            "icon_size": 16.0,
+                            "icon_picker_filter": "",
+                            "grid_columns": 3,
+                            "grid_spacing": 0.0,
+                            "grid_fixed_width": null,
+                            "grid_use_fluid": false,
+                            "grid_fluid_max_width": 200.0
+                          },
+                          "children": []
                         }
                       ]
                     }
@@ -11747,37 +12718,49 @@
       "_is_component": false,
       "custom_state": [
         {
-          "id": "7dde185c-a766-4836-b782-8bc54a28ab8c",
+          "id": "13534f6e-b360-4f1d-8852-2ec7c9fa0b49",
           "name": "order",
           "display_name": "order",
           "field_type": {
-            "CustomStruct": "385a138c-4032-45c7-a022-b7093bc3369a"
+            "CustomStruct": "1ea26c06-22c9-4e6a-ac98-fbccab6faeac"
           },
           "default_expr": "Order::new()"
         },
         {
-          "id": "843437d3-47ce-419c-b562-3b39d5bb4a39",
+          "id": "19a37606-0d7f-48a3-9e81-91c3ea660446",
+          "name": "orders",
+          "display_name": "orders",
+          "field_type": {
+            "Vec": {
+              "CustomStruct": "1ea26c06-22c9-4e6a-ac98-fbccab6faeac"
+            }
+          },
+          "default_expr": "Vec::new()",
+          "kept": true
+        },
+        {
+          "id": "0ff68a65-934e-4b63-b651-9941268fc05e",
           "name": "total",
           "display_name": "total",
           "field_type": "Decimal",
           "default_expr": "rust_decimal::Decimal::ZERO"
         },
         {
-          "id": "40d76c7f-26e1-4bdf-a7b7-189fc050a1db",
+          "id": "2e548765-d7a5-4279-9d30-bf132dc62b77",
           "name": "discount",
           "display_name": "discount",
           "field_type": "Decimal",
           "default_expr": "rust_decimal::Decimal::ZERO"
         },
         {
-          "id": "f8ce61e4-73e9-4ae9-a739-3c942d13f4c5",
+          "id": "36087ca3-7914-4347-8e4a-3119205f847a",
           "name": "problem",
           "display_name": "problem",
           "field_type": "String",
           "default_expr": "String::new()"
         },
         {
-          "id": "d4405e17-8754-4483-aff9-093e37975d4c",
+          "id": "6ebb1325-b406-448b-9e6c-6eb1dd15a230",
           "name": "chosen",
           "display_name": "chosen",
           "field_type": {
@@ -11786,7 +12769,7 @@
           "default_expr": "None"
         },
         {
-          "id": "99550a48-ffbb-445f-b857-251b5c02888d",
+          "id": "8139c6bc-3cb0-418a-90af-cd196dcadf64",
           "name": "today",
           "display_name": "today",
           "field_type": "Date",
@@ -11796,7 +12779,7 @@
       "widget_state_names": {}
     }
   },
-  "selected_view_id": "715a5257-49f5-43be-a89b-2a53e88e2607",
+  "selected_view_id": "1a4e83bb-9d15-47eb-89e9-b39b2af52039",
   "custom_styles": {
     "theme_name": "",
     "styles": {
@@ -11817,26 +12800,26 @@
   },
   "type_system": {
     "enums": {
-      "bf665bfa-0515-4d1c-8b8d-efea140a4322": {
-        "id": "bf665bfa-0515-4d1c-8b8d-efea140a4322",
+      "80c9d9db-0b2b-4f7a-b2cb-a4a7aa6ff5a7": {
+        "id": "80c9d9db-0b2b-4f7a-b2cb-a4a7aa6ff5a7",
         "name": "PaymentStatus",
         "variants": [
           {
-            "id": "d57ed050-34a2-453b-b996-4336946c3dc3",
+            "id": "ac8a129d-50d6-404d-aa62-618628528bbe",
             "name": "Unpaid",
             "fields": []
           },
           {
-            "id": "862ca455-166b-4e4c-86f4-fb187a5ce14b",
+            "id": "02e23516-459b-424c-8733-c430592c9a4f",
             "name": "Paid",
             "fields": [
               {
-                "id": "18994a5a-dca8-4f27-95f0-96a66c6c2417",
+                "id": "63d9d1b4-afcb-4463-8a3d-1310e412376f",
                 "name": "on",
                 "field_type": "Date"
               },
               {
-                "id": "2fc36bb1-52c7-4ba2-a048-15b77f7a002d",
+                "id": "10863e68-7e73-4ed7-a48e-6db5d1abafcd",
                 "name": "amount",
                 "field_type": "Decimal"
               }
@@ -11846,62 +12829,71 @@
       }
     },
     "structs": {
-      "385a138c-4032-45c7-a022-b7093bc3369a": {
-        "id": "385a138c-4032-45c7-a022-b7093bc3369a",
+      "1ea26c06-22c9-4e6a-ac98-fbccab6faeac": {
+        "id": "1ea26c06-22c9-4e6a-ac98-fbccab6faeac",
         "name": "Order",
         "fields": [
           {
-            "id": "e83d2397-94a5-45e4-bcd9-2f60fa67b152",
+            "id": "3f1ab2e6-5c60-4054-819d-2c7463f1cd1c",
+            "name": "id",
+            "field_type": "I64"
+          },
+          {
+            "id": "6abbc830-97b3-40db-8e92-d04cb26fc3dc",
             "name": "customer",
             "field_type": {
-              "CustomStruct": "e9cfd6fc-c483-422a-9e28-352849fcede1"
+              "CustomStruct": "66adad42-342b-4b97-97f3-d748e6b0e4e0"
             }
           },
           {
-            "id": "8d49d5eb-fa8e-4726-a37d-8f1cb5597b0e",
+            "id": "e307a978-7268-40f4-91db-211bd3f69828",
             "name": "items",
             "field_type": {
               "Vec": {
-                "CustomStruct": "9c89ac4e-f5ab-4745-9bce-7b08c8ab5aaf"
+                "CustomStruct": "2cc51d0e-9e50-4ee9-b394-0b8ab75c4938"
               }
             }
           },
           {
-            "id": "30133056-3c85-4a5f-8f94-3cdfb9e7faeb",
+            "id": "e85342f0-e878-4e8d-8adc-e56b452ce810",
             "name": "status",
             "field_type": {
-              "CustomEnum": "bf665bfa-0515-4d1c-8b8d-efea140a4322"
+              "CustomEnum": "80c9d9db-0b2b-4f7a-b2cb-a4a7aa6ff5a7"
             }
           }
-        ]
+        ],
+        "table": {
+          "key": "3f1ab2e6-5c60-4054-819d-2c7463f1cd1c",
+          "shown": null
+        }
       },
-      "9c89ac4e-f5ab-4745-9bce-7b08c8ab5aaf": {
-        "id": "9c89ac4e-f5ab-4745-9bce-7b08c8ab5aaf",
+      "2cc51d0e-9e50-4ee9-b394-0b8ab75c4938": {
+        "id": "2cc51d0e-9e50-4ee9-b394-0b8ab75c4938",
         "name": "OrderItem",
         "fields": [
           {
-            "id": "57db32c6-4bf5-4ef3-9b3e-fdefb9d59c36",
+            "id": "ef585c79-6c97-4dd9-85e4-87ad7751e5dc",
             "name": "name",
             "field_type": "String"
           },
           {
-            "id": "46e06540-1179-4b04-a958-b06405f23a5c",
+            "id": "1c0171f2-2dcb-4b0f-a622-d04d0dc14715",
             "name": "price",
             "field_type": "Decimal"
           },
           {
-            "id": "7259f431-557d-4069-a521-777d792ba6e3",
+            "id": "c68cba8e-40cd-4a8b-bb7c-183a2852a281",
             "name": "count",
             "field_type": "U32"
           }
         ]
       },
-      "e9cfd6fc-c483-422a-9e28-352849fcede1": {
-        "id": "e9cfd6fc-c483-422a-9e28-352849fcede1",
+      "66adad42-342b-4b97-97f3-d748e6b0e4e0": {
+        "id": "66adad42-342b-4b97-97f3-d748e6b0e4e0",
         "name": "Customer",
         "fields": [
           {
-            "id": "4fdcf07d-6ea1-4679-961a-f311e346b108",
+            "id": "a45a5043-5295-4e7d-ad7f-35074182ff31",
             "name": "name",
             "field_type": "String"
           }
@@ -12513,5 +13505,12 @@
   "schema_layout": {
     "placed": [],
     "camera": null
+  },
+  "exports_starting": true,
+  "exported": {
+    "tables": {
+      "tables": []
+    },
+    "updates": []
   }
 }
