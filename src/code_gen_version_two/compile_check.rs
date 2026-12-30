@@ -1252,79 +1252,78 @@ fn draw_preview(app: &Compared, path: &Path) -> Vec<Vec<String>> {
     run.page = Some(app.main);
     let mut states = Vec::new();
 
-    for index in 0..app.presses.len().max(1) {
-        let drawn = |run: &crate::logic::Run, press: Option<&String>| {
-            let page = run.page.unwrap();
-            let preview = crate::views::preview::view(
-                &run.views[&page].hierarchy,
-                &theme,
-                &styles,
-                false,
-                &run.views,
-                Some(page),
-                &app.types,
-            );
-            use iced_test::selector::Bounded as _;
-            // Each press needs a simulator of its own, over the views as they
-            // are.
-            let mut simulator =
-                iced_test::Simulator::with_size(settings(), app.size, preview);
-            match press {
-                Some(press) => {
-                    match press.split_once('<') {
-                        // A field is under the text that names it.
-                        Some((name, typed)) => {
-                            let name = simulator.find(name).expect("it is there").bounds();
-                            simulator.point_at([name.x + 20.0, name.y + name.height + UNDER]);
-                            simulator.simulate(iced_test::simulator::click());
-                            simulator.typewrite(typed);
-                        }
-                        None => {
-                            for press in press.split('>') {
-                                simulator.click(press).expect("it is there");
-                            }
-                        }
-                    }
-                }
-                None => {
-                    simulator
-                        .snapshot(&theme)
-                        .expect("the preview draws")
-                        .matches_image(format!("{}-{index}", path.display()))
-                        .expect("the picture is saved");
+    // Starting the graphics is what takes the time, so the simulator that draws
+    // a screen is also the one the next press goes to.
+    let show = |run: &crate::logic::Run, picture: Option<usize>, press: Option<&String>| {
+        let page = run.page.unwrap();
+        let preview = crate::views::preview::view(
+            &run.views[&page].hierarchy,
+            &theme,
+            &styles,
+            false,
+            &run.views,
+            Some(page),
+            &app.types,
+        );
+        use iced_test::selector::Bounded as _;
+        let mut simulator = iced_test::Simulator::with_size(settings(), app.size, preview);
+        if let Some(index) = picture {
+            simulator
+                .snapshot(&theme)
+                .expect("the preview draws")
+                .matches_image(format!("{}-{index}", path.display()))
+                .expect("the picture is saved");
+        }
+        match press.map(|press| (press, press.split_once('<'))) {
+            // A field is under the text that names it.
+            Some((_, Some((name, typed)))) => {
+                let name = simulator.find(name).expect("it is there").bounds();
+                simulator.point_at([name.x + 20.0, name.y + name.height + UNDER]);
+                simulator.simulate(iced_test::simulator::click());
+                simulator.typewrite(typed);
+            }
+            Some((press, None)) => {
+                for press in press.split('>') {
+                    simulator.click(press).expect("it is there");
                 }
             }
-            simulator.into_messages().collect::<Vec<_>>()
-        };
+            None => {}
+        }
+        simulator.into_messages().collect::<Vec<_>>()
+    };
+    let pressed = |index: usize| app.presses.get(index).filter(|press| !press.starts_with('!'));
 
-        if let Some(press) = app.presses.get(index) {
-            match press.strip_prefix('!') {
-                Some("!") => run.restart(),
-                Some(name) => {
-                    run.signal(app.flows.iter().find(|flow| flow.name == name).unwrap().id);
-                }
-                None => {
-                    for message in drawn(&run, Some(press)) {
-                        let _ = crate::views::preview::update(&mut run, message);
-                    }
+    let mut messages = match pressed(0) {
+        Some(press) => show(&run, None, Some(press)),
+        None => Vec::new(),
+    };
+    for index in 0..app.presses.len().max(1) {
+        match app.presses.get(index).and_then(|press| press.strip_prefix('!')) {
+            Some("!") => run.restart(),
+            Some(name) => {
+                run.signal(app.flows.iter().find(|flow| flow.name == name).unwrap().id);
+            }
+            None => {
+                for message in messages {
+                    let _ = crate::views::preview::update(&mut run, message);
                 }
             }
         }
         pump(&mut run, &database);
         assert_eq!(run.problems().next(), None, "{:?}", app.presses.get(index));
-        drawn(&run, None);
         let mut state = state_of(app, &run);
         if !run.schema().tables.is_empty() {
             state.extend(rows::rows_in(&file));
         }
         states.push(state);
+        messages = show(&run, Some(index), pressed(index + 1));
     }
     states
 }
 
 /// Has a generated project draw itself and compare that, and what it keeps,
 /// with the preview.
-fn add_picture_test(app: &Compared, states: &[Vec<String>], package: &Path, picture: &Path) {
+fn add_picture_test(app: &Compared, package: &Path, picture: &Path) {
     let windows = BTreeMap::new();
     let theme = iced::Theme::Dark;
     let mut generator =
@@ -1400,57 +1399,66 @@ fn looks_like_the_preview() {{
     let (mut app, task) = App::new();
     settle(&mut app, task);
     let presses: &[&str] = &{presses:?};
-    let states: &[&[&str]] = &{states:?};
+    let states = std::fs::read_to_string("{picture}-states.txt").unwrap();
+    let states: Vec<Vec<&str>> = states
+        .split('\u{{1e}}')
+        .map(|state| state.split('\u{{1f}}').filter(|line| !line.is_empty()).collect())
+        .collect();
 
-    for index in 0..presses.len().max(1) {{
-        if let Some(press) = presses.get(index) {{
-            let messages: Vec<Message> = match *press {{
-                "!!" => {{
-                    let (again, task) = App::new();
-                    app = again;
-                    settle(&mut app, task);
-                    Vec::new()
-                }}
-                {signals}
-                press => {{
-                    let mut simulator =
-                        iced_test::Simulator::with_size(settings(), {size:?}, app.view());
-                    match press.split_once('<') {{
-                        Some((name, typed)) => {{
-                            #[allow(unused_imports)]
-                            use iced_test::selector::Bounded as _;
-                            let name = simulator.find(name).unwrap().bounds();
-                            simulator.point_at([name.x + 20.0, name.y + name.height + {UNDER:?}]);
-                            simulator.simulate(iced_test::simulator::click());
-                            simulator.typewrite(typed);
-                        }}
-                        None => {{
-                            for press in press.split('>') {{
-                                simulator.click(press).unwrap();
-                            }}
-                        }}
-                    }}
-                    simulator.into_messages().collect()
-                }}
-            }};
-            for message in messages {{
-                let task = app.update(message);
-                settle(&mut app, task);
+    let show = |app: &App, picture: Option<usize>, press: Option<&&str>| -> Vec<Message> {{
+        let mut simulator = iced_test::Simulator::with_size(settings(), {size:?}, app.view());
+        if let Some(index) = picture {{
+            let drawn = simulator.snapshot(&app.theme()).unwrap();
+            if !drawn.matches_image(format!("{picture}-{{index}}")).unwrap() {{
+                drawn.matches_image(format!("{picture}-{{index}}-generated")).unwrap();
+                panic!("the application and the preview differ; compare {picture}-{{index}}*");
             }}
+        }}
+        match press.map(|press| (press, press.split_once('<'))) {{
+            Some((_, Some((name, typed)))) => {{
+                #[allow(unused_imports)]
+                use iced_test::selector::Bounded as _;
+                let name = simulator.find(name).unwrap().bounds();
+                simulator.point_at([name.x + 20.0, name.y + name.height + {UNDER:?}]);
+                simulator.simulate(iced_test::simulator::click());
+                simulator.typewrite(typed);
+            }}
+            Some((press, None)) => {{
+                for press in press.split('>') {{
+                    simulator.click(press).unwrap();
+                }}
+            }}
+            None => {{}}
+        }}
+        simulator.into_messages().collect()
+    }};
+    let pressed = |index: usize| presses.get(index).filter(|press| !press.starts_with('!'));
+
+    let mut messages = match pressed(0) {{
+        Some(press) => show(&app, None, Some(press)),
+        None => Vec::new(),
+    }};
+    for index in 0..presses.len().max(1) {{
+        let messages_now: Vec<Message> = match presses.get(index).copied().unwrap_or_default() {{
+            "!!" => {{
+                let (again, task) = App::new();
+                app = again;
+                settle(&mut app, task);
+                Vec::new()
+            }}
+            {signals}
+            _ => messages,
+        }};
+        for message in messages_now {{
+            let task = app.update(message);
+            settle(&mut app, task);
         }}
         let mut all = Vec::new();
         {all}
         let mut all: Vec<String> = all.iter().map(|line: &String| same_ids(line)).collect();
         {rows}
         assert_eq!(all, states[index], "after {{:?}}", presses.get(index));
-
-        let drawn = iced_test::Simulator::with_size(settings(), {size:?}, app.view())
-            .snapshot(&app.theme())
-            .unwrap();
-        if !drawn.matches_image(format!("{picture}-{{index}}")).unwrap() {{
-            drawn.matches_image(format!("{picture}-{{index}}-generated")).unwrap();
-            panic!("the application and the preview differ; compare {picture}-{{index}}*");
-        }}
+        messages = show(&app, Some(index), pressed(index + 1));
     }}
 }}
 "#
@@ -2326,23 +2334,46 @@ fn generated_projects_compile() {
         ("templates_moonveil", || templates_app(DesignSystem::Moonveil)),
         ("shown", shown_app),
     ];
+    // What the previews keep goes into files, so that the projects can be
+    // compiled in the meantime.
+    let written = std::sync::Barrier::new(compared.len() + 1);
+    let written = &written;
+    let (ready, drawn) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         for (name, app) in compared {
+            let ready = ready.clone();
             let (package, picture) = (fresh.join(name), pictures.join(name));
             scope.spawn(move || {
                 let app = app();
+                add_picture_test(&app, &package, &picture);
+                written.wait();
                 let states = draw_preview(&app, &picture);
-                add_picture_test(&app, &states, &package, &picture);
+                let states: Vec<_> = states.iter().map(|state| state.join("\u{1f}")).collect();
+                let file = format!("{}-states.txt", picture.display());
+                std::fs::write(file, states.join("\u{1e}")).unwrap();
+                let _ = ready.send(name);
             });
         }
+        drop(ready);
+        written.wait();
+        replace_changed(&fresh, &dir);
+        compare(&dir, compared.map(|(name, _)| name), drawn, &took);
     });
-    took("previews drawn");
-    replace_changed(&fresh, &dir);
+}
 
+/// Compiles every project, and runs those that are compared with a preview
+/// once that has been drawn.
+fn compare<const N: usize>(
+    dir: &Path,
+    compared: [&str; N],
+    drawn: std::sync::mpsc::Receiver<&'static str>,
+    took: &(dyn Fn(&str) + Sync),
+) {
+    let pictures = dir.join("pictures");
     let cargo = |args: &[&str]| {
         Command::new(env!("CARGO"))
             .args(args)
-            .current_dir(&dir)
+            .current_dir(dir)
             // No incremental state: it is the bulk of the disk space a check
             // uses.
             .env("CARGO_INCREMENTAL", "0")
@@ -2362,18 +2393,18 @@ fn generated_projects_compile() {
     took("projects compile");
     // Built in one go: on its own a project may pick other features of the
     // libraries, and build them all again.
-    let packages = compared.map(|(name, _)| ["-p", name]).concat();
+    let packages = compared.map(|name| ["-p", name]).concat();
     assert!(cargo(&[&["test", "--quiet", "--no-run"], &packages[..]].concat()));
-    let programs = programs(&dir, &packages);
+    let programs = programs(dir, &packages);
     took("tests built");
     // A graphics driver gives up on many more programs than this at a time.
-    let left = std::sync::Mutex::new(compared.map(|(name, _)| name).into_iter());
+    let drawn = std::sync::Mutex::new(drawn);
     let same = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..3 {
             scope.spawn(|| {
                 loop {
-                    let Some(name) = left.lock().unwrap().next() else { break };
+                    let Ok(name) = drawn.lock().unwrap().recv() else { break };
                     let program = programs.get(name).expect("it was built");
                     let status = Command::new(program)
                         .arg("--quiet")
@@ -2386,6 +2417,7 @@ fn generated_projects_compile() {
         }
     });
     let same = same.into_inner().unwrap();
+    assert_eq!(same.len(), N, "a preview could not be drawn");
     took("applications drawn");
     let different: Vec<_> =
         same.into_iter().filter(|(_, same)| !same).map(|(name, _)| name).collect();
