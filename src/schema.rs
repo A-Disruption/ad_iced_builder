@@ -129,6 +129,9 @@ struct Renamed {
     fields: Vec<(Uuid, String, String)>,
     /// By view and field.
     state: Vec<(Uuid, Uuid, String, String)>,
+    /// The types, and each view's state with its type, as they are now.
+    types: TypeSystem,
+    now: Vec<(Uuid, String, FieldType)>,
 }
 
 impl Names {
@@ -154,7 +157,14 @@ impl Names {
             variants: Vec::new(),
             fields: Vec::new(),
             state: Vec::new(),
+            types: types.clone(),
+            now: Vec::new(),
         };
+        for view in views.values() {
+            renamed.now.extend(view.custom_state.iter().map(|field| {
+                (view.id, field.name.clone(), field.field_type.clone())
+            }));
+        }
 
         for (id, old) in &self.types.enums {
             let Some(new) = types.enums.get(id) else { continue };
@@ -281,7 +291,63 @@ impl Renamed {
         for (_, _, from, to) in self.state.iter().filter(|(owner, ..)| *owner == view) {
             code = renamed_field(&code, from, to);
         }
-        code
+        match self.fields.is_empty() {
+            true => code,
+            false => self.in_paths(&code, view),
+        }
+    }
+
+    /// The same for the fields of structs, as in `self.order.total`.
+    fn in_paths(&self, code: &str, view: Uuid) -> String {
+        use crate::logic::check::{Token, tokens};
+
+        enum At {
+            Elsewhere,
+            /// After `self`.
+            View,
+            /// After something of this type.
+            Value(FieldType),
+        }
+        let mut at = At::Elsewhere;
+        let mut dot = false;
+        let mut written = String::new();
+        for (token, piece) in tokens(code) {
+            let mut new = piece.to_string();
+            match token {
+                Token::Name => {
+                    at = match (&at, dot) {
+                        (At::View, true) => {
+                            let state =
+                                self.now.iter().find(|(id, name, _)| *id == view && name == piece);
+                            state.map_or(At::Elsewhere, |(.., ty)| At::Value(ty.clone()))
+                        }
+                        (At::Value(FieldType::CustomStruct(id)), true) => {
+                            let other = self
+                                .fields
+                                .iter()
+                                .find(|(owner, from, _)| owner == id && from == piece);
+                            if let Some((.., to)) = other {
+                                new = to.clone();
+                            }
+                            let def = self.types.get_struct(*id);
+                            let field = def
+                                .and_then(|def| def.fields.iter().find(|field| field.name == new));
+                            field.map_or(At::Elsewhere, |field| At::Value(field.field_type.clone()))
+                        }
+                        _ if piece == "self" => At::View,
+                        _ => At::Elsewhere,
+                    };
+                    dot = false;
+                }
+                Token::Mark if piece == "." && !dot => dot = true,
+                _ => {
+                    at = At::Elsewhere;
+                    dot = false;
+                }
+            }
+            written.push_str(&new);
+        }
+        written
     }
 }
 

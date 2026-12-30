@@ -9,7 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::wiring::{self, Spot};
 use super::{Node, Slot, builtin, insert_page};
+use crate::action_system::CustomStateField;
+use crate::action_system::flow::AppFlow;
+use crate::code_gen_version_two::builder::to_snake_case;
 use crate::data_structures::types::type_implementations::DataTableColumn;
 use crate::data_structures::types::types::{AppView, WidgetId, WidgetType};
 use crate::enum_builder::{FieldDef, FieldType, StructDef, TypeSystem};
@@ -38,9 +42,24 @@ impl Shape {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MadeFrom {
     pub struct_id: Uuid,
-    shape: Shape,
+    pub(super) shape: Shape,
     /// The widget the fields are in: a data table, or a column.
-    fields: WidgetId,
+    pub(super) fields: WidgetId,
+    /// The state that came with it: the list of them, the one it shows, or the
+    /// one that is being filled in.
+    #[serde(default)]
+    pub(super) item: Option<Uuid>,
+    /// Which one of the list that is, if any.
+    #[serde(default)]
+    pub(super) place: Option<Uuid>,
+    /// What is wrong with what was filled in.
+    #[serde(default)]
+    pub(super) problem: Option<Uuid>,
+    /// Where a form's fields get their values, and where they are taken from.
+    #[serde(default)]
+    pub(super) load: Option<Spot>,
+    #[serde(default)]
+    pub(super) save: Option<Spot>,
     /// Every field the user has had the chance to have here. One they have
     /// since taken out is not missing.
     known: BTreeSet<Uuid>,
@@ -89,8 +108,15 @@ fn plural(word: &str) -> String {
     }
 }
 
-/// A field on a detail page or a form.
-fn entry(field: &FieldDef, shape: Shape, types: &TypeSystem) -> Node {
+/// Whether a field is there to tell one from another, and nothing to show.
+pub(super) fn is_id(field: &FieldDef) -> bool {
+    field.name == "id" && field.field_type == FieldType::Uuid
+}
+
+/// A field on a detail page or a form. `item` is Rust for what the page is
+/// about.
+fn entry(field: &FieldDef, shape: Shape, types: &TypeSystem, item: &str) -> Node {
+    let place = format!("{item}.{}", field.name);
     let label = in_words(&field.name);
     let field_type = match &field.field_type {
         FieldType::Option(inner) => inner,
@@ -102,16 +128,19 @@ fn entry(field: &FieldDef, shape: Shape, types: &TypeSystem) -> Node {
         && let FieldType::CustomStruct(id) = **inner
         && let Some(def) = types.get_struct(id)
     {
-        return builtin::labelled(&label, table(def).named(&field.name).fit_height());
+        return builtin::labelled(&label, table(def).rows_from(place, false).named(&field.name).fit_height());
     }
 
     if shape == Shape::Detail {
-        let sample = match field_type {
-            FieldType::Bool => "Yes".to_string(),
+        let shown = match (&field.field_type, field_type) {
+            (FieldType::Bool, _) => format!("if {place} {{ \"Yes\" }} else {{ \"No\" }}"),
             // What it holds has fields of its own, and no one way to say them.
-            FieldType::CustomStruct(_) => field_type.label(types),
-            _ => crate::views::preview::sample_value_for_type(field_type, types, 0),
+            (_, FieldType::CustomStruct(_)) => {
+                return builtin::labelled(&label, builtin::text(field_type.label(types)));
+            }
+            _ => place,
         };
+        let sample = format!("{{{shown}}}");
         return builtin::labelled(&label, builtin::text(sample));
     }
 
@@ -120,16 +149,10 @@ fn entry(field: &FieldDef, shape: Shape, types: &TypeSystem) -> Node {
         FieldType::Bool => {
             return Node::new(WidgetType::Checkbox).text(label).named(&field.name);
         }
-        FieldType::CustomEnum(id) => {
-            let options = types
-                .get_enum(*id)
-                .map(|def| def.variants.iter().map(|variant| variant.name.clone()).collect())
-                .unwrap_or_default();
-            Node::new(WidgetType::PickList)
-                .text("Choose one")
-                .named(&field.name)
-                .options(options)
-        }
+        FieldType::CustomEnum(id) => Node::new(WidgetType::PickList)
+            .text("Choose one")
+            .named(&field.name)
+            .choices_of(*id),
         FieldType::Date => Node::new(WidgetType::DatePicker)
             .text("Choose a date")
             .named(&field.name),
@@ -153,44 +176,96 @@ fn entry(field: &FieldDef, shape: Shape, types: &TypeSystem) -> Node {
 fn table(def: &StructDef) -> Node {
     Node::new(WidgetType::DataTable).rows_of(
         def.id,
-        def.fields.iter().map(|field| field.name.clone()).collect(),
+        def.fields.iter().filter(|field| !is_id(field)).map(|field| field.name.clone()).collect(),
     )
 }
 
 /// What a page for `def` is called and what is on it.
-fn page(def: &StructDef, shape: Shape, types: &TypeSystem) -> (String, Node) {
+fn page(def: &StructDef, shape: Shape, types: &TypeSystem, item: &str) -> (String, Node) {
     let one = in_words(&def.name);
-    let entries: Vec<Node> = def.fields.iter().map(|field| entry(field, shape, types)).collect();
+    let entries: Vec<Node> = def
+        .fields
+        .iter()
+        .filter(|field| !is_id(field))
+        .map(|field| entry(field, shape, types, item))
+        .collect();
 
     match shape {
         Shape::List => {
             let many = plural(&one);
-            let page = builtin::list().titled(&many).with(Slot::Rows, &[table(def).fill()]);
+            let page = builtin::list()
+                .titled(&many)
+                // There is nothing yet that a search could do.
+                .without("search")
+                .with(Slot::Rows, &[table(def).rows_from(item.to_string(), true).fill()]);
             (many, page)
         }
         Shape::Detail => {
-            let page = builtin::detail().titled(&one).with(Slot::Fields, &entries);
+            let page = builtin::detail()
+                .titled(&one)
+                .beside("delete", false, &builtin::button("Back").named("back"))
+                .with(Slot::Fields, &entries);
             (format!("{one} details"), page)
         }
         Shape::Form => {
-            let page = builtin::form().titled(&one).with(Slot::Fields, &entries);
+            let page = builtin::form()
+                .titled(&one)
+                .with(Slot::Fields, &entries)
+                .beside("cancel", true, &builtin::text("{self.problem}").named("what is wrong"));
             (format!("{one} form"), page)
         }
     }
 }
 
-/// Makes a page from a struct and selects it.
+/// The state a page comes with: what it is about, and what goes with that.
+fn state(def: &StructDef, shape: Shape) -> Vec<CustomStateField> {
+    let own = FieldType::CustomStruct(def.id);
+    let field = |name: String, ty: FieldType, initial: &str| {
+        let mut field = CustomStateField::new(name);
+        field.field_type = ty;
+        field.default_expr = initial.to_string();
+        field
+    };
+    let blank = format!("{}::new()", def.name);
+    let place = || {
+        let ty = FieldType::Option(Box::new(FieldType::Usize));
+        field("place".to_string(), ty, "None")
+    };
+    // A struct can be called what Rust or the page has a use for.
+    let usable = |name: String| {
+        match crate::enum_builder::validate_field_name(&name).is_ok() && name != "place" {
+            true => name,
+            false => format!("the_{name}"),
+        }
+    };
+    let name = to_snake_case(&def.name);
+    match shape {
+        Shape::List => {
+            vec![field(usable(plural(&name)), FieldType::Vec(Box::new(own)), "Vec::new()")]
+        }
+        Shape::Detail => vec![field(usable(name), own, &blank), place()],
+        Shape::Form => vec![
+            field("draft".to_string(), own, &blank),
+            place(),
+            field("problem".to_string(), FieldType::String, "String::new()"),
+        ],
+    }
+}
+
+/// Makes a page from a struct and selects it. Returns the flows that make it
+/// work with the pages there are.
 pub fn insert(
     views: &mut BTreeMap<Uuid, AppView>,
     selected: &mut Uuid,
     types: &TypeSystem,
+    flows: &[AppFlow],
     struct_id: Uuid,
     shape: Shape,
-) -> bool {
-    let Some(def) = types.get_struct(struct_id) else {
-        return false;
-    };
-    let (name, node) = page(def, shape, types);
+) -> Option<Vec<AppFlow>> {
+    let def = types.get_struct(struct_id)?;
+    let state = state(def, shape);
+    let item = format!("self.{}", state[0].name);
+    let (name, node) = page(def, shape, types, &item);
     insert_page(views, selected, &name, node.widget());
 
     let slot = if shape == Shape::List { Slot::Rows } else { Slot::Fields };
@@ -201,15 +276,23 @@ pub fn insert(
     let view = views.get_mut(selected).expect("just made");
     let fields = path
         .iter()
-        .fold(view.hierarchy.root(), |widget, &index| &widget.children[index]);
+        .fold(view.hierarchy.root(), |widget, &index| &widget.children[index])
+        .id;
+    let id = |at: usize| state.get(at).map(|field| field.id);
 
     view.made_from = Some(MadeFrom {
         struct_id,
         shape,
-        fields: fields.id,
+        fields,
+        item: id(0),
+        place: id(1),
+        problem: id(2),
+        load: None,
+        save: None,
         known: def.fields.iter().map(|field| field.id).collect(),
     });
-    true
+    view.custom_state.extend(state);
+    Some(wiring::connect(views, types, flows, *selected))
 }
 
 /// The fields `view` has not been offered, unless there is no longer a place
@@ -269,12 +352,20 @@ pub fn missing(views: &BTreeMap<Uuid, AppView>, types: &TypeSystem) -> Vec<Missi
 }
 
 /// Puts a page's missing fields after the ones it has, or with `add` false
-/// only stops mentioning them.
-pub fn settle(view: &mut AppView, types: &TypeSystem, add: bool) -> bool {
-    let Some((_, fields)) = new_fields(view, types) else {
-        return false;
-    };
-    let made = view.made_from.clone().expect("it has missing fields");
+/// only stops mentioning them. Returns the flows this changed, as they were.
+pub fn settle(
+    views: &mut BTreeMap<Uuid, AppView>,
+    types: &TypeSystem,
+    flows: &mut [AppFlow],
+    view: Uuid,
+    add: bool,
+) -> Option<Vec<AppFlow>> {
+    let id = view;
+    let view = views.get_mut(&id)?;
+    let (_, fields) = new_fields(view, types)?;
+    let made = view.made_from.clone()?;
+    let item = view.custom_state.iter().find(|field| Some(field.id) == made.item);
+    let item = item.map_or("self".to_string(), |field| format!("self.{}", field.name));
 
     if add {
         for field in &fields {
@@ -286,7 +377,7 @@ pub fn settle(view: &mut AppView, types: &TypeSystem, add: bool) -> bool {
                     .data_table_columns
                     .push(DataTableColumn::new(field.name.clone()));
             } else {
-                let widget = entry(field, made.shape, types).widget();
+                let widget = entry(field, made.shape, types, &item).widget();
                 let added = view.hierarchy.insert_subtree(made.fields, widget, usize::MAX);
                 debug_assert!(added.is_ok());
             }
@@ -295,7 +386,12 @@ pub fn settle(view: &mut AppView, types: &TypeSystem, add: bool) -> bool {
 
     let known = &mut view.made_from.as_mut().expect("it has missing fields").known;
     known.extend(fields.iter().map(|field| field.id));
-    true
+
+    let fields: Vec<_> = fields.into_iter().filter(|_| add).cloned().collect();
+    Some(match made.shape == Shape::Form && !fields.is_empty() {
+        true => wiring::extend(views, types, flows, id, &fields),
+        false => Vec::new(),
+    })
 }
 
 #[cfg(test)]
@@ -318,7 +414,7 @@ mod tests {
             let FieldType::CustomStruct(id) = order else { unreachable!() };
             let mut views = BTreeMap::new();
             let mut selected = Uuid::nil();
-            assert!(insert(&mut views, &mut selected, &types, id, shape));
+            assert!(insert(&mut views, &mut selected, &types, &[], id, shape).is_some());
             assert!(missing(&views, &types).is_empty());
 
             types
@@ -326,24 +422,25 @@ mod tests {
                 .unwrap();
             assert_eq!(missing(&views, &types)[0].fields, ["Ship by"]);
 
-            let view = views.get_mut(&selected).unwrap();
             let size = |view: &AppView| {
                 let fields = view.made_from.as_ref().unwrap().fields;
                 let place = view.hierarchy.get_widget_by_id(fields).unwrap();
                 place.children.len() + place.properties.data_table_columns.len()
             };
-            let before = size(view);
-            assert!(settle(view, &types, true));
-            assert_eq!(size(view), before + 1);
-            assert!(!settle(view, &types, true));
+            let before = size(&views[&selected]);
+            let mut settle = |views: &mut _, types: &_, add| {
+                settle(views, types, &mut [], selected, add).is_some()
+            };
+            assert!(settle(&mut views, &types, true));
+            assert_eq!(size(&views[&selected]), before + 1);
+            assert!(!settle(&mut views, &types, true));
 
             // Ignoring one leaves the page alone.
             types
                 .add_struct_field(id, "extra".to_string(), FieldType::Bool)
                 .unwrap();
-            let view = views.get_mut(&selected).unwrap();
-            assert!(settle(view, &types, false));
-            assert_eq!(size(view), before + 1);
+            assert!(settle(&mut views, &types, false));
+            assert_eq!(size(&views[&selected]), before + 1);
             assert!(missing(&views, &types).is_empty());
         }
     }

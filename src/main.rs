@@ -65,6 +65,8 @@ struct UndoStep {
     /// and come back when it is redone. No other flow is touched: those are
     /// edited on a page of their own, which undo does not cover.
     flows: Vec<action_system::flow::AppFlow>,
+    /// Flows this step changed, as they were before it.
+    changed: Vec<action_system::flow::AppFlow>,
 }
 
 struct AdUiBuilder {
@@ -581,7 +583,11 @@ impl AdUiBuilder {
                         return Task::none();
                     }
                     ViewMessage::SchemaPage(views::schema_page::Message::MakePage(id, shape)) => {
-                        self.make_page(id, shape);
+                        self.make_pages(id, &[shape]);
+                        return Task::none();
+                    }
+                    ViewMessage::SchemaPage(views::schema_page::Message::MakePages(id)) => {
+                        self.make_pages(id, &templates::from_struct::Shape::ALL);
                         return Task::none();
                     }
                     ViewMessage::SchemaPage(views::schema_page::Message::SettleMissing(
@@ -589,11 +595,15 @@ impl AdUiBuilder {
                         add,
                     )) => {
                         self.push_undo();
-                        let types = &self.type_system;
-                        let settled = self.views.get_mut(&view).is_some_and(|view| {
-                            templates::from_struct::settle(view, types, add)
-                        });
-                        if settled {
+                        let settled = templates::from_struct::settle(
+                            &mut self.views,
+                            &self.type_system,
+                            &mut self.flows,
+                            view,
+                            add,
+                        );
+                        if let Some(changed) = settled {
+                            self.undo_stack.last_mut().expect("just pushed").changed = changed;
                             self.regenerate_code();
                         } else {
                             self.undo_stack.pop();
@@ -942,6 +952,7 @@ impl AdUiBuilder {
                         .flows
                         .extract_if(.., |flow| step.flows.iter().any(|made| made.id == flow.id))
                         .collect();
+                    now.changed = self.swap_flows(&step.changed);
                     self.restore(step);
                     self.redo_stack.push(now);
                 }
@@ -952,6 +963,7 @@ impl AdUiBuilder {
                 if let Some(mut step) = self.redo_stack.pop() {
                     let mut now = self.undo_step();
                     now.flows = step.flows.clone();
+                    now.changed = self.swap_flows(&step.changed);
                     self.flows.append(&mut step.flows);
                     self.restore(step);
                     self.undo_stack.push(now);
@@ -1655,19 +1667,27 @@ impl AdUiBuilder {
     }
 
     /// Makes a page from a struct and shows it.
-    fn make_page(&mut self, struct_id: Uuid, shape: templates::from_struct::Shape) {
+    fn make_pages(&mut self, struct_id: Uuid, shapes: &[templates::from_struct::Shape]) {
         self.push_undo();
-        let made = templates::from_struct::insert(
-            &mut self.views,
-            &mut self.selected_view_id,
-            &self.type_system,
-            struct_id,
-            shape,
-        );
-        if !made {
-            self.undo_stack.pop();
-            return;
+        let mut first = None;
+        for shape in shapes {
+            let made = templates::from_struct::insert(
+                &mut self.views,
+                &mut self.selected_view_id,
+                &self.type_system,
+                &self.flows,
+                struct_id,
+                *shape,
+            );
+            let Some(flows) = made else {
+                self.undo_stack.pop();
+                return;
+            };
+            first = first.or(Some(self.selected_view_id));
+            self.undo_stack.last_mut().expect("just pushed").flows.extend(flows.clone());
+            self.flows.extend(flows);
         }
+        self.selected_view_id = first.unwrap_or(self.selected_view_id);
 
         self.focused_row = None;
         self.selected_view = navigation_bar::ViewSelection::Main;
@@ -1725,7 +1745,7 @@ impl AdUiBuilder {
             }
             Picker::FromStruct(struct_id, shape) => {
                 self.template_state.toggle(false);
-                self.make_page(struct_id, shape);
+                self.make_pages(struct_id, &[shape]);
                 return Task::none();
             }
             Picker::Picked(id) => id,
@@ -1762,6 +1782,8 @@ impl AdUiBuilder {
                     .flows
                     .extend(flow.clone());
                 self.flows.extend(flow);
+                let changed = templates::into_switchers(&self.views, &mut self.flows);
+                self.undo_stack.last_mut().expect("just pushed").changed = changed;
             }
             (Place::Section, _) => {
                 let page = templates::page_with(widget);
@@ -1849,7 +1871,19 @@ impl AdUiBuilder {
             design: self.design.clone(),
             type_system: self.type_system.clone(),
             flows: Vec::new(),
+            changed: Vec::new(),
         }
+    }
+
+    /// Puts flows back as they were, and returns how they are now.
+    fn swap_flows(&mut self, before: &[AppFlow]) -> Vec<AppFlow> {
+        let mut now = Vec::new();
+        for before in before {
+            if let Some(flow) = self.flows.iter_mut().find(|flow| flow.id == before.id) {
+                now.push(std::mem::replace(flow, before.clone()));
+            }
+        }
+        now
     }
 
     fn restore(&mut self, step: UndoStep) {
@@ -2620,6 +2654,100 @@ mod tests {
         app
     }
 
+    /// Pages made from a struct keep working through what is done to the
+    /// project afterwards.
+    #[test]
+    fn made_pages_follow_the_project() {
+        use action_system::flow::{Destination, NodeKind};
+        use logic::run::Arg;
+        use templates::from_struct::{Shape, settle};
+
+        fn works(app: &mut AdUiBuilder) {
+            app.refresh_run();
+            assert_eq!(app.run.problems().next(), None);
+        }
+        fn press(app: &mut AdUiBuilder, page: Uuid, name: &str, event: &'static str, arg: Vec<Arg>) {
+            let mut found = None;
+            schema::each_widget(app.views[&page].hierarchy.root(), &mut |widget| {
+                if widget.properties.widget_name == name {
+                    found = Some(widget.id);
+                }
+            });
+            app.run.event((page, found.expect(name), event), arg);
+            assert_eq!(app.run.problems().next(), None, "{name}");
+        }
+
+        let (mut app, _) = AdUiBuilder::new();
+        app.type_system = code_gen_version_two::order_types().0;
+        let order = app.type_system.get_struct_by_name("Order").unwrap().id;
+        app.make_pages(order, &Shape::ALL);
+        assert_eq!((app.views.len(), app.flows.len()), (3, 8));
+        works(&mut app);
+        let page = |app: &AdUiBuilder, name: &str| {
+            app.views.values().find(|view| view.name == name).unwrap().id
+        };
+        let (list, form) = (page(&app, "Orders"), page(&app, "Order form"));
+
+        // One step to undo, flows and all.
+        let _ = app.update(Message::Undo);
+        assert_eq!((app.views.len(), app.flows.len()), (1, 0));
+        let _ = app.update(Message::Redo);
+        assert_eq!((app.views.len(), app.flows.len()), (3, 8));
+        works(&mut app);
+
+        // A field the struct gains is saved, too.
+        let (_, _) = app.edit_types(|app| {
+            let number = enum_builder::FieldType::I32;
+            app.type_system.add_struct_field(order, "boxes".to_string(), number).unwrap();
+        });
+        let before = app.flows.clone();
+        app.push_undo();
+        let changed = settle(&mut app.views, &app.type_system, &mut app.flows, form, true);
+        assert_eq!(changed.as_ref().map(Vec::len), Some(2));
+        app.undo_stack.last_mut().unwrap().changed = changed.unwrap();
+        app.regenerate_code();
+        works(&mut app);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.flows, before);
+        works(&mut app);
+        let _ = app.update(Message::Redo);
+        assert_ne!(app.flows, before);
+        works(&mut app);
+
+        // New names reach the texts and formulas.
+        app.edit_types(|app| {
+            let def = app.type_system.structs.get_mut(&order).unwrap();
+            for (from, to) in [("due", "due_on"), ("status", "stage"), ("rush", "hurry")] {
+                def.fields.iter_mut().find(|field| field.name == from).unwrap().name = to.into();
+            }
+            let view = app.views.get_mut(&form).unwrap();
+            view.custom_state[0].name = "filled_in".to_string();
+        });
+        works(&mut app);
+
+        press(&mut app, list, "new item", "on_press", vec![]);
+        press(&mut app, form, "customer", "on_input", vec![Arg::Text("Ann".to_string())]);
+        press(&mut app, form, "boxes", "on_input", vec![Arg::Text("many".to_string())]);
+        press(&mut app, form, "save", "on_press", vec![]);
+        assert_eq!(app.run.value(form, "problem"), Some("Boxes is not a whole number"));
+        press(&mut app, form, "boxes", "on_input", vec![Arg::Text("4".to_string())]);
+        press(&mut app, form, "save", "on_press", vec![]);
+        let orders = app.run.value(list, "orders").unwrap();
+        assert!(orders.contains("customer: \"Ann\"") && orders.contains("boxes: 4"), "{orders}");
+        assert!(!orders.contains("00000000-0000"), "{orders}");
+
+        // In a shell, they stay beside its buttons.
+        let shell = app.templates.iter().find(|it| it.name == "App shell").unwrap().id.clone();
+        let _ = app.add_view_from(views::template_picker::Message::Picked(shell));
+        works(&mut app);
+        let whole = app.flows.iter().flat_map(|flow| &flow.nodes).any(|node| {
+            matches!(node.kind, NodeKind::GoTo(Some(Destination::Page(_))))
+        });
+        assert!(!whole);
+        let _ = app.update(Message::Undo);
+        works(&mut app);
+    }
+
     /// A picture of one flow in the editor. A run of its own, for the same
     /// reason as below.
     #[test]
@@ -3048,7 +3176,7 @@ mod tests {
         for shape in templates::from_struct::Shape::ALL {
             let mut orders = orders_app();
             let id = struct_id(&orders, "Order");
-            orders.make_page(id.type_id().unwrap().uuid(), shape);
+            orders.make_pages(id.type_id().unwrap().uuid(), &[shape]);
             let page = orders.selected_view_id;
             if shape == templates::from_struct::Shape::List {
                 orders.template_state.toggle(true);

@@ -83,6 +83,8 @@ pub enum Message {
     Delete(Vec<TableId>),
     /// Handled by the app: makes a page from a struct.
     MakePage(Uuid, Shape),
+    /// Handled by the app: makes one of each.
+    MakePages(Uuid),
     /// Handled by the app: gives a page the fields its struct has gained, or
     /// with `false` stops mentioning them.
     SettleMissing(Uuid, bool),
@@ -282,6 +284,7 @@ pub fn update(state: &mut State, layout: &mut Layout, message: Message) -> bool 
         | Message::Cut(_)
         | Message::Delete(_)
         | Message::MakePage(..)
+        | Message::MakePages(_)
         | Message::SettleMissing(..)
         | Message::OpenWidget(..) => false,
     }
@@ -812,8 +815,13 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
                 .on_press(Message::MakePage(struct_id, shape))
                 .boxed()
         });
+        let all = button(text("All").size(12))
+            .padding([4, 10])
+            .style(button::secondary)
+            .on_press(Message::MakePages(struct_id))
+            .boxed();
         content = content.push(
-            row![text("Make a page").size(12).width(Fill), row(shapes).spacing(4)]
+            row![text("Make a page").size(12).width(Fill), row(shapes).push(all).spacing(4)]
                 .align_y(Alignment::Center)
                 .boxed(),
         );

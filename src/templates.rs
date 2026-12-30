@@ -11,6 +11,7 @@
 pub mod builtin;
 pub mod from_struct;
 pub mod own;
+mod wiring;
 
 use iced::Length;
 use std::collections::{BTreeMap, HashSet};
@@ -18,7 +19,7 @@ use uuid::Uuid;
 
 use crate::action_system::flow::{AppFlow, Destination, EventRow, NodeKind, TRIGGER, Trigger};
 use crate::code_gen_version_two::builder::to_snake_case;
-use crate::data_structures::types::type_implementations::ContainerSizingMode;
+use crate::data_structures::types::type_implementations::{ContainerSizingMode, DataTableSelection};
 use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
 use crate::design_system::{Design, Prop, RoleId, Value};
 use crate::enum_builder::TypeSystem;
@@ -57,6 +58,11 @@ pub struct Node {
     options: Vec<String>,
     /// The struct a data table shows, and its columns.
     rows_of: Option<(Uuid, Vec<String>)>,
+    /// Rust for the list a data table shows, and whether its rows can be
+    /// chosen.
+    rows_from: Option<(String, bool)>,
+    /// The enum a pick list offers.
+    choices_of: Option<Uuid>,
     children: Vec<Node>,
 }
 
@@ -77,6 +83,8 @@ impl Node {
             secret: false,
             options: Vec::new(),
             rows_of: None,
+            rows_from: None,
+            choices_of: None,
             children: Vec::new(),
         }
     }
@@ -140,6 +148,33 @@ impl Node {
 
     pub fn rows_of(mut self, struct_id: Uuid, columns: Vec<String>) -> Self {
         self.rows_of = Some((struct_id, columns));
+        self
+    }
+
+    pub fn rows_from(mut self, code: String, chosen: bool) -> Self {
+        self.rows_from = Some((code, chosen));
+        self
+    }
+
+    pub fn choices_of(mut self, enum_id: Uuid) -> Self {
+        self.choices_of = Some(enum_id);
+        self
+    }
+
+    /// Leaves out the widget with a name.
+    pub fn without(mut self, name: &str) -> Self {
+        self.children.retain(|child| child.name != name);
+        self.children = self.children.into_iter().map(|child| child.without(name)).collect();
+        self
+    }
+
+    /// Puts something in the place of the widget with a name, or after it.
+    pub fn beside(mut self, name: &str, after: bool, node: &Node) -> Self {
+        if let Some(at) = self.children.iter().position(|child| child.name == name) {
+            self.children.insert(at + usize::from(after), node.clone());
+        }
+        self.children =
+            self.children.into_iter().map(|child| child.beside(name, after, node)).collect();
         self
     }
 
@@ -224,6 +259,13 @@ impl Node {
             props.data_table_referenced_struct = Some(*struct_id);
             props.sync_data_table_columns(columns);
         }
+        if let Some((code, chosen)) = &self.rows_from {
+            props.rows_from = code.clone();
+            if *chosen {
+                props.data_table_row_selection = DataTableSelection::Single;
+            }
+        }
+        props.referenced_enum = self.choices_of;
 
         widget.design.role = self.role.map(|id| RoleId(id.to_string()));
         widget.design.lead = self.lead;
@@ -441,6 +483,24 @@ pub fn insert_shell(
 
     // With one page there is nothing to switch.
     (pages.len() > 1).then(|| switch_pages(frame, switcher, &nav, &pages))
+}
+
+/// Has flows that show a page in the whole window show it in the page switcher
+/// it is in now. Returns the flows this changed, as they were.
+pub fn into_switchers(views: &BTreeMap<Uuid, AppView>, flows: &mut [AppFlow]) -> Vec<AppFlow> {
+    let mut before = Vec::new();
+    for flow in flows {
+        let old = flow.clone();
+        for node in &mut flow.nodes {
+            if let NodeKind::GoTo(Some(Destination::Page(page))) = node.kind {
+                node.kind = wiring::go_to(views, page);
+            }
+        }
+        if *flow != old {
+            before.push(old);
+        }
+    }
+    before
 }
 
 /// A flow in which each button shows its page.

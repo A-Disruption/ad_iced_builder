@@ -276,6 +276,8 @@ fn ways_in(flow: &AppFlow) -> Vec<(Option<u64>, Vec<crate::action_system::flow::
 /// Something a value can use by its name, with its type where that is known.
 pub type Local = (String, Option<FieldType>);
 
+const DATE_SELECTION: &str = "widgets::date_picker::DateSelection";
+
 /// Names a flow's method uses for itself.
 const KEPT: [&str; 5] = ["at", "old", "other", "number", "run"];
 
@@ -721,22 +723,8 @@ impl<'p> Writer<'p> {
                     }
                     _ => return Err("Only a text can be read".to_string()),
                 };
-                let ty = to.rust_type(types);
-                let (some, read) = match to {
-                    FieldType::DateTime => (
-                        "Ok",
-                        format!("{ty}::parse_from_str({text}.trim(), \"%Y-%m-%d %H:%M\")"),
-                    ),
-                    // "nan" is a number to Rust.
-                    FieldType::F32 | FieldType::F64 => (
-                        "Some",
-                        format!(
-                            "{text}.trim().parse::<{ty}>().ok().filter(|number| number.is_finite())"
-                        ),
-                    ),
-                    _ => ("Ok", format!("{text}.trim().parse::<{ty}>()")),
-                };
-                let opening = |name: &str| format!("if let {some}({name}) = {read} {{");
+                let read = reading(&text, to, types);
+                let opening = |name: &str| format!("if let Ok({name}) = {read} {{");
                 Ok(self.two_ways(node, opening, Vec::new(), depth))
             }
             _ => unreachable!("node() writes the others"),
@@ -937,7 +925,16 @@ impl<'p> Writer<'p> {
         {
             return Err(format!("{} takes a formula", found.name));
         }
-        let value = self.value(value, found.ty.as_ref())?;
+        let picked = self.type_of(value).filter(|_| found.rust == DATE_SELECTION);
+        let value = match picked {
+            Some(FieldType::Date) => {
+                format!("{DATE_SELECTION}::Single(Some({}))", self.place(value, None)?)
+            }
+            Some(FieldType::Option(inner)) if *inner == FieldType::Date => {
+                format!("{DATE_SELECTION}::Single({})", self.place(value, None)?)
+            }
+            _ => self.value(value, found.ty.as_ref())?,
+        };
         Ok(assigned(field, &place, &value))
     }
 
@@ -1003,6 +1000,25 @@ impl<'p> Writer<'p> {
             }
             Value::Field(_) | Value::Event(_) => {
                 let place = self.place(value, wanted)?;
+                // A date picker keeps more than a date.
+                let rust = match value {
+                    Value::Field(field) => self.project.find(field).map(|found| found.rust),
+                    Value::Event(name) => {
+                        self.carried.iter().find(|c| c.name == name).map(|c| c.ty.clone())
+                    }
+                    _ => None,
+                };
+                if rust.is_some_and(|rust| rust == DATE_SELECTION) {
+                    match wanted {
+                        Some(FieldType::Date) => {
+                            return Ok(format!("{place}.date().unwrap_or_default()"));
+                        }
+                        Some(FieldType::Option(inner)) if **inner == FieldType::Date => {
+                            return Ok(format!("{place}.date()"));
+                        }
+                        _ => {}
+                    }
+                }
                 Ok(converted(&place, self.type_of(value).as_ref(), wanted, self.project))
             }
         }
@@ -1334,6 +1350,23 @@ pub fn formulas_mut(node: &mut Node) -> Vec<&mut String> {
         .collect()
 }
 
+/// Rust that reads a value in a text, as a `Result`.
+pub fn reading(text: &str, to: &FieldType, types: &TypeSystem) -> String {
+    let ty = to.rust_type(types);
+    match to {
+        // With seconds is how it is written out.
+        FieldType::DateTime => format!(
+            "{ty}::parse_from_str({text}.trim(), \"%Y-%m-%d %H:%M:%S\")\
+             .or_else(|_| {ty}::parse_from_str({text}.trim(), \"%Y-%m-%d %H:%M\"))"
+        ),
+        // "nan" is a number to Rust.
+        FieldType::F32 | FieldType::F64 => format!(
+            "{text}.trim().parse::<{ty}>().ok().filter(|number| number.is_finite()).ok_or(())"
+        ),
+        _ => format!("{text}.trim().parse::<{ty}>()"),
+    }
+}
+
 /// The statements that give a field a value, with whether the preview has no
 /// use for them.
 fn assigned(field: &FieldRef, place: &str, value: &str) -> Vec<(String, bool)> {
@@ -1374,6 +1407,9 @@ fn converted(
         (Some(have), Some(wanted)) if have == wanted => taken,
         (Some(have), Some(T::Option(inner))) if !matches!(have, T::Option(_)) => {
             format!("Some({})", converted(place, Some(have), Some(inner), project))
+        }
+        (Some(T::Option(inner)), Some(T::Bool)) if **inner == T::Bool => {
+            format!("{place}.unwrap_or_default()")
         }
         (Some(have), Some(T::String)) => have.text_expr(place),
         (Some(have), Some(T::Decimal)) if whole(have) => {

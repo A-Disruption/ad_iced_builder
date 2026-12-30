@@ -64,9 +64,9 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("actions", actions_app().files()),
         ("shown", shown_app().files()),
         ("lists", lists_app().files()),
-        ("order_pages", order_pages(DesignSystem::Iced, true).files()),
-        ("fields_iced", order_pages(DesignSystem::Iced, false).files()),
-        ("fields_moonveil", order_pages(DesignSystem::Moonveil, false).files()),
+        ("order_app", order_app().files()),
+        ("fields_iced", made_pages(true, DesignSystem::Iced).files()),
+        ("fields_moonveil", made_pages(true, DesignSystem::Moonveil).files()),
         ("templates_iced", templates_app(DesignSystem::Iced).files()),
         ("templates_moonveil", templates_app(DesignSystem::Moonveil).files()),
     ]
@@ -740,29 +740,78 @@ fn templates_app(system: DesignSystem) -> Compared {
     in_shell(design, views, TypeSystem::new())
 }
 
-/// The order screen's pages, made from its struct. `tables` also brings what
-/// is a table: the list, and an order's items. Those are filled in with
-/// samples in the preview and start out empty in the application, so they
-/// cannot be compared.
-fn order_pages(system: DesignSystem, tables: bool) -> Compared {
+/// The order screen's pages, made from its struct, in a shell or by themselves.
+fn made_pages(shell: bool, system: DesignSystem) -> Compared {
     use crate::templates::from_struct::{Shape, insert};
 
     let (mut types, order, _) = order_types();
     let FieldType::CustomStruct(order) = order else {
         unreachable!()
     };
-    if !tables {
-        types.structs.get_mut(&order).unwrap().fields.retain(|field| field.name != "items");
-    }
+    // A new ID is another one each time, and so cannot be compared.
+    types.structs.get_mut(&order).unwrap().fields.retain(|field| field.name != "id");
 
     let mut views = BTreeMap::new();
     let mut main = uuid::Uuid::nil();
+    let mut flows = Vec::new();
     for shape in Shape::ALL {
-        if tables || shape != Shape::List {
-            assert!(insert(&mut views, &mut main, &types, order, shape));
-        }
+        flows.extend(insert(&mut views, &mut main, &types, &flows, order, shape).unwrap());
     }
-    in_shell(Design { system, ..Design::default() }, views, types)
+    let design = Design { system, ..Design::default() };
+    if shell {
+        let mut app = in_shell(design, views, types);
+        crate::templates::into_switchers(&app.views, &mut flows);
+        app.flows.extend(flows);
+        return app;
+    }
+    for view in views.values_mut() {
+        view.hierarchy.refresh_looks(&design);
+    }
+    let main = views.values().find(|view| view.is_main).unwrap().id;
+    let presses = [
+        "New", "Total<x", "Save", "Cancel", "New", "Customer<Ann", "Total<12.5", "Save", "Ann", "Edit", "Note<Soon", "Open>Paid", "Save", "Ann", "Back", "Ann", "Delete",
+    ];
+    Compared {
+        design,
+        views,
+        main,
+        flows,
+        types,
+        size: [1100.0, 1300.0],
+        presses: presses.map(String::from).to_vec(),
+    }
+}
+
+/// Without the shell, orders are added, changed and removed.
+fn order_app() -> Compared {
+    made_pages(false, DesignSystem::Iced)
+}
+
+#[test]
+fn pages_made_from_a_struct_work() {
+    let app = order_app();
+    let states = draw_preview(&app, &build_dir().join("pictures/order_app"));
+    let order = |total: &str, note: &str, status: &str| {
+        format!(
+            "Order {{ customer: \"Ann\", total: {total}, rush: false, due: None, \
+             placed: 1970-01-01T00:00:00, note: {note}, status: {status}, items: [] }}"
+        )
+    };
+    let new = order("12.5", "None", "Open");
+    let changed =
+        order("12.5", "Some(\"Soon\")", "Paid { on: 1970-01-01, receipt: None }");
+    for (at, wanted) in [
+        (2, "Orders.orders = []".to_string()),
+        (2, "Order form.problem = Total is not a number".to_string()),
+        (4, "Order form.problem = ".to_string()),
+        (7, format!("Orders.orders = [{new}]")),
+        (8, format!("Order details.order = {new}")),
+        (12, format!("Orders.orders = [{changed}]")),
+        (13, format!("Order details.order = {changed}")),
+        (16, "Orders.orders = []".to_string()),
+    ] {
+        assert!(states[at].contains(&wanted), "{at}: {wanted}\n{:#?}", states[at]);
+    }
 }
 
 /// Puts the shell around some pages, and has each of them looked at.
@@ -1839,11 +1888,12 @@ fn generated_projects_compile() {
     took("projects written");
     let pictures = dir.join("pictures");
     let _ = std::fs::remove_dir_all(&pictures);
-    let compared: [(&str, fn() -> Compared); 9] = [
+    let compared: [(&str, fn() -> Compared); 10] = [
         ("roles_iced", || roles_app(DesignSystem::Iced)),
         ("roles_moonveil", || roles_app(DesignSystem::Moonveil)),
-        ("fields_iced", || order_pages(DesignSystem::Iced, false)),
-        ("fields_moonveil", || order_pages(DesignSystem::Moonveil, false)),
+        ("order_app", order_app),
+        ("fields_iced", || made_pages(true, DesignSystem::Iced)),
+        ("fields_moonveil", || made_pages(true, DesignSystem::Moonveil)),
         ("templates_iced", || templates_app(DesignSystem::Iced)),
         ("templates_moonveil", || templates_app(DesignSystem::Moonveil)),
         ("actions", actions_app),
