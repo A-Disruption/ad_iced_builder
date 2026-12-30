@@ -26,8 +26,6 @@ use iced_native_frame::{FrameAction, NativeFrame, NativeFrameConfig};
 
 use action_system::flow::AppFlow;
 use data_structures::types::types::{AppView, NativeFrameSettings, WidgetId, WindowConfig};
-use views::enum_editor::EnumEditorView;
-use views::struct_editor::StructEditorView;
 use views::theme_and_stylefn_builder;
 use views::theme_and_stylefn_builder::CustomThemes;
 use views::*;
@@ -60,12 +58,6 @@ struct UndoStep {
     type_system: enum_builder::TypeSystem,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TypeEditorTab {
-    Enums,
-    Structs,
-}
-
 struct AdUiBuilder {
     /// The builder's own title bar, drawn rather than asked of the platform.
     ///
@@ -93,9 +85,6 @@ struct AdUiBuilder {
     app_name: String,
     custom_styles: CustomThemes,
     type_system: enum_builder::TypeSystem,
-    type_editor: EnumEditorView,
-    struct_editor: StructEditorView,
-    type_editor_tab: TypeEditorTab,
 
     generated_files: std::collections::HashMap<String, String>,
     code_view_content: text_editor::Content,
@@ -123,6 +112,8 @@ struct AdUiBuilder {
     undo_stack: Vec<UndoStep>,
     /// What Ctrl+Z took back, until the next edit.
     redo_stack: Vec<UndoStep>,
+    /// The name being typed since the last step to undo.
+    typing: Option<schema::Place>,
 
     /// The project's design system, roles and named steps.
     design: Design,
@@ -215,9 +206,6 @@ enum Message {
 enum ViewMessage {
     NavigationBar(navigation_bar::Message),
     WidgetTree(widget_tree::Message),
-    EnumEditor(enum_editor::Message),
-    StructEditor(struct_editor::Message),
-    SwitchTypeEditorTab(TypeEditorTab),
     ThemeBuilder(theme_and_stylefn_builder::Message),
     AddWidgets(add_widgets::Message),
     AddViews(add_views::Message),
@@ -261,9 +249,6 @@ impl AdUiBuilder {
             app_name: "App".to_string(),
             custom_styles: CustomThemes::new(&Theme::Dark),
             type_system: enum_builder::TypeSystem::new(),
-            type_editor: EnumEditorView::new(),
-            struct_editor: StructEditorView::new(),
-            type_editor_tab: TypeEditorTab::Enums,
 
             generated_files: std::collections::HashMap::new(),
             code_view_content: text_editor::Content::new(),
@@ -276,6 +261,7 @@ impl AdUiBuilder {
             widget_clipboard: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            typing: None,
             design: Design::default(),
             design_page: Default::default(),
             schema_page: Default::default(),
@@ -396,6 +382,11 @@ impl AdUiBuilder {
                             return Task::none();
                         }
 
+                        if matches!(msg, widget_tree::Message::OpenEnumEditor) {
+                            self.selected_view = navigation_bar::ViewSelection::Schema;
+                            return Task::none();
+                        }
+
                         let should_regenerate = matches!(
                             msg,
                             widget_tree::Message::TreeMove(_)
@@ -416,60 +407,12 @@ impl AdUiBuilder {
                             msg,
                             &mut view.hierarchy,
                             &mut self.type_system,
-                            &mut self.type_editor,
                         );
 
                         if should_regenerate {
                             self.regenerate_code();
                         }
                         return result.map(|m| Message::ViewMessages(ViewMessage::WidgetTree(m)));
-                    }
-                    ViewMessage::EnumEditor(msg) => {
-                        if let enum_editor::Message::DeleteEnum(id) = msg
-                            && let Some(refusal) = self.still_used(enum_builder::TypeId::Enum(id))
-                        {
-                            self.type_editor.sync_with_type_system(&self.type_system);
-                            for state in &mut self.type_editor.editor_states {
-                                if state.enum_id == id {
-                                    state.validation_error = Some(refusal.clone());
-                                }
-                            }
-                            return Task::none();
-                        }
-                        return self
-                            .edit_types(|app| {
-                                enum_editor::update(
-                                    msg,
-                                    &mut app.type_system,
-                                    &mut app.type_editor,
-                                )
-                            })
-                            .map(|m| Message::ViewMessages(ViewMessage::EnumEditor(m)));
-                    }
-                    ViewMessage::StructEditor(msg) => {
-                        if let struct_editor::Message::DeleteStruct(id) = msg
-                            && let Some(refusal) = self.still_used(enum_builder::TypeId::Struct(id))
-                        {
-                            self.struct_editor.sync_with_type_system(&self.type_system);
-                            for state in &mut self.struct_editor.editor_states {
-                                if state.struct_id == id {
-                                    state.validation_error = Some(refusal.clone());
-                                }
-                            }
-                            return Task::none();
-                        }
-                        return self
-                            .edit_types(|app| {
-                                struct_editor::update(
-                                    msg,
-                                    &mut app.type_system,
-                                    &mut app.struct_editor,
-                                )
-                            })
-                            .map(|m| Message::ViewMessages(ViewMessage::StructEditor(m)));
-                    }
-                    ViewMessage::SwitchTypeEditorTab(tab) => {
-                        self.type_editor_tab = tab;
                     }
                     ViewMessage::ThemeBuilder(msg) => {
                         return self
@@ -497,6 +440,10 @@ impl AdUiBuilder {
                         // `ViewMessage::WidgetTree` — the add-widget picker's
                         // included.
                         let msg = match msg {
+                            add_views::Message::Schema(msg) => {
+                                return self
+                                    .update(Message::ViewMessages(ViewMessage::SchemaPage(msg)));
+                            }
                             add_views::Message::TreeMessage(widget_tree::Message::Picker(
                                 picker_msg,
                             )) => {
@@ -555,11 +502,6 @@ impl AdUiBuilder {
                             add_views::Message::AddView
                                 | add_views::Message::RemoveView(_)
                                 | add_views::Message::RenameView(_, _)
-                                | add_views::Message::AddCustomStateField(_)
-                                | add_views::Message::RemoveCustomStateField(_, _)
-                                | add_views::Message::SetCustomFieldName(_, _, _)
-                                | add_views::Message::SetCustomFieldType(_, _, _)
-                                | add_views::Message::SetCustomFieldDefault(_, _, _)
                                 | add_views::Message::TreeMessage(
                                     widget_tree::Message::TreeMove(_)
                                         | widget_tree::Message::DeleteWidget(_)
@@ -577,7 +519,6 @@ impl AdUiBuilder {
                             &mut self.views,
                             &mut self.selected_view_id,
                             &mut self.type_system,
-                            &mut self.type_editor,
                             msg,
                         );
 
@@ -613,6 +554,10 @@ impl AdUiBuilder {
                         return Task::none();
                     }
                     ViewMessage::SchemaPage(msg) => {
+                        if let Some(edit) = self.schema_page.edit_in(&msg) {
+                            self.edit_schema(edit);
+                            return Task::none();
+                        }
                         self.unsaved_changes |= views::schema_page::update(
                             &mut self.schema_page,
                             &mut self.schema_layout,
@@ -923,7 +868,7 @@ impl AdUiBuilder {
             }
 
             Message::AddToFocusedRow => {
-                let Some(row) = self.focused_row else {
+                let Some(row) = self.keyboard_row() else {
                     return Task::none();
                 };
 
@@ -947,7 +892,7 @@ impl AdUiBuilder {
             }
 
             Message::EditFocusedRow => {
-                let Some(row) = self.focused_row else {
+                let Some(row) = self.keyboard_row() else {
                     return Task::none();
                 };
 
@@ -984,7 +929,7 @@ impl AdUiBuilder {
             }
 
             Message::DeleteFocusedRow => {
-                let Some(row) = self.focused_row else {
+                let Some(row) = self.keyboard_row() else {
                     return Task::none();
                 };
 
@@ -1032,7 +977,7 @@ impl AdUiBuilder {
             }
 
             Message::CopyFocusedRow => {
-                let Some(row) = self.focused_row else {
+                let Some(row) = self.keyboard_row() else {
                     return Task::none();
                 };
 
@@ -1062,7 +1007,7 @@ impl AdUiBuilder {
             }
 
             Message::PasteIntoFocusedRow => {
-                let (Some(row), Some(json)) = (self.focused_row, self.widget_clipboard.clone())
+                let (Some(row), Some(json)) = (self.keyboard_row(), self.widget_clipboard.clone())
                 else {
                     return Task::none();
                 };
@@ -1203,7 +1148,11 @@ impl AdUiBuilder {
             navigation_bar::ViewSelection::Main => self.main_panes(),
             //             navigation_bar::ViewSelection::Code => {}
             navigation_bar::ViewSelection::Schema => {
-                views::schema_page::view(&self.schema_page, &self.schema_layout)
+                views::schema_page::view(
+                    &self.schema_page,
+                    &self.type_system,
+                    &self.schema_layout,
+                )
                     .map(|msg| Message::ViewMessages(ViewMessage::SchemaPage(msg)))
                     .boxed()
             }
@@ -1217,44 +1166,6 @@ impl AdUiBuilder {
                 .view(&self.theme)
                 .map(|msg| Message::ViewMessages(ViewMessage::ThemeBuilder(msg))).boxed(),
             //            navigation_bar::ViewSelection::WidgetStyleBuilder => {}
-            navigation_bar::ViewSelection::EnumBuilder => {
-                let enum_tab_style = if self.type_editor_tab == TypeEditorTab::Enums {
-                    button::primary
-                } else {
-                    button::secondary
-                };
-                let struct_tab_style = if self.type_editor_tab == TypeEditorTab::Structs {
-                    button::primary
-                } else {
-                    button::secondary
-                };
-
-                let tab_bar = row![
-                    button("Enums")
-                        .style(enum_tab_style)
-                        .on_press(Message::ViewMessages(ViewMessage::SwitchTypeEditorTab(
-                            TypeEditorTab::Enums
-                        ))),
-                    button("Structs")
-                        .style(struct_tab_style)
-                        .on_press(Message::ViewMessages(ViewMessage::SwitchTypeEditorTab(
-                            TypeEditorTab::Structs
-                        ))),
-                ]
-                .spacing(5)
-                .padding(5);
-
-                let editor_content: Element<'_, Message> = match self.type_editor_tab {
-                    TypeEditorTab::Enums => enum_editor::view(&self.type_system, &self.type_editor)
-                        .map(|msg| Message::ViewMessages(ViewMessage::EnumEditor(msg))).boxed(),
-                    TypeEditorTab::Structs => {
-                        struct_editor::view(&self.type_system, &self.struct_editor)
-                            .map(|msg| Message::ViewMessages(ViewMessage::StructEditor(msg))).boxed()
-                    }
-                };
-
-                row![column![tab_bar, editor_content,], code_view].boxed()
-            }
             navigation_bar::ViewSelection::Settings => {
                 row![
                     settings_views::window_settings::view(&self.windows, &self.views, &self.theme)
@@ -1521,6 +1432,7 @@ impl AdUiBuilder {
                 PaneKind::Tree => add_views::view(
                     &self.views,
                     &self.type_system,
+                    &self.schema_page,
                     &self.widget_picker,
                     self.hovered_row,
                 )
@@ -1692,6 +1604,7 @@ impl AdUiBuilder {
     /// be a no-op pops its own entry again, so Ctrl+Z never appears to do
     /// nothing.
     fn push_undo(&mut self) {
+        self.typing = None;
         let step = self.undo_step();
         self.undo_stack.push(step);
         self.redo_stack.clear();
@@ -1723,6 +1636,8 @@ impl AdUiBuilder {
     }
 
     fn restore(&mut self, step: UndoStep) {
+        self.typing = None;
+        self.schema_page.settle();
         let names = schema::Names::new(&self.type_system, &self.views);
         let now = self.undo_step().views;
 
@@ -1755,26 +1670,53 @@ impl AdUiBuilder {
     }
 
     /// Why a type cannot be deleted, if something still uses it.
-    fn still_used(&self, id: enum_builder::TypeId) -> Option<String> {
-        let uses = schema::uses(id, &self.type_system, &self.views, &self.flows);
-        (!uses.is_empty()).then(|| format!("Still used by {}", uses.join(", ")))
+    /// The row the keyboard acts on. The tree keeps its focus while another
+    /// page is up, but Delete pressed there is not about the tree.
+    fn keyboard_row(&self) -> Option<WidgetId> {
+        self.focused_row
+            .filter(|_| self.selected_view == navigation_bar::ViewSelection::Main)
+    }
+
+    /// Makes a change to types or state, and shows why where it is refused.
+    fn edit_schema(&mut self, edit: schema::Edit) {
+        // A name arrives a letter at a time, and is one step to undo.
+        let typing = edit.typed().and_then(|_| edit.place());
+        let going_on = typing.is_some() && self.typing == typing;
+
+        self.schema_page.hold(&mut self.schema_layout);
+        let wanted = edit.clone();
+        let (result, changed) = self.edit_types(|app| {
+            let tables = app.schema_page.tables();
+            schema::edit(&mut app.type_system, &mut app.views, &app.flows, tables, wanted)
+        });
+
+        if changed && going_on {
+            self.undo_stack.pop();
+        }
+        if changed || going_on {
+            self.typing = typing;
+        }
+        self.schema_page.edited(&edit, result, &mut self.schema_layout);
     }
 
     /// Makes an edit to types or state: one undo step, or none if nothing
-    /// changed, with whatever goes by name told about the new ones.
-    fn edit_types<T>(&mut self, edit: impl FnOnce(&mut Self) -> T) -> T {
+    /// changed, with whatever goes by name told about the new ones. Also says
+    /// whether something did.
+    fn edit_types<T>(&mut self, edit: impl FnOnce(&mut Self) -> T) -> (T, bool) {
         self.push_undo();
         let names = schema::Names::new(&self.type_system, &self.views);
         let result = edit(self);
 
         let step = self.undo_stack.last().expect("just pushed");
-        if step.type_system == self.type_system && step.views == self.undo_step().views {
+        let changed =
+            step.type_system != self.type_system || step.views != self.undo_step().views;
+        if !changed {
             self.undo_stack.pop();
         } else {
             names.follow(&self.type_system, &mut self.views, &mut self.flows);
             self.regenerate_code();
         }
-        result
+        (result, changed)
     }
 
     /// What the open picker is currently offering, in the order it draws them.
@@ -1973,9 +1915,6 @@ impl AdUiBuilder {
             app_name: data.app_name,
             custom_styles,
             type_system: data.type_system,
-            type_editor: EnumEditorView::new(),
-            struct_editor: StructEditorView::new(),
-            type_editor_tab: TypeEditorTab::Enums,
             generated_files: std::collections::HashMap::new(),
             code_view_content: text_editor::Content::new(),
             widget_preview_content: text_editor::Content::new(),
@@ -1986,6 +1925,7 @@ impl AdUiBuilder {
             widget_clipboard: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            typing: None,
             design,
             design_page: Default::default(),
             schema_page: Default::default(),
@@ -2227,7 +2167,7 @@ mod tests {
         };
         let mut camera = |zoom: f32, label: &str| {
             app.schema_layout.camera = Some(([0.0, 0.0], zoom));
-            let page = views::schema_page::view(&app.schema_page, &app.schema_layout).boxed();
+            let page = views::schema_page::view(&app.schema_page, &app.type_system, &app.schema_layout).boxed();
             let mut ui = iced_test::Simulator::with_size(settings.clone(), [1600.0, 1000.0], page);
             let _ = ui.snapshot(&app.theme);
             // Moving the camera is an event and a redraw of the same page.
@@ -2235,7 +2175,7 @@ mod tests {
                 .map(|step| {
                     let start = std::time::Instant::now();
                     app.schema_layout.camera = Some(([-20.0 * step as f32, 0.0], zoom));
-                    let page: Element<'_, _> = views::schema_page::view(&app.schema_page, &app.schema_layout).boxed();
+                    let page: Element<'_, _> = views::schema_page::view(&app.schema_page, &app.type_system, &app.schema_layout).boxed();
                     drop(page);
                     ui.point_at(iced::Point::new(800.0, 500.0 + step as f32));
                     let _ = ui.simulate([iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
@@ -2296,8 +2236,11 @@ mod tests {
         node.selected = false;
         app.flows[0].graph.nodes.push(node);
 
-        assert!(app.still_used(TypeId::Struct(order_id)).unwrap().contains("draft"));
-        assert!(app.still_used(TypeId::Enum(status_id)).unwrap().contains("Pay"));
+        let used = |app: &AdUiBuilder, id| {
+            schema::uses(id, &app.type_system, &app.views, &app.flows).join(", ")
+        };
+        assert!(used(&app, TypeId::Struct(order_id)).contains("draft"));
+        assert!(used(&app, TypeId::Enum(status_id)).contains("Pay"));
 
         let total = app.type_system.structs[&order_id].fields[2].id;
         let paid = app.type_system.enums[&status_id].variants[1].id;
@@ -2415,15 +2358,113 @@ mod tests {
         let messages = match name.as_str() {
             "schema_page" => vec![],
             "schema_search" => vec![Page::Search("status".to_string()), Page::Go],
+            "schema_edit" => vec![Page::Selected(vec![struct_id(&app, "Order")])],
+            "schema_enum" => vec![Page::Selected(vec![schema::TableId::Enum(
+                app.type_system.get_enum_by_name("Status").unwrap().id,
+            )])],
+            "schema_problem" => {
+                let view = schema::TableId::State(app.selected_view_id);
+                let row = app.schema_page.tables()[0].rows[1].id;
+                let taken = "checkbox_checked".to_string();
+                vec![Page::Edit(schema::Edit::RenameRow(view, row, taken))]
+            }
             other => panic!("no picture called {other}"),
         };
         for msg in messages {
             let _ = app.update(Message::ViewMessages(ViewMessage::SchemaPage(msg)));
         }
-        let page = views::schema_page::view(&app.schema_page, &app.schema_layout)
+        let page = views::schema_page::view(&app.schema_page, &app.type_system, &app.schema_layout)
             .map(|msg| Message::ViewMessages(ViewMessage::SchemaPage(msg)))
             .boxed();
         shoot(&name, [1400.0, 900.0], page, &app);
+    }
+
+    fn struct_id(app: &AdUiBuilder, name: &str) -> schema::TableId {
+        schema::TableId::Struct(app.type_system.get_struct_by_name(name).unwrap().id)
+    }
+
+    #[test]
+    fn data_is_edited_on_the_schema_page() {
+        use enum_builder::FieldType;
+        use iced_nodegraph::PinRef;
+        use schema::{Edit, RowId, TableId};
+        use views::schema_page::Message as Page;
+
+        fn send(app: &mut AdUiBuilder, page: Page) {
+            let _ = app.update(Message::ViewMessages(ViewMessage::SchemaPage(page)));
+        }
+        fn row(app: &AdUiBuilder, table: TableId, name: &str) -> schema::Row {
+            let table = app.schema_page.tables().iter().find(|t| t.id == table).unwrap();
+            table.rows.iter().find(|row| row.name == name).unwrap().clone()
+        }
+        let has = |app: &AdUiBuilder, text: &str| app.generated_files["types.rs"].contains(text);
+
+        let mut app = orders_app();
+        let order = struct_id(&app, "Order");
+        let item = struct_id(&app, "Item");
+        let status = TableId::Enum(app.type_system.get_enum_by_name("Status").unwrap().id);
+        let view = TableId::State(app.selected_view_id);
+
+        // A name typed a letter at a time is one step to undo, and passes over
+        // the ones that will not do.
+        let steps = app.undo_stack.len();
+        for name in ["Orde", "Ord", "", "B", "Bi", "Bill"] {
+            send(&mut app, Page::Edit(Edit::RenameTable(order, name.to_string())));
+        }
+        assert!(has(&app, "pub struct Bill "));
+        assert_eq!(app.undo_stack.len(), steps + 1);
+        let _ = app.update(Message::Undo);
+        assert!(has(&app, "pub struct Order "));
+
+        // A line dropped on another type keeps the list around it, from either
+        // end; one pulled off leaves text.
+        let items = row(&app, order, "items").id;
+        let ends = (PinRef::new(order, Some(items)), PinRef::new(status, None));
+        send(&mut app, Page::Connect(ends.1.clone(), ends.0.clone()));
+        assert!(has(&app, "pub items: Vec<Status>"));
+        send(&mut app, Page::Disconnect(ends.0, ends.1));
+        assert!(has(&app, "pub items: Vec<String>"));
+
+        // A type cannot hold itself, but it can hold a list of itself.
+        let parts = row(&app, item, "parts").id;
+        let own = FieldType::from(item.type_id().unwrap());
+        send(&mut app, Page::Edit(Edit::SetType(item, parts, own)));
+        assert!(has(&app, "pub parts: Vec<Item>"));
+
+        // What is in use stays.
+        send(&mut app, Page::Delete(vec![order]));
+        assert!(has(&app, "pub struct Order "));
+
+        // State cannot take a name a widget already has.
+        let filter = row(&app, view, "filter").id;
+        send(&mut app, Page::Edit(Edit::RenameRow(view, filter, "checkbox_checked".to_string())));
+        assert_eq!(row(&app, view, "filter").id, filter);
+        send(&mut app, Page::Edit(Edit::RenameRow(view, filter, "shown".to_string())));
+        assert!(app.generated_files["main.rs"].contains("pub shown: Status"));
+        send(&mut app, Page::Edit(Edit::RemoveRow(view, filter)));
+        assert!(!app.generated_files["main.rs"].contains("shown"));
+
+        // Moving, adding and taking out.
+        let paid = row(&app, status, "Paid").id;
+        send(&mut app, Page::Edit(Edit::MoveRow(status, paid, false)));
+        let rows = &app.schema_page.tables().iter().find(|t| t.id == status).unwrap().rows;
+        assert_eq!(rows[0].name, "Paid");
+        let RowId::Variant(variant) = paid else { unreachable!() };
+        send(&mut app, Page::Edit(Edit::AddVariantField(status.type_id().unwrap().uuid(), variant)));
+        assert_eq!(row(&app, status, "field").type_label, "Text");
+        send(&mut app, Page::Edit(Edit::AddStruct));
+        send(&mut app, Page::Edit(Edit::AddStruct));
+        assert!(has(&app, "pub struct NewStruct2 "));
+        let made = struct_id(&app, "NewStruct2");
+        send(&mut app, Page::Delete(vec![made]));
+        assert!(!has(&app, "NewStruct2"));
+
+        // Delete means the table here, not the widget last looked at.
+        let root = app.views[&app.selected_view_id].hierarchy.root().children[0].id;
+        app.focused_row = Some(root);
+        app.selected_view = navigation_bar::ViewSelection::Schema;
+        let _ = app.update(Message::DeleteFocusedRow);
+        assert_eq!(app.views[&app.selected_view_id].hierarchy.root().children[0].id, root);
     }
 
     #[test]

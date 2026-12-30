@@ -1,8 +1,8 @@
 use iced::Widget as _;
-use crate::EnumEditorView;
 use crate::data_structures::types::types::AppView;
-use crate::enum_builder::{FieldType, TypeSystem};
+use crate::enum_builder::TypeSystem;
 use crate::icon;
+use crate::views::schema_page;
 use crate::widget_tree;
 use iced::{
     Alignment, Element, Length, Task, padding,
@@ -22,12 +22,8 @@ pub enum Message {
     RenameView(Uuid, String),
     ToggleExplain(Uuid),
     TreeMessage(widget_tree::Message),
-    // Custom state field management
-    AddCustomStateField(Uuid),
-    RemoveCustomStateField(Uuid, Uuid),
-    SetCustomFieldName(Uuid, Uuid, String),
-    SetCustomFieldType(Uuid, Uuid, FieldType),
-    SetCustomFieldDefault(Uuid, Uuid, String),
+    /// Handled by the app: a change to the view's state.
+    Schema(schema_page::Message),
 }
 
 fn ensure_single_main_view(views: &mut BTreeMap<Uuid, AppView>) {
@@ -57,7 +53,6 @@ pub fn update<'a>(
     views: &'a mut BTreeMap<Uuid, AppView>,
     selected_view_id: &'a mut Uuid,
     type_system: &'a mut TypeSystem,
-    type_editor: &'a mut EnumEditorView,
     message: Message,
 ) -> Task<Message> {
     match message {
@@ -107,7 +102,7 @@ pub fn update<'a>(
                 .get_mut(selected_view_id)
                 .expect("Selected view must exist");
 
-            return widget_tree::update(msg, &mut view.hierarchy, type_system, type_editor)
+            return widget_tree::update(msg, &mut view.hierarchy, type_system)
                 .map(|m| Message::TreeMessage(m));
         }
         Message::ToggleExplain(id) => {
@@ -115,48 +110,7 @@ pub fn update<'a>(
                 view.show_widget_bounds = !view.show_widget_bounds;
             }
         }
-        Message::AddCustomStateField(view_id) => {
-            use crate::action_system::custom_state::CustomStateField;
-            if let Some(view) = views.get_mut(&view_id) {
-                let idx = view.custom_state.len() + 1;
-                view.custom_state
-                    .push(CustomStateField::new(format!("field_{}", idx)));
-            }
-        }
-        Message::RemoveCustomStateField(view_id, field_id) => {
-            if let Some(view) = views.get_mut(&view_id) {
-                view.custom_state.retain(|f| f.id != field_id);
-            }
-        }
-        Message::SetCustomFieldName(view_id, field_id, name) => {
-            if let Some(view) = views.get_mut(&view_id) {
-                if let Some(f) = view.custom_state.iter_mut().find(|f| f.id == field_id) {
-                    f.display_name = name.replace('_', " ");
-                    f.name = name;
-                }
-            }
-        }
-        Message::SetCustomFieldType(view_id, field_id, field_type) => {
-            if let Some(view) = views.get_mut(&view_id) {
-                if let Some(f) = view.custom_state.iter_mut().find(|f| f.id == field_id) {
-                    f.default_expr.clear();
-                    f.field_type = field_type;
-                }
-            }
-        }
-        Message::SetCustomFieldDefault(view_id, field_id, expr) => {
-            if let Some(view) = views.get_mut(&view_id) {
-                if let Some(f) = view.custom_state.iter_mut().find(|f| f.id == field_id) {
-                    // Only worth keeping when it says something the type does
-                    // not say already.
-                    f.default_expr = if expr == f.field_type.default_value(type_system) {
-                        String::new()
-                    } else {
-                        expr
-                    };
-                }
-            }
-        }
+        Message::Schema(_) => {}
     }
     Task::none()
 }
@@ -164,6 +118,7 @@ pub fn update<'a>(
 pub fn view<'a>(
     views: &'a BTreeMap<Uuid, AppView>,
     type_system: &'a TypeSystem,
+    schema: &'a schema_page::State,
     picker: &'a crate::views::widget_picker::PickerState,
     hovered: Option<crate::data_structures::types::types::WidgetId>,
 ) -> Element<'a, Message> {
@@ -194,6 +149,7 @@ pub fn view<'a>(
             .action_icon(crate::views::settings_views::view_settings::view(
                 &view.1,
                 type_system,
+                schema,
                 views.len() > 1 && !view.1.is_main,
             ))
             .boxed()
@@ -266,13 +222,11 @@ mod tests {
 
         let mut selected_view_id = secondary_id;
         let mut type_system = TypeSystem::new();
-        let mut type_editor = EnumEditorView::new();
 
         let _ = update(
             &mut views,
             &mut selected_view_id,
             &mut type_system,
-            &mut type_editor,
             Message::RemoveView(main_id),
         );
 
@@ -303,13 +257,11 @@ mod tests {
 
         let mut selected_view_id = secondary_id;
         let mut type_system = TypeSystem::new();
-        let mut type_editor = EnumEditorView::new();
 
         let _ = update(
             &mut views,
             &mut selected_view_id,
             &mut type_system,
-            &mut type_editor,
             Message::RemoveView(secondary_id),
         );
 

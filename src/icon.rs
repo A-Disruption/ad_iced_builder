@@ -53,6 +53,8 @@ chrome_icons! {
     blocks => "blocks",
     /// A tree row that is open.
     chevron_down => "chevron-down",
+    /// Up one place.
+    chevron_up => "chevron-up",
     /// A tree row that is closed.
     chevron_right => "chevron-right",
     /// The generated-code view.

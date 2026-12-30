@@ -4,15 +4,18 @@
 use std::collections::BTreeMap;
 
 use iced::Widget as _;
-use iced::widget::{button, column, container, responsive, row, rule, space, text, text_input};
+use iced::widget::{
+    button, column, container, pick_list, responsive, row, rule, space, stack, text, text_input,
+    tooltip,
+};
 use iced::{Alignment, Color, Element, Fill, Length, Point, Size, Theme, Vector};
 use iced_nodegraph::prelude::*;
 use uuid::Uuid;
 
 use crate::data_structures::types::types::{AppView, WidgetId};
-use crate::enum_builder::TypeSystem;
+use crate::enum_builder::{FieldType, TypeChoice, TypeSystem};
 use crate::icon;
-use crate::schema::{self, Layout, Row, RowId, Table, TableId, WidgetState};
+use crate::schema::{self, Edit, Layout, Place, Row, RowId, Table, TableId, WidgetState};
 
 const WIDTH: f32 = 300.0;
 const HEADER: f32 = 34.0;
@@ -31,7 +34,18 @@ impl Ids for SchemaIds {
     type PinId = Option<RowId>;
     type EdgeId = (TableId, RowId);
     type AnchorId = usize;
-    type Payload = ();
+    type Payload = Pin;
+}
+
+/// What a pin is there for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pin {
+    /// A struct or enum, for lines to arrive at.
+    Type,
+    /// A field that holds one of those.
+    Linked,
+    /// A field that holds something plain.
+    Plain,
 }
 
 #[derive(Debug, Default)]
@@ -41,6 +55,11 @@ pub struct State {
     at: Vec<Point>,
     selected: Vec<TableId>,
     search: String,
+    /// What is typed somewhere but refused, so the project still says
+    /// something else.
+    draft: Option<(Place, String)>,
+    /// Why the last edit was refused, and where.
+    problem: Option<(Place, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +72,12 @@ pub enum Message {
     Search(String),
     /// Goes to the first table the search finds.
     Go,
+    /// Handled by the app, which owns what is changed.
+    Edit(Edit),
+    Connect(PinRef<SchemaIds>, PinRef<SchemaIds>),
+    Disconnect(PinRef<SchemaIds>, PinRef<SchemaIds>),
+    Cut(Vec<(TableId, RowId)>),
+    Delete(Vec<TableId>),
     /// Handled by the app: shows the widget a piece of state comes from.
     OpenWidget(Uuid, WidgetId),
 }
@@ -82,6 +107,101 @@ impl State {
             }
         }
         self.at = at.into_iter().map(Point::from).collect();
+    }
+
+    pub fn tables(&self) -> &[Table] {
+        &self.tables
+    }
+
+    /// The change a message asks for, if it is one.
+    pub fn edit_in(&self, message: &Message) -> Option<Edit> {
+        let retype = |table: TableId, row: RowId, base: FieldType| {
+            let rows = &self.tables.iter().find(|t| t.id == table)?.rows;
+            let field_type = rows.iter().find(|r| r.id == row)?.field_type.as_ref()?;
+            Some(Edit::SetType(table, row, field_type.with_base(&base)))
+        };
+
+        match message {
+            Message::Edit(edit) => Some(edit.clone()),
+            Message::Connect(a, b) => {
+                let (from, to) = if a.pin_id.is_some() { (a, b) } else { (b, a) };
+                retype(from.node_id, from.pin_id?, to.node_id.type_id()?.into())
+            }
+            // A field whose line is pulled off holds plain text.
+            Message::Disconnect(a, b) => {
+                let from = if a.pin_id.is_some() { a } else { b };
+                retype(from.node_id, from.pin_id?, FieldType::String)
+            }
+            Message::Cut(lines) => {
+                let (table, row) = *lines.first()?;
+                retype(table, row, FieldType::String)
+            }
+            Message::Delete(ids) => match ids[..] {
+                [id] if id.type_id().is_some() => Some(Edit::RemoveTable(id)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Keeps tables where they are, so that an edit does not rearrange them.
+    pub fn hold(&self, layout: &mut Layout) {
+        for (table, at) in self.tables.iter().zip(&self.at) {
+            layout.place(table.id, (*at).into());
+        }
+    }
+
+    /// Shows how an edit went. Call after [`refresh`](Self::refresh).
+    pub fn edited(
+        &mut self,
+        edit: &Edit,
+        result: Result<Option<TableId>, String>,
+        layout: &mut Layout,
+    ) {
+        self.settle();
+        match result {
+            Ok(Some(made)) => {
+                self.selected = vec![made];
+                if layout.camera.is_some() {
+                    self.go_to(made, layout);
+                }
+            }
+            Ok(None) => {}
+            Err(problem) => {
+                if let Some(place) = edit.place() {
+                    self.draft = edit.typed().map(|typed| (place, typed.to_string()));
+                    self.problem = Some((place, problem));
+                    // A line can be dropped without its table being selected,
+                    // and the panel is where the reason is.
+                    self.selected = vec![place.0];
+                }
+            }
+        }
+    }
+
+    /// Forgets what was refused.
+    pub fn settle(&mut self) {
+        self.draft = None;
+        self.problem = None;
+    }
+
+    fn go_to(&mut self, id: TableId, layout: &mut Layout) {
+        if let Some(index) = self.tables.iter().position(|table| table.id == id) {
+            let at = self.at[index];
+            layout.camera = Some(([80.0 - at.x, 80.0 - at.y], 1.0));
+            self.selected = vec![id];
+        }
+    }
+
+    /// What is typed at a place, while the project does not take it.
+    fn typed(&self, at: Place) -> Option<&str> {
+        let (place, typed) = self.draft.as_ref()?;
+        (*place == at).then_some(typed)
+    }
+
+    fn problem(&self, at: Place) -> Option<&str> {
+        let (place, problem) = self.problem.as_ref()?;
+        (*place == at).then_some(problem)
     }
 
     #[cfg(test)]
@@ -137,13 +257,17 @@ pub fn update(state: &mut State, layout: &mut Layout, message: Message) -> bool 
             let found = (state.tables.iter().position(named))
                 .or_else(|| state.tables.iter().position(|table| state.finds(table)));
             if let Some(found) = found {
-                let at = state.at[found];
-                layout.camera = Some(([80.0 - at.x, 80.0 - at.y], 1.0));
-                state.selected = vec![state.tables[found].id];
+                state.go_to(state.tables[found].id, layout);
             }
             false
         }
-        Message::OpenWidget(..) => false,
+        // Changes and jumps to a widget are the app's to make.
+        Message::Edit(_)
+        | Message::Connect(..)
+        | Message::Disconnect(..)
+        | Message::Cut(_)
+        | Message::Delete(_)
+        | Message::OpenWidget(..) => false,
     }
 }
 
@@ -191,7 +315,11 @@ fn fit(state: &State, view: Size) -> (Point, f32) {
     )
 }
 
-pub fn view<'a>(state: &'a State, layout: &Layout) -> Element<'a, Message> {
+pub fn view<'a>(
+    state: &'a State,
+    types: &'a TypeSystem,
+    layout: &Layout,
+) -> Element<'a, Message> {
     let bar = container(
         row![
             text_input("Find a table, field or type", &state.search)
@@ -199,12 +327,18 @@ pub fn view<'a>(state: &'a State, layout: &Layout) -> Element<'a, Message> {
                 .on_submit(Message::Go)
                 .size(13)
                 .width(260),
+            button(text("New struct").size(13))
+                .style(button::secondary)
+                .on_press(Message::Edit(Edit::AddStruct)),
+            button(text("New enum").size(13))
+                .style(button::secondary)
+                .on_press(Message::Edit(Edit::AddEnum)),
             space::horizontal(),
             button(text("Show all").size(13))
                 .style(button::text)
                 .on_press(Message::ShowAll),
             button(text("Arrange").size(13))
-                .style(button::secondary)
+                .style(button::text)
                 .on_press(Message::Arrange),
         ]
         .spacing(8)
@@ -213,7 +347,23 @@ pub fn view<'a>(state: &'a State, layout: &Layout) -> Element<'a, Message> {
     .padding(8);
 
     let camera = layout.camera;
-    column![bar, responsive(move |size| canvas(state, camera, size))].boxed()
+    let canvas = responsive(move |size| canvas(state, camera, size));
+
+    // Over the canvas rather than beside it, so that selecting a table does
+    // not move what is under the cursor.
+    let panel = match state.selected[..] {
+        [id] => state.tables.iter().find(|table| table.id == id),
+        _ => None,
+    }
+    .map(|table| {
+        container(panel(state, types, table))
+            .padding(10)
+            .align_right(Fill)
+            .height(Fill)
+            .boxed()
+    });
+
+    column![bar, stack![canvas].extend(panel)].boxed()
 }
 
 fn canvas<'a>(
@@ -228,7 +378,12 @@ fn canvas<'a>(
 
     let mut graph = NodeGraph::<'a, SchemaIds, Message>::new()
         .camera(camera, zoom)
-        .can_connect(|_, _| false)
+        // From a field to a type, whichever end was picked up.
+        .can_connect(|a, b| (*a.info() == Pin::Type) != (*b.info() == Pin::Type))
+        .on_connect(Message::Connect)
+        .on_disconnect(Message::Disconnect)
+        .on_edge_delete(Message::Cut)
+        .on_delete(Message::Delete)
         .on_move(Message::Moved)
         .on_select(Message::Selected)
         .on_camera(Message::Camera);
@@ -237,13 +392,29 @@ fn canvas<'a>(
     for (table, at) in state.tables.iter().zip(&state.at) {
         let faded = searching && !state.finds(table);
         graph = graph.push_node(
-            node(table.id, *at, self::table(table, &state.search))
+            node(table.id, *at, self::table(state, table))
                 .selected(state.selected.contains(&table.id))
                 .style(move |theme, status| {
                     let style = default_node_style(theme, status);
                     NodeStyle {
                         opacity: if faded { 0.35 } else { 1.0 },
                         ..style
+                    }
+                })
+                .pin_style(|theme, pin, _, status| {
+                    let style = default_pin_style(theme, status);
+                    if *pin.info() == Pin::Plain {
+                        // There to pull a line from, without looking like one
+                        // is missing.
+                        let color = theme.palette().background.strongest.color;
+                        PinStyle {
+                            color: color.into(),
+                            radius: 2.5,
+                            cutout_radius: 0.0,
+                            ..style
+                        }
+                    } else {
+                        style
                     }
                 }),
         );
@@ -283,17 +454,21 @@ fn canvas<'a>(
     graph.boxed()
 }
 
-fn table<'a>(table: &'a Table, search: &str) -> Element<'a, Message> {
+fn table<'a>(state: &'a State, table: &'a Table) -> Element<'a, Message> {
     let (glyph, kind) = match table.id {
         TableId::State(_) => (icon::database(), "state"),
         TableId::Struct(_) => (icon::table_2(), "struct"),
         TableId::Enum(_) => (icon::list(), "enum"),
     };
 
-    let header = row![
-        node_pin(PinSide::Left, None::<RowId>, space().width(1).height(1))
+    let pin = table.id.type_id().map(|_| {
+        node_pin(PinSide::Left, None::<RowId>, space().width(1).height(HEADER))
             .direction(PinDirection::Input)
-            .disable_interactions(),
+            .info(Pin::Type)
+            .boxed()
+    });
+
+    let header = row![
         glyph.size(14),
         text(&table.name).size(14).font(iced::Font {
             weight: iced::font::Weight::Semibold,
@@ -302,12 +477,13 @@ fn table<'a>(table: &'a Table, search: &str) -> Element<'a, Message> {
         space::horizontal(),
         text(kind).size(11).style(text::secondary),
     ]
+    .extend(pin)
     .spacing(8)
     .align_y(Alignment::Center);
 
     let id = table.id;
     let header = container(header)
-        .padding([0, 10])
+        .padding(iced::Padding::from([0, 10]).left(16))
         .center_y(HEADER)
         .width(Fill)
         .style(move |theme: &Theme| {
@@ -325,7 +501,7 @@ fn table<'a>(table: &'a Table, search: &str) -> Element<'a, Message> {
         });
 
     let divided = divided_at(table);
-    let search = search.trim().to_lowercase();
+    let search = state.search.trim().to_lowercase();
     let mut rows: Vec<Element<'a, Message>> = Vec::new();
     for (index, row) in table.rows.iter().enumerate() {
         if divided == Some(index) {
@@ -339,7 +515,8 @@ fn table<'a>(table: &'a Table, search: &str) -> Element<'a, Message> {
         let found = !search.is_empty()
             && (row.name.to_lowercase().contains(&search)
                 || row.type_label.to_lowercase().contains(&search));
-        rows.push(field(table.id, row, found));
+        let problem = row.problem.is_some() || state.problem((table.id, Some(row.id))).is_some();
+        rows.push(field(table.id, row, found, problem));
     }
     if table.rows.is_empty() {
         rows.push(
@@ -355,7 +532,7 @@ fn table<'a>(table: &'a Table, search: &str) -> Element<'a, Message> {
         .boxed()
 }
 
-fn field<'a>(table: TableId, row: &'a Row, found: bool) -> Element<'a, Message> {
+fn field<'a>(table: TableId, row: &'a Row, found: bool, problem: bool) -> Element<'a, Message> {
     let made = matches!(row.id, RowId::Widget(..));
     // What a variant carries sits under it.
     let inset = match row.id {
@@ -390,7 +567,11 @@ fn field<'a>(table: TableId, row: &'a Row, found: bool) -> Element<'a, Message> 
         .center_y(ROW)
         .width(Fill)
         .style(move |theme: &Theme| container::Style {
-            background: found.then(|| theme.palette().warning.base.color.scale_alpha(0.25).into()),
+            background: if problem {
+                Some(theme.palette().danger.base.color.scale_alpha(0.35).into())
+            } else {
+                found.then(|| theme.palette().warning.base.color.scale_alpha(0.25).into())
+            },
             ..container::Style::default()
         });
 
@@ -402,14 +583,266 @@ fn field<'a>(table: TableId, row: &'a Row, found: bool) -> Element<'a, Message> 
             .boxed();
     }
 
-    if row.target().is_some() {
+    if row.field_type.is_some() {
+        let pin = match row.target() {
+            Some(_) => Pin::Linked,
+            None => Pin::Plain,
+        };
         return node_pin(PinSide::Right, Some(row.id), line)
             .direction(PinDirection::Output)
-            .disable_interactions()
+            .info(pin)
             .boxed();
     }
 
     line.boxed()
+}
+
+/// Everything about one table, to change: the panel beside the canvas, and the
+/// state part of a view's settings.
+pub fn table_editor<'a>(
+    state: &'a State,
+    types: &'a TypeSystem,
+    id: TableId,
+) -> Element<'a, Message> {
+    let Some(table) = state.tables.iter().find(|table| table.id == id) else {
+        return space().boxed();
+    };
+
+    let (own, made): (Vec<&Row>, Vec<&Row>) = table
+        .rows
+        .iter()
+        .partition(|row| !matches!(row.id, RowId::Widget(..)));
+
+    let mut content = column![].spacing(10);
+    for row in own {
+        content = content.push(row_editor(state, types, table, row));
+    }
+
+    let add = match id {
+        TableId::Enum(_) => "Add variant",
+        _ => "Add field",
+    };
+    content = content.push(
+        button(
+            iced::widget::row![icon::plus().size(12), text(add).size(12)]
+                .spacing(6)
+                .align_y(Alignment::Center),
+        )
+        .style(button::secondary)
+        .on_press(Message::Edit(Edit::AddRow(id)))
+        .boxed(),
+    );
+
+    if let (TableId::State(view), false) = (id, made.is_empty()) {
+        let rows = made.into_iter().filter_map(|row| {
+            let RowId::Widget(widget, _) = row.id else {
+                return None;
+            };
+            let line = iced::widget::row![
+                text(&row.name).size(12).width(Fill),
+                text(short(&row.type_label))
+                    .size(11)
+                    .font(iced::Font::MONOSPACE)
+                    .style(text::secondary),
+            ]
+            .spacing(8);
+            Some(
+                button(line)
+                    .padding([2, 4])
+                    .style(button::text)
+                    .on_press(Message::OpenWidget(view, widget))
+                    .boxed(),
+            )
+        });
+        content = content
+            .push(rule::horizontal(1).boxed())
+            .push(text("From widgets").size(12).style(text::secondary).boxed())
+            .push(column(rows).boxed());
+    }
+
+    content.boxed()
+}
+
+fn row_editor<'a>(
+    state: &'a State,
+    types: &'a TypeSystem,
+    table: &'a Table,
+    row: &'a Row,
+) -> Element<'a, Message> {
+    let (table_id, id) = (table.id, row.id);
+    let place = (table_id, Some(id));
+
+    let small = |glyph: text::Text<'a>, edit: Edit| {
+        button(glyph.size(12).style(text::secondary))
+            .padding(3)
+            .style(button::text)
+            .on_press(Message::Edit(edit))
+    };
+
+    let mut name = iced::widget::row![
+        text_input("name", state.typed(place).unwrap_or(&row.name))
+            .on_input(move |name| Message::Edit(Edit::RenameRow(table_id, id, name)))
+            .size(12)
+            .padding(4)
+            .width(Fill),
+    ]
+    .spacing(2)
+    .align_y(Alignment::Center);
+
+    if let (TableId::Enum(of), RowId::Variant(variant)) = (table_id, id) {
+        name = name.push(
+            tooltip(
+                small(icon::plus(), Edit::AddVariantField(of, variant)),
+                container(text("Give it a field").size(12))
+                    .padding(6)
+                    .style(container::rounded_box),
+            )
+            .position(tooltip::Position::Bottom)
+            .boxed(),
+        );
+    }
+    name = name
+        .push(small(icon::chevron_up(), Edit::MoveRow(table_id, id, false)).boxed())
+        .push(small(icon::chevron_down(), Edit::MoveRow(table_id, id, true)).boxed())
+        .push(small(icon::trash_2(), Edit::RemoveRow(table_id, id)).boxed());
+
+    let mut content = column![name].spacing(4);
+
+    if let Some(field_type) = &row.field_type {
+        let base = field_type.base().clone();
+        let selected = TypeChoice::new(base.clone(), types);
+        let options = TypeChoice::all(types, &base);
+        let many = Many::of(field_type);
+        let current = field_type.clone();
+
+        let mut line = iced::widget::row![
+            pick_list(Some(selected), options, ToString::to_string)
+                .on_select(move |choice: TypeChoice| {
+                    let field_type = current.with_base(&choice.field_type);
+                    Message::Edit(Edit::SetType(table_id, id, field_type))
+                })
+                .text_size(12)
+                .padding(4)
+                .width(Fill),
+            pick_list(Some(many), Many::ALL, ToString::to_string)
+                .on_select(move |many: Many| {
+                    Message::Edit(Edit::SetType(table_id, id, many.of_base(base.clone())))
+                })
+                .text_size(12)
+                .padding(4)
+                .width(112),
+        ]
+        .spacing(4);
+
+        if let Some(initial) = &row.initial {
+            line = line.push(
+                text_input(&initial.of_type, &initial.own)
+                    .on_input(move |value| Message::Edit(Edit::SetInitial(table_id, id, value)))
+                    .size(12)
+                    .padding(4)
+                    .width(110)
+                    .boxed(),
+            );
+        }
+        content = content.push(line.boxed());
+    }
+
+    if let Some(problem) = state.problem(place).or(row.problem.as_deref()) {
+        content = content.push(text(problem).size(12).style(text::danger).boxed());
+    }
+
+    let inset = match id {
+        RowId::VariantField(..) => 20.0,
+        _ => 0.0,
+    };
+    container(content)
+        .padding(iced::Padding::ZERO.left(inset))
+        .boxed()
+}
+
+/// The panel over the right of the canvas, for the one table that is selected.
+fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Element<'a, Message> {
+    let id = table.id;
+    let place = (id, None);
+
+    let title: Element<'a, Message> = match id {
+        TableId::State(_) => text(&table.name).size(15).width(Fill).boxed(),
+        _ => text_input("Name", state.typed(place).unwrap_or(&table.name))
+            .on_input(move |name| Message::Edit(Edit::RenameTable(id, name)))
+            .size(14)
+            .padding(5)
+            .boxed(),
+    };
+    let mut head = iced::widget::row![title].spacing(6).align_y(Alignment::Center);
+    if id.type_id().is_some() {
+        head = head.push(
+            button(icon::trash_2().size(14))
+                .padding(5)
+                .style(button::text)
+                .on_press(Message::Edit(Edit::RemoveTable(id)))
+                .boxed(),
+        );
+    }
+
+    let mut content = column![head].spacing(10);
+    if let Some(problem) = state.problem(place) {
+        content = content.push(text(problem).size(12).style(text::danger).boxed());
+    }
+    content = content
+        .push(rule::horizontal(1).boxed())
+        .push(crate::controls::scroll_y(table_editor(state, types, id)).boxed());
+
+    iced::widget::opaque(
+        container(content)
+            .padding(12)
+            .width(360)
+            .style(container::bordered_box),
+    )
+    .boxed()
+}
+
+/// How many values a field holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Many {
+    One,
+    Maybe,
+    List,
+    MaybeList,
+    /// Wrapped some other way, which only an older project could have.
+    Other,
+}
+
+impl Many {
+    const ALL: [Self; 4] = [Self::One, Self::Maybe, Self::List, Self::MaybeList];
+
+    fn of(field_type: &FieldType) -> Self {
+        let base = field_type.base().clone();
+        Self::ALL
+            .into_iter()
+            .find(|many| many.of_base(base.clone()) == *field_type)
+            .unwrap_or(Self::Other)
+    }
+
+    fn of_base(self, base: FieldType) -> FieldType {
+        match self {
+            Self::One | Self::Other => base,
+            Self::Maybe => FieldType::Option(Box::new(base)),
+            Self::List => FieldType::Vec(Box::new(base)),
+            Self::MaybeList => FieldType::Option(Box::new(Self::List.of_base(base))),
+        }
+    }
+}
+
+impl std::fmt::Display for Many {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::One => "One",
+            Self::Maybe => "Optional",
+            Self::List => "List",
+            Self::MaybeList => "Optional list",
+            Self::Other => "Other",
+        })
+    }
 }
 
 /// Rust for a type without the modules it is in.

@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use uuid::Uuid;
 
+use crate::action_system::CustomStateField;
 use crate::action_system::flow::{self, AppFlow};
 use crate::action_system::node_kinds::ActionValue;
 use crate::data_structures::types::types::{AppView, Widget, WidgetId};
-use crate::enum_builder::{FieldDef, FieldType, TypeId, TypeSystem};
+use crate::enum_builder::{self, FieldDef, FieldOwner, FieldType, TypeId, TypeSystem};
 
 /// Everything that would be left pointing at nothing if this type went away.
 pub fn uses(
@@ -369,6 +370,19 @@ pub struct Row {
     pub type_label: String,
     /// `None` for a variant, and for state that is not the user's to change.
     pub field_type: Option<FieldType>,
+    /// What the user's own state starts as.
+    pub initial: Option<Initial>,
+    /// Why the project cannot be built with this in it.
+    pub problem: Option<String>,
+}
+
+/// Rust for the value a piece of state starts with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Initial {
+    /// What its type starts as.
+    pub of_type: String,
+    /// What the user wants instead, or nothing.
+    pub own: String,
 }
 
 impl Row {
@@ -400,6 +414,11 @@ pub fn tables(
         name: name.to_string(),
         type_label: field_type.label(types),
         field_type: Some(field_type.clone()),
+        initial: None,
+        problem: match field_type.base() {
+            FieldType::Missing(name) => Some(format!("There is no type called '{name}'")),
+            _ => None,
+        },
     };
 
     let mut ordered: Vec<&AppView> = views.values().collect();
@@ -409,7 +428,13 @@ pub fn tables(
         let own = view
             .custom_state
             .iter()
-            .map(|field| row(RowId::Field(field.id), &field.name, &field.field_type));
+            .map(|field| Row {
+                initial: Some(Initial {
+                    of_type: field.field_type.default_value(types),
+                    own: field.default_expr.clone(),
+                }),
+                ..row(RowId::Field(field.id), &field.name, &field.field_type)
+            });
 
         let mut counts = BTreeMap::new();
         let made = widget_state.get(&view.id).into_iter().flatten().map(|(widget, name, ty)| {
@@ -420,13 +445,27 @@ pub fn tables(
                 name: name.clone(),
                 type_label: ty.clone(),
                 field_type: None,
+                initial: None,
+                problem: None,
             }
         });
+
+        let mut rows: Vec<Row> = own.chain(made).collect();
+        let problems: Vec<Option<String>> = rows
+            .iter()
+            .map(|row| {
+                row.field_type.as_ref()?;
+                check_state_name(&row.name, Some(row.id), &rows).err()
+            })
+            .collect();
+        for (row, problem) in rows.iter_mut().zip(problems) {
+            row.problem = row.problem.take().or(problem);
+        }
 
         Table {
             id: TableId::State(view.id),
             name: view.name.clone(),
-            rows: own.chain(made).collect(),
+            rows,
         }
     });
 
@@ -452,6 +491,8 @@ pub fn tables(
                     name: variant.name.clone(),
                     type_label: String::new(),
                     field_type: None,
+                    initial: None,
+                    problem: None,
                 };
                 let fields = variant.fields.iter().map(|field| {
                     row(
@@ -619,6 +660,286 @@ fn push_right(from: usize, targets: &[Vec<usize>], layer: &mut [usize], path: &m
         }
     }
     path.pop();
+}
+
+// ─── Edits ───────────────────────────────────────────────────────────────────
+
+/// A table, or a row in one.
+pub type Place = (TableId, Option<RowId>);
+
+/// A change to the project's data, from the schema page or a view's settings.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edit {
+    AddStruct,
+    AddEnum,
+    RemoveTable(TableId),
+    RenameTable(TableId, String),
+    /// A field, or a variant when the table is an enum.
+    AddRow(TableId),
+    /// Something for a variant to carry: the enum, then the variant.
+    AddVariantField(Uuid, Uuid),
+    RenameRow(TableId, RowId, String),
+    SetType(TableId, RowId, FieldType),
+    /// Rust for what a view's own state starts as.
+    SetInitial(TableId, RowId, String),
+    /// One place down, or else up.
+    MoveRow(TableId, RowId, bool),
+    RemoveRow(TableId, RowId),
+}
+
+impl Edit {
+    /// What the edit is about, which is where a refusal shows up.
+    pub fn place(&self) -> Option<Place> {
+        match self {
+            Self::AddStruct | Self::AddEnum => None,
+            Self::RemoveTable(table) | Self::RenameTable(table, _) | Self::AddRow(table) => {
+                Some((*table, None))
+            }
+            Self::AddVariantField(of, variant) => {
+                Some((TableId::Enum(*of), Some(RowId::Variant(*variant))))
+            }
+            Self::RenameRow(table, row, _)
+            | Self::SetType(table, row, _)
+            | Self::SetInitial(table, row, _)
+            | Self::MoveRow(table, row, _)
+            | Self::RemoveRow(table, row) => Some((*table, Some(*row))),
+        }
+    }
+
+    /// What was typed, for an edit that is made a letter at a time.
+    pub fn typed(&self) -> Option<&str> {
+        match self {
+            Self::RenameTable(_, text) | Self::RenameRow(_, _, text) => Some(text),
+            _ => None,
+        }
+    }
+}
+
+const NOT_YOURS: &str = "This comes with a widget, and is changed there";
+
+/// `base`, or `base2` and so on when that is taken.
+fn unused(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    let mut name = base.to_string();
+    let mut count = 1;
+    while taken(&name) {
+        count += 1;
+        name = format!("{base}{count}");
+    }
+    name
+}
+
+/// The fields a row is one of, and its own ID.
+fn owner(table: TableId, row: RowId) -> Option<(FieldOwner, Uuid)> {
+    match (table, row) {
+        (TableId::Struct(id), RowId::Field(field)) => Some((FieldOwner::Struct(id), field)),
+        (TableId::Enum(enum_id), RowId::VariantField(variant_id, field)) => Some((
+            FieldOwner::Variant {
+                enum_id,
+                variant_id,
+            },
+            field,
+        )),
+        _ => None,
+    }
+}
+
+fn shift<T>(items: &mut [T], is: impl Fn(&T) -> bool, down: bool) {
+    let Some(at) = items.iter().position(is) else {
+        return;
+    };
+    let to = if down { at + 1 } else { at.wrapping_sub(1) };
+    if to < items.len() {
+        items.swap(at, to);
+    }
+}
+
+/// Whether a view could have state by this name. `rows` are the ones its table
+/// has now, the widgets' included.
+fn check_state_name(name: &str, own: Option<RowId>, rows: &[Row]) -> Result<(), String> {
+    // What a generated view keeps for itself.
+    const TAKEN: &[&str] = &["frame", "current_view", "title_bar"];
+
+    enum_builder::validate_field_name(name)?;
+    if TAKEN.contains(&name) {
+        return Err(format!("'{name}' is already used by the generated code"));
+    }
+    match rows.iter().find(|row| Some(row.id) != own && row.name == name) {
+        Some(row) if row.field_type.is_none() => {
+            Err(format!("A widget already keeps its state in '{name}'"))
+        }
+        Some(_) => Err(format!("There already is a '{name}'")),
+        None => Ok(()),
+    }
+}
+
+/// Makes a change, or says why not. Returns the table it made, if it made one.
+/// `tables` is the project as it is now.
+pub fn edit(
+    types: &mut TypeSystem,
+    views: &mut BTreeMap<Uuid, AppView>,
+    flows: &[AppFlow],
+    tables: &[Table],
+    edit: Edit,
+) -> Result<Option<TableId>, String> {
+    if let Some((TableId::State(view), row)) = edit.place() {
+        let rows = tables
+            .iter()
+            .find(|table| table.id == TableId::State(view))
+            .map_or(&[][..], |table| &table.rows);
+        let view = views.get_mut(&view).ok_or("That view is gone")?;
+        edit_state(types, view, flows, rows, row, edit)?;
+        return Ok(None);
+    }
+
+    let taken = |types: &TypeSystem, name: &str| {
+        types.get_struct_by_name(name).is_some() || types.get_enum_by_name(name).is_some()
+    };
+
+    match edit {
+        Edit::AddStruct => {
+            let name = unused("NewStruct", |name| taken(types, name));
+            return types.add_struct(name).map(|id| Some(TableId::Struct(id)));
+        }
+        Edit::AddEnum => {
+            let name = unused("NewEnum", |name| taken(types, name));
+            return types
+                .add_enum(name, vec!["First".to_string()])
+                .map(|id| Some(TableId::Enum(id)));
+        }
+        Edit::RemoveTable(table) => {
+            let id = table.type_id().ok_or("A view's state goes with the view")?;
+            let uses = uses(id, types, views, flows);
+            if !uses.is_empty() {
+                return Err(format!("Still used by {}", uses.join(", ")));
+            }
+            types.remove(id);
+        }
+        Edit::RenameTable(table, name) => {
+            let id = table.type_id().ok_or("A view's state goes by the view's name")?;
+            types.rename(id, name)?;
+        }
+        Edit::AddRow(TableId::Enum(id)) => {
+            let variants = types.get_enum(id).map_or(&[][..], |def| &def.variants);
+            let name = unused("Variant", |name| variants.iter().any(|v| v.name == name));
+            types.add_variant(id, name)?;
+        }
+        Edit::AddRow(table) => {
+            let TableId::Struct(id) = table else {
+                return Err(NOT_YOURS.to_string());
+            };
+            add_field(types, FieldOwner::Struct(id))?;
+        }
+        Edit::AddVariantField(enum_id, variant_id) => {
+            add_field(
+                types,
+                FieldOwner::Variant {
+                    enum_id,
+                    variant_id,
+                },
+            )?;
+        }
+        Edit::RenameRow(TableId::Enum(id), RowId::Variant(variant), name) => {
+            types.update_variant(id, variant, name)?;
+        }
+        Edit::RenameRow(table, row, name) => {
+            let (owner, field) = owner(table, row).ok_or(NOT_YOURS)?;
+            types.rename_field(owner, field, name)?;
+        }
+        Edit::SetType(table, row, field_type) => {
+            let (owner, field) = owner(table, row).ok_or(NOT_YOURS)?;
+            types.set_field_type(owner, field, field_type)?;
+        }
+        Edit::MoveRow(TableId::Enum(id), RowId::Variant(variant), down) => {
+            if let Some(def) = types.enums.get_mut(&id) {
+                shift(&mut def.variants, |v| v.id == variant, down);
+            }
+        }
+        Edit::MoveRow(table, row, down) => {
+            let (owner, field) = owner(table, row).ok_or(NOT_YOURS)?;
+            shift(types.fields_mut(owner)?, |f| f.id == field, down);
+        }
+        Edit::RemoveRow(TableId::Enum(id), RowId::Variant(variant)) => {
+            types.remove_variant(id, variant)?;
+        }
+        Edit::RemoveRow(table, row) => {
+            let (owner, field) = owner(table, row).ok_or(NOT_YOURS)?;
+            types.remove_field(owner, field)?;
+        }
+        Edit::SetInitial(..) => return Err("Only state has a value to start with".to_string()),
+    }
+    Ok(None)
+}
+
+fn add_field(types: &mut TypeSystem, owner: FieldOwner) -> Result<Uuid, String> {
+    let fields = types.fields(owner).ok_or("The type is gone")?;
+    let name = unused("field", |name| fields.iter().any(|f| f.name == name));
+    types.add_field(owner, name, FieldType::String)
+}
+
+fn edit_state(
+    types: &TypeSystem,
+    view: &mut AppView,
+    flows: &[AppFlow],
+    rows: &[Row],
+    row: Option<RowId>,
+    edit: Edit,
+) -> Result<(), String> {
+    let id = match row {
+        None => None,
+        Some(RowId::Field(id)) => Some(id),
+        Some(_) => return Err(NOT_YOURS.to_string()),
+    };
+    let field = view
+        .custom_state
+        .iter_mut()
+        .find(|field| Some(field.id) == id)
+        .ok_or("The state is gone");
+
+    match edit {
+        Edit::AddRow(_) => {
+            let name = unused("field", |name| rows.iter().any(|row| row.name == name));
+            view.custom_state.push(CustomStateField::new(name));
+        }
+        Edit::RenameRow(_, _, name) => {
+            check_state_name(&name, row, rows)?;
+            let field = field?;
+            field.display_name = name.replace('_', " ");
+            field.name = name;
+        }
+        Edit::SetType(_, _, field_type) => {
+            let field = field?;
+            if field.field_type != field_type {
+                field.default_expr.clear();
+                field.field_type = field_type;
+            }
+        }
+        Edit::SetInitial(_, _, value) => {
+            let field = field?;
+            // Only worth keeping when it says something the type does not.
+            field.default_expr = if value == field.field_type.default_value(types) {
+                String::new()
+            } else {
+                value
+            };
+        }
+        Edit::MoveRow(_, _, down) => {
+            shift(&mut view.custom_state, |field| Some(field.id) == id, down);
+        }
+        Edit::RemoveRow(..) => {
+            let id = field?.id.to_string();
+            let used = flows.iter().find(|flow| {
+                serde_json::to_string(&flow.graph).is_ok_and(|json| json.contains(&id))
+            });
+            if let Some(flow) = used {
+                return Err(format!("Still used by Flow: {}", flow.name));
+            }
+            view.custom_state.retain(|field| field.id.to_string() != id);
+        }
+        Edit::RemoveTable(_) => return Err("A view's state goes with the view".to_string()),
+        Edit::RenameTable(..) => return Err("A view's state goes by the view's name".to_string()),
+        Edit::AddStruct | Edit::AddEnum | Edit::AddVariantField(..) => {}
+    }
+    Ok(())
 }
 
 #[cfg(test)]

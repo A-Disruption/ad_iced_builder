@@ -15,7 +15,6 @@ use crate::data_structures::widget_hierarchy::WidgetHierarchy;
 use crate::enum_builder::TypeSystem;
 use crate::icon;
 use crate::styles;
-use crate::views::enum_editor::EnumEditorView;
 use crate::views::theme_and_stylefn_builder::CustomThemes;
 use crate::views::add_widgets::get_available_types;
 use crate::views::widget_picker::{self, PickerState};
@@ -71,7 +70,6 @@ pub fn update(
     message: Message,
     hierarchy: &mut WidgetHierarchy,
     type_system: &mut TypeSystem,
-    _enum_editor: &mut EnumEditorView,
 ) -> Task<Message> {
     match message {
         Message::TreeMove(drop_info) => {
@@ -185,9 +183,7 @@ pub fn update(
         Message::SwapKind(id) => {
             hierarchy.swap_kind(id);
         }
-        Message::OpenEnumEditor => {
-            // open the enum editor view
-        }
+        Message::OpenEnumEditor => {} // Handled in main.rs
         Message::IconGridScrolled(..) => {} // Handled in main.rs
         Message::Picker(_) => {}     // Handled in main.rs
         Message::RowEntered(_) => {} // Handled in main.rs

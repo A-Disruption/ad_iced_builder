@@ -52,14 +52,6 @@ pub fn navigation_bar<'a>(
                     button::text
                 })
                 .on_press(Message::ActiveView(ViewSelection::Schema)),
-            button(icon::blocks().center())
-                .width(35)
-                .style(if *selected_view == ViewSelection::EnumBuilder {
-                    styles::button::selected_text
-                } else {
-                    button::text
-                })
-                .on_press(Message::ActiveView(ViewSelection::EnumBuilder)),
             button(icon::swatch_book().center())
                 .width(35)
                 .style(if *selected_view == ViewSelection::Design {
@@ -151,6 +143,5 @@ pub enum ViewSelection {
     ThemeBuilder,
     /// State, structs and enums as tables.
     Schema,
-    EnumBuilder,
     Settings,
 }

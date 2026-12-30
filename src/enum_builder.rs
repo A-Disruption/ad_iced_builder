@@ -16,6 +16,14 @@ pub enum TypeId {
     Struct(Uuid),
 }
 
+impl TypeId {
+    pub fn uuid(self) -> Uuid {
+        match self {
+            Self::Enum(id) | Self::Struct(id) => id,
+        }
+    }
+}
+
 /// The type of one value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum FieldType {
@@ -153,6 +161,15 @@ impl FieldType {
         match self {
             Self::Option(inner) | Self::Vec(inner) => inner.base(),
             _ => self,
+        }
+    }
+
+    /// This type with another one inside the same list or optional.
+    pub fn with_base(&self, base: &Self) -> Self {
+        match self {
+            Self::Option(inner) => Self::Option(Box::new(inner.with_base(base))),
+            Self::Vec(inner) => Self::Vec(Box::new(inner.with_base(base))),
+            _ => base.clone(),
         }
     }
 
