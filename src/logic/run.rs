@@ -518,6 +518,11 @@ impl Run {
         self.failed.iter().chain(&self.database_problem).chain(&self.broken)
     }
 
+    /// Whether nothing of the project works, for what is wrong with it.
+    pub fn is_stuck(&self) -> bool {
+        self.live.is_none() && !self.broken.is_empty()
+    }
+
     /// What is wrong in a flow, node by node.
     pub fn problems_in(&self, flow: Uuid) -> impl Iterator<Item = (u64, &str)> {
         self.problems().filter_map(move |problem| match problem.origin {

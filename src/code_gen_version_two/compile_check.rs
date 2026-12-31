@@ -1050,13 +1050,15 @@ fn own_templates_app() -> Compared {
 
     let (mut views, mut types, mut design) = (BTreeMap::new(), TypeSystem::new(), Design::default());
     let (mut main, mut flows) = (uuid::Uuid::nil(), Vec::new());
-    for from in [books_app(), hours_app(DesignSystem::Iced), books_app()] {
+    // One is named as its file might be.
+    let named = ["Mine", "Mine-2", "Mine"];
+    for (from, name) in [books_app(), hours_app(DesignSystem::Iced), books_app()].into_iter().zip(named) {
         let root = from.views[&from.main].hierarchy.root().id;
         let source =
             From { views: &from.views, types: &from.types, flows: &from.flows, design: &from.design };
         let whole = Whole::take(source, from.main, root, true).unwrap();
         let into = Into { views: &mut views, types: &mut types, design: &mut design, flows: &flows };
-        let more = whole.insert_pages(into, &mut main, "Mine").unwrap();
+        let more = whole.insert_pages(into, &mut main, name).unwrap();
         flows.extend(more);
     }
     let was_main = views.values().find(|view| view.is_main).map(|view| view.id);
@@ -1064,7 +1066,7 @@ fn own_templates_app() -> Compared {
     crate::templates::into_switchers(&app.views, &mut flows, was_main);
     app.flows.extend(flows);
     let presses = [
-        "Mine", "Title<Momo", "Add", "Mine 3", "Title<Dune", "Add", "Mine 2", "Clients", "Name<Ann", "Rate<80.5", "Add",
+        "Mine", "Title<Momo", "Add", "Mine 3", "Title<Dune", "Add", "Mine-2", "Clients", "Name<Ann", "Rate<80.5", "Add",
     ];
     app.presses = presses.map(String::from).to_vec();
     app

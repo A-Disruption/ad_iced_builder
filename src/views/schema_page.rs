@@ -403,6 +403,7 @@ fn canvas<'a>(
     };
 
     let mut graph = NodeGraph::<'a, SchemaIds, Message>::new()
+        .keymap(crate::ui::widget::graph_keys())
         .camera(camera, zoom)
         // From a field to a type, whichever end was picked up.
         .can_connect(|a, b| (*a.info() == Pin::Type) != (*b.info() == Pin::Type))
@@ -477,7 +478,7 @@ fn canvas<'a>(
         }
     }
 
-    graph.boxed()
+    crate::ui::widget::graph_canvas(graph.boxed(), None)
 }
 
 fn table<'a>(state: &'a State, table: &'a Table) -> Element<'a, Message> {

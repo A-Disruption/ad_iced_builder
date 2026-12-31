@@ -720,10 +720,8 @@ fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
         if !snakes.insert(to_snake_case(&entry.key)) {
             troubles.note(entry.line, format!("Another page is called `{}` in the code as well", to_snake_case(&entry.key)));
         }
-        if !entry.key.starts_with(char::is_alphabetic)
-            || !entry.key.chars().all(|c| c.is_alphanumeric() || " _".contains(c))
-        {
-            troubles.note(entry.line, "A page's name begins with a letter, and has only letters, digits and spaces");
+        if !entry.key.contains(char::is_alphanumeric) {
+            troubles.note(entry.line, "A page's name needs a letter or a digit");
         }
         // Both become a struct, but the main page's is called App.
         let names = types.structs.values().map(|def| &def.name);

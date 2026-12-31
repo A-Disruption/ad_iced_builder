@@ -3,6 +3,7 @@ pub mod batch_edit;
 pub mod control_styling;
 pub mod single_edit;
 
+use crate::code_gen_version_two::events::ViewRefInfo;
 use crate::data_structures::properties::messages::*;
 use crate::data_structures::properties::properties::*;
 use crate::data_structures::types::type_implementations::*;
@@ -5640,70 +5641,15 @@ fn collect_condition_fields_rec(
     views: &BTreeMap<Uuid, AppView>,
     out: &mut Vec<(String, String, Vec<String>)>,
 ) {
-    if widget.widget_type == WidgetType::ViewReference {
-        if let Some(ref_id) = widget.properties.referenced_view_id {
-            if !widget.properties.extra_view_ids.is_empty() {
-                if let Some(primary_view) = views.get(&ref_id) {
-                    let field_base = if !widget.properties.widget_name.trim().is_empty() {
-                        cond_snake_case(&widget.properties.widget_name)
-                    } else {
-                        cond_snake_case(&primary_view.name)
-                    };
-                    let sel_field = format!("{}_selection", field_base);
-                    let type_name = format!("{}Selection", cond_pascal_case(&field_base));
-                    let mut variants = vec![format!(
-                        "{}::{}",
-                        type_name,
-                        cond_pascal_case(&cond_snake_case(&primary_view.name))
-                    )];
-                    for eid in &widget.properties.extra_view_ids {
-                        if let Some(ev) = views.get(eid) {
-                            variants.push(format!(
-                                "{}::{}",
-                                type_name,
-                                cond_pascal_case(&cond_snake_case(&ev.name))
-                            ));
-                        }
-                    }
-                    out.push((
-                        format!("{} ({})", sel_field, type_name),
-                        sel_field,
-                        variants,
-                    ));
-                }
-            }
-        }
+    if let Some(switcher) = ViewRefInfo::of(widget, views).filter(ViewRefInfo::is_multi) {
+        let (field, name) = (format!("{}_selection", switcher.field_name), switcher.selection_type());
+        let pages = switcher.held().filter_map(|(page, _)| switcher.selection(page));
+        let pages = pages.map(|page| format!("{name}::{page}")).collect();
+        out.push((format!("{field} ({name})"), field, pages));
     }
     for child in &widget.children {
         collect_condition_fields_rec(child, views, out);
     }
-}
-
-fn cond_snake_case(s: &str) -> String {
-    s.chars()
-        .enumerate()
-        .flat_map(|(i, c)| {
-            if c.is_uppercase() && i > 0 {
-                vec!['_', c.to_lowercase().next().unwrap_or(c)]
-            } else {
-                vec![c.to_lowercase().next().unwrap_or(c)]
-            }
-        })
-        .collect::<String>()
-        .replace(' ', "_")
-}
-
-fn cond_pascal_case(s: &str) -> String {
-    s.split(|c: char| c == '_' || c == ' ')
-        .filter(|p| !p.is_empty())
-        .map(|p| {
-            let mut chars = p.chars();
-            match chars.next() {
-                None => String::new(),
-                Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
-            }
-        })
-        .collect()
 }
 
 fn conditional_style_section<'a>(

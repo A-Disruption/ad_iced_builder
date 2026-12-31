@@ -9,7 +9,7 @@ use crate::logic::flows::{values_mut, values_of};
 use crate::logic::Run;
 use iced::Widget as _;
 use crate::ui;
-use crate::ui::widget::{button, checkbox, column, container, row, rule, scrollable, space, text, text_editor, text_input, right_click};
+use crate::ui::widget::{button, checkbox, column, container, row, rule, scrollable, space, text, text_editor, text_input, graph_canvas, graph_keys};
 use iced::{Alignment, Element, Length, Point, Vector};
 use iced_nodegraph::prelude::*;
 use uuid::Uuid;
@@ -378,6 +378,7 @@ fn bar<'a>(flow: &'a AppFlow) -> Element<'a, Message> {
     container(
         row![
             text_input("Name", &flow.name)
+                .id("flow name")
                 .on_input(Message::Renamed)
                 .width(Length::Fixed(240.0)),
             checkbox(flow.enabled).label("On").on_toggle(Message::Enabled),
@@ -402,6 +403,7 @@ fn canvas<'a>(
     run: &'a Run,
 ) -> Element<'a, Message> {
     let mut graph = NodeGraph::<'a, FlowIds, Message>::new()
+        .keymap(graph_keys())
         .camera(flow.camera, flow.zoom)
         .on_connect(Message::Connected)
         .on_disconnect(Message::Disconnected)
@@ -442,7 +444,7 @@ fn canvas<'a>(
     }
 
     // The canvas keeps the right button to itself, for dragging it around.
-    let canvas = right_click(graph.boxed(), Message::PaletteOpened);
+    let canvas = graph_canvas(graph.boxed(), Some(Message::PaletteOpened));
     let Some(palette) = &editor.palette else {
         return canvas;
     };
@@ -599,6 +601,64 @@ mod tests {
         let dragged = sent(&editor, Point::new(800.0, 650.0));
         assert!(!dragged.iter().any(opens));
         assert!(dragged.iter().any(|message| matches!(message, Message::CameraMoved(..))));
+    }
+
+    /// Ctrl+A and Ctrl+D are a field's while it is typed in, and the
+    /// canvas's when not.
+    #[test]
+    fn shortcuts_typed_in_a_field_leave_the_nodes_alone() {
+        use iced::{Event, keyboard, mouse};
+        use keyboard::key::{Code, Physical};
+
+        crate::command::draw_without_graphics_card();
+        let (mut flows, mut editor) = (Vec::new(), Editor::default());
+        edited(&mut flows, &mut editor, vec![Message::Added]);
+        let rust = NodeKind::Rust("over there".to_string());
+        let at = Message::PaletteOpened(Point::new(350.0, 60.0));
+        edited(&mut flows, &mut editor, vec![at, Message::Picked(rust)]);
+        let node = flows[0].nodes[0].id;
+        // Deletes what is selected afterwards, to see what that is.
+        let selected = |click: Option<Point>, name: bool| -> Vec<u64> {
+            let (choices, run) = (Choices::default(), Run::default());
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                [1200.0, 800.0],
+                view(&flows, &editor, &choices, &run),
+            );
+            if name {
+                ui.click(iced_test::selector::id("flow name")).unwrap();
+            }
+            if let Some(at) = click {
+                ui.point_at(at);
+                let _ = ui.simulate(iced_test::simulator::click());
+            }
+            let _ = ui.simulate([Event::Mouse(mouse::Event::CursorMoved { position: Point::new(700.0, 700.0) })]);
+            let press = |key: keyboard::Key, code, modifiers| {
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    modified_key: key.clone(),
+                    key,
+                    physical_key: Physical::Code(code),
+                    location: keyboard::Location::Standard,
+                    modifiers,
+                    text: None,
+                    repeat: false,
+                })
+            };
+            let _ = ui.simulate([press(keyboard::Key::Character("a".into()), Code::KeyA, keyboard::Modifiers::COMMAND)]);
+            let _ = ui.simulate([press(keyboard::Key::Character("d".into()), Code::KeyD, keyboard::Modifiers::COMMAND)]);
+            ui.into_messages()
+                .find_map(|message| match message {
+                    Message::NodesCloned(ids) => Some(ids),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        };
+        assert!(selected(None, false).contains(&node));
+        assert!(selected(None, true).is_empty());
+        // Down the node, past its title: the code is somewhere there.
+        let down = |y: u16| Point::new(200.0 + 350.0 + 120.0, f32::from(y));
+        let typed: Vec<u16> = (100..260).step_by(8).filter(|y| selected(Some(down(*y)), false).is_empty()).collect();
+        assert!((2..15).contains(&typed.len()), "{typed:?}");
     }
 
     #[test]

@@ -1,32 +1,79 @@
-//! Says where something was right-clicked, also where the right button does
-//! something of its own when it is dragged, as a node graph does.
+//! What a node graph gets wrong by itself: it keeps the right button for
+//! dragging, and takes shortcuts from the text fields in its nodes.
 
 use iced::advanced::widget::{self, Tree, tree};
+use iced::advanced::widget::operation::{Focusable, Operation};
 use iced::advanced::{Layout, Shell, Widget, layout, mouse, overlay, renderer};
+use iced::keyboard::{self, Key, key::Named};
+use iced_nodegraph::{ComboKey, KeyAction, KeyCombo, Keymap};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector};
 
 /// How far the cursor may stray for it to be a click still.
 const STRAY: f32 = 5.0;
 
-pub fn right_click<'a, Message: 'a>(
-    content: impl Into<Element<'a, Message>>,
-    on_click: impl Fn(Point) -> Message + 'a,
-) -> Element<'a, Message> {
-    iced::Widget::boxed(RightClick { content: content.into(), on_click: Box::new(on_click) })
+/// Keys that no keyboard has stand in for the shortcuts that text fields have
+/// too, so that the graph hears of those only from here.
+const SELECT_ALL: Named = Named::F34;
+const CLONE: Named = Named::F35;
+
+/// The shortcuts for a graph in a [`graph_canvas`].
+pub fn graph_keys() -> Keymap {
+    let only = |key| Some(KeyCombo::bare(ComboKey::Named(key)));
+    Keymap { select_all: only(SELECT_ALL), clone_selection: only(CLONE), ..Keymap::default() }
 }
 
-struct RightClick<'a, Message> {
+/// Holds a graph that goes by [`graph_keys`], and says where it was
+/// right-clicked.
+pub fn graph_canvas<'a, Message: 'a>(
+    graph: Element<'a, Message>,
+    on_right_click: Option<fn(Point) -> Message>,
+) -> Element<'a, Message> {
+    iced::Widget::boxed(GraphCanvas { content: graph, on_right_click })
+}
+
+/// Finds out whether something in the graph is being typed in.
+struct Typing(bool);
+
+impl Operation for Typing {
+    fn focusable(&mut self, _: Option<&widget::Id>, _: Rectangle, state: &mut dyn Focusable) {
+        self.0 |= state.is_focused();
+    }
+
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+}
+
+/// What the graph is told of a shortcut that is meant for it.
+fn meant_for_graph(event: &Event) -> Option<Event> {
+    let usual = Keymap::default();
+    let mut event = event.clone();
+    let Event::Keyboard(keyboard::Event::KeyPressed { key, physical_key, modifiers, .. }) = &mut event
+    else {
+        return None;
+    };
+    let stands_in = match usual.key_action(key, *physical_key, *modifiers)? {
+        KeyAction::SelectAll => SELECT_ALL,
+        KeyAction::CloneSelection => CLONE,
+        _ => return None,
+    };
+    *key = Key::Named(stands_in);
+    *modifiers = keyboard::Modifiers::empty();
+    Some(event)
+}
+
+struct GraphCanvas<'a, Message> {
     content: Element<'a, Message>,
-    on_click: Box<dyn Fn(Point) -> Message + 'a>,
+    on_right_click: Option<fn(Point) -> Message>,
 }
 
 /// Where the button went down.
 #[derive(Default)]
 struct State(Option<Point>);
 
-impl<Message> widget::Meta for RightClick<'_, Message> {}
+impl<Message> widget::Meta for GraphCanvas<'_, Message> {}
 
-impl<Message> Widget<Message, Theme, Renderer> for RightClick<'_, Message> {
+impl<Message> Widget<Message, Theme, Renderer> for GraphCanvas<'_, Message> {
     fn size(&self) -> Size<Length> {
         self.content.size()
     }
@@ -93,11 +140,24 @@ impl<Message> Widget<Message, Theme, Renderer> for RightClick<'_, Message> {
                 state.0 = state.0.filter(near);
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Right)) => {
-                if let Some(at) = state.0.take() {
-                    shell.publish((self.on_click)(Point::new(at.x - bounds.x, at.y - bounds.y)));
+                if let Some(at) = state.0.take()
+                    && let Some(on_right_click) = self.on_right_click
+                {
+                    shell.publish(on_right_click(Point::new(at.x - bounds.x, at.y - bounds.y)));
                 }
             }
             _ => {}
+        }
+        // A field outside of the graph may have used it already.
+        if !shell.is_event_captured()
+            && let Some(event) = meant_for_graph(event)
+        {
+            let mut typing = Typing(false);
+            self.content.operate(&mut tree.children[0], layout, viewport, renderer, &mut typing);
+            if !typing.0 {
+                self.content.update(&mut tree.children[0], &event, layout, cursor, renderer, shell, viewport);
+                return;
+            }
         }
         // It has to hear of the release as well, or it would go on dragging.
         self.content.update(&mut tree.children[0], event, layout, cursor, renderer, shell, viewport);

@@ -3995,6 +3995,28 @@ flows:
     do: [ { go to: Home, in: shown } ]
 "#;
 
+    /// A name that is no name in Rust, as a file's often is, does not stop
+    /// the project, and neither does a flow that is only begun.
+    #[test]
+    fn a_page_can_have_any_name() {
+        let menu = MENU.replace("Stand in", "stand-in");
+        let menu = menu.replace("Home", "2nd home!") + r#"
+  New flow:
+    when: "?.on_press"
+    do: [ { set: { "?": "" } } ]
+    loose: [ [ { rust: Sadasd asd } ] ]
+"#;
+        let mut app = opened(&menu);
+        app.refresh_run();
+        assert!(!app.run.is_stuck(), "{:?}", app.run.problems().map(|it| &it.text).collect::<Vec<_>>());
+        app.selected_view_id = app.views.values().find(|view| view.name == "Frame").unwrap().id;
+        assert!(shows_text(&app, "This is home"));
+        press_in_preview(&mut app, "To items");
+        assert!(shows_text(&app, "Put a page here"));
+        press_in_preview(&mut app, "To home");
+        assert!(shows_text(&app, "This is home"));
+    }
+
     /// What a template's placeholder is there for: a menu goes on working
     /// when another page takes the place of one of its pages.
     #[test]

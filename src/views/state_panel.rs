@@ -29,6 +29,7 @@ pub fn view(run: &Run) -> Element<'_, Message> {
     let note = match (problems.len(), run.restarted) {
         (0, true) => "Started over, because the state changed",
         (0, false) => "",
+        _ if run.is_stuck() => "Nothing runs until this is put right",
         (1, _) => "1 problem",
         _ => "Several problems",
     };

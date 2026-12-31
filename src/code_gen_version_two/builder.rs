@@ -406,23 +406,32 @@ pub fn format_alignment(alignment: Alignment) -> String {
 }
 
 pub fn to_pascal_case(s: &str) -> String {
-    s.split('_')
-        .map(|word| {
-            let mut chars = word.chars();
-            match chars.next() {
-                None => String::new(),
-                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-            }
-        })
-        .collect()
+    let name = s.split('_').map(|word| {
+        let mut chars = word.chars();
+        match chars.next() {
+            None => String::new(),
+            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        }
+    });
+    not_a_number(name.collect())
+}
+
+/// A name in Rust does not begin with a digit.
+fn not_a_number(name: String) -> String {
+    match name.starts_with(char::is_numeric) {
+        true => format!("_{name}"),
+        false => name,
+    }
 }
 
 pub fn to_snake_case(s: &str) -> String {
-    s.to_lowercase().replace(' ', "_")
+    not_a_number(handle_whitespace(&s.to_lowercase()))
 }
 
+/// With `_` for whatever a name in Rust cannot have, such as the hyphen in a
+/// page that was named after its file.
 pub fn handle_whitespace(s: &str) -> String {
-    s.replace(' ', "_")
+    s.replace(|c: char| !c.is_alphanumeric() && c != '_', "_")
 }
 
 pub fn sanitize_name(name: &str) -> String {
