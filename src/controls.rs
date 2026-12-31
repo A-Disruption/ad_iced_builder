@@ -1258,16 +1258,25 @@ pub fn toggler_controls<'a>(
     let props = &widget.properties;
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Toggler, true),
-        conditional_style_section(
-            widget_id,
-            props,
-            theme,
-            view_id,
-            h.root(),
-            views,
-            type_system
-        ),
+        // Moonveil's own there, with the styles the design section lists.
+        if h.looks().moon().is_none() {
+            column![
+                custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Toggler, true),
+                conditional_style_section(
+                    widget_id,
+                    props,
+                    theme,
+                    view_id,
+                    h.root(),
+                    views,
+                    type_system
+                ),
+            ]
+            .spacing(MAIN_SPACING)
+            .boxed()
+        } else {
+            nothing()
+        },
         section(
             "Toggler",
             field_grid(vec![
@@ -1593,16 +1602,25 @@ pub fn slider_controls<'a>(
     let slider_height = format!("{:.0}", props.slider_height);
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Slider, true),
-        conditional_style_section(
-            widget_id,
-            props,
-            theme,
-            view_id,
-            hierarchy.root(),
-            views,
-            type_system,
-        ),
+        // Moonveil's own there, with the styles the design section lists.
+        if hierarchy.looks().moon().is_none() {
+            column![
+                custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Slider, true),
+                conditional_style_section(
+                    widget_id,
+                    props,
+                    theme,
+                    view_id,
+                    hierarchy.root(),
+                    views,
+                    type_system,
+                ),
+            ]
+            .spacing(MAIN_SPACING)
+            .boxed()
+        } else {
+            nothing()
+        },
         section(
             "Range",
             field_grid(vec![
@@ -1699,16 +1717,25 @@ pub fn vertical_slider_controls<'a>(
     let slider_width = format!("{:.0}", props.slider_width);
 
     let content = column![
-        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Slider, true),
-        conditional_style_section(
-            widget_id,
-            props,
-            theme,
-            view_id,
-            hierarchy.root(),
-            views,
-            type_system,
-        ),
+        // Moonveil's own there, with the styles the design section lists.
+        if hierarchy.looks().moon().is_none() {
+            column![
+                custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Slider, true),
+                conditional_style_section(
+                    widget_id,
+                    props,
+                    theme,
+                    view_id,
+                    hierarchy.root(),
+                    views,
+                    type_system,
+                ),
+            ]
+            .spacing(MAIN_SPACING)
+            .boxed()
+        } else {
+            nothing()
+        },
         section(
             "Range",
             field_grid(vec![
@@ -2807,6 +2834,36 @@ pub fn collapsible_controls<'a>(
     let props = &widget.properties;
     let style_options = style_options_for_widget_type(custom_styles, ThemePaneEnum::Collapsible);
 
+    if h.looks().moon().is_some() {
+        // An accordion's section, whose measures are Moonveil's.
+        return column![
+            section(
+                "Header",
+                field_grid(vec![
+                    text_field("Title", "Collapsible", &props.collapsible_title, move |value| {
+                        Message::PropertyChanged(widget_id, PropertyChange::CollapsibleTitle(value))
+                    }),
+                    toggle_field("Start expanded", props.collapsible_expanded, move |value| {
+                        Message::PropertyChanged(widget_id, PropertyChange::CollapsibleExpanded(value))
+                    }),
+                ]),
+            ),
+            section(
+                "Size",
+                length_picker_scrollable_aware(
+                    "Width",
+                    props.width,
+                    move |l| Message::PropertyChanged(widget_id, PropertyChange::Width(l)),
+                    h,
+                    widget_id,
+                    false,
+                ),
+            ),
+        ]
+        .spacing(MAIN_SPACING)
+        .boxed();
+    }
+
     let content = column![
         text(
             "Collapsible uses the real custom widget and renders a single expandable content child."
@@ -2992,6 +3049,9 @@ pub fn overlay_controls<'a>(
     let is_layer = kind == WidgetType::Layer;
     let is_toast = kind == WidgetType::Toast;
     let is_anchored = is_popover || is_menu;
+    // Moonveil's own, which decides more by itself.
+    let is_moonveils =
+        h.looks().moon().is_some() && crate::logic::parts::is_moonveils(widget, &h.pressed);
     let has_trigger_child = widget.children.first().is_some();
 
     let blurb = match kind {
@@ -3062,7 +3122,13 @@ pub fn overlay_controls<'a>(
     let mut style_options = style_options_for_widget_type(custom_styles, pane);
     style_options.extend(presets);
 
-    let mut appearance = vec![
+    let padding = field(
+        "Padding",
+        float_input(props.overlay_padding, move |value| {
+            Message::PropertyChanged(widget_id, PropertyChange::OverlayPadding(value))
+        }),
+    );
+    let mut appearance = if is_moonveils { vec![padding] } else { vec![
         field(
             "Panel style",
             pick_list(
@@ -3076,19 +3142,14 @@ pub fn overlay_controls<'a>(
             .placeholder("Default")
             .width(Length::Fill),
         ),
-        field(
-            "Padding",
-            float_input(props.overlay_padding, move |value| {
-                Message::PropertyChanged(widget_id, PropertyChange::OverlayPadding(value))
-            }),
-        ),
+        padding,
         field(
             "Corner radius",
             float_input(props.overlay_radius, move |value| {
                 Message::PropertyChanged(widget_id, PropertyChange::OverlayRadius(value))
             }),
         ),
-    ];
+    ] };
 
     // ── Size ─────────────────────────────────────────────────────────────────
     // A toast stack gives every toast in it one fixed width; the other three
@@ -3103,12 +3164,14 @@ pub fn overlay_controls<'a>(
             }),
         ));
     } else {
-        size.push(field(
-            "Min width",
-            float_input(props.overlay_min_width, move |value| {
-                Message::PropertyChanged(widget_id, PropertyChange::OverlayMinWidth(value))
-            }),
-        ));
+        if !is_moonveils {
+            size.push(field(
+                "Min width",
+                float_input(props.overlay_min_width, move |value| {
+                    Message::PropertyChanged(widget_id, PropertyChange::OverlayMinWidth(value))
+                }),
+            ));
+        }
         size.push(toggle_field(
             "Limit width",
             props.overlay_max_width.is_some(),
@@ -3182,6 +3245,9 @@ pub fn overlay_controls<'a>(
                 Message::PropertyChanged(widget_id, PropertyChange::OverlayHoverGap(value))
             }),
         ));
+    }
+
+    if is_anchored && !is_moonveils {
         placement.push(field(
             "Overlap",
             pick_list(
@@ -3382,7 +3448,7 @@ pub fn overlay_controls<'a>(
                 Message::PropertyChanged(widget_id, PropertyChange::LayerDismissOnEscape(value))
             },
         ));
-    } else if is_popover {
+    } else if is_popover && !is_moonveils {
         dismissal.push(toggle_field(
             "Close on outside press",
             props.overlay_close_on_click_outside,
@@ -3493,6 +3559,7 @@ pub fn overlay_controls<'a>(
                 note(match (is_menu, is_button) {
                     (true, true) => "The first child opens it. The menu takes the press, so the button's own does nothing.",
                     (true, false) => "The first child opens it, on a surface that lights up unless it is plain.",
+                    _ if is_moonveils => "The button opens it, so it reports nothing itself. Give its press a flow, or open on hover, and this is drawn as the builder's own popover instead of Moonveil's.",
                     _ => "The first child opens it, and otherwise works as usual.",
                 }),
             ]
@@ -3522,16 +3589,24 @@ pub fn overlay_controls<'a>(
                     .size(LABEL_SIZE)
                     .style(text::secondary),
                 field_grid(behaviour),
-                custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Button, true),
-                conditional_style_section(
-                    widget_id,
-                    props,
-                    theme,
-                    view_id,
-                    h.root(),
-                    views,
-                    type_system
-                ),
+                if is_moonveils {
+                    nothing()
+                } else {
+                    column![
+                        custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Button, true),
+                        conditional_style_section(
+                            widget_id,
+                            props,
+                            theme,
+                            view_id,
+                            h.root(),
+                            views,
+                            type_system
+                        ),
+                    ]
+                    .spacing(SECTION_SPACING)
+                    .boxed()
+                },
                 size_controls_scrollable_aware(
                     props.width,
                     move |l| Message::PropertyChanged(widget_id, PropertyChange::Width(l)),
@@ -3550,13 +3625,16 @@ pub fn overlay_controls<'a>(
     };
 
     // ── Animation and visibility ─────────────────────────────────────────────
-    let mut animation = vec![toggle_field(
-        "Animate",
-        props.overlay_animate,
-        move |value| Message::PropertyChanged(widget_id, PropertyChange::OverlayAnimate(value)),
-    )];
+    let mut animation = Vec::new();
+    if !is_moonveils {
+        animation.push(toggle_field(
+            "Animate",
+            props.overlay_animate,
+            move |value| Message::PropertyChanged(widget_id, PropertyChange::OverlayAnimate(value)),
+        ));
+    }
 
-    if props.overlay_animate {
+    if props.overlay_animate && !is_moonveils {
         animation.push(field(
             "Speed",
             pick_list(
@@ -3610,7 +3688,7 @@ pub fn overlay_controls<'a>(
         push("Size", size);
         push("Appearance", appearance);
         push("Behavior", dismissal);
-        push("Animation", animation);
+        push(if is_moonveils { "Visibility" } else { "Animation" }, animation);
     }
 
     if is_menu {
@@ -3977,7 +4055,10 @@ pub fn split_controls<'a>(
                         ),
                     ),
                     position_field,
-                    slider_field(
+                    // Each of Moonveil's styles has a width of its own.
+                    if h.looks().moon().is_some() {
+                        nothing()
+                    } else { slider_field(
                         "Handle width",
                         1.0..=32.0,
                         props.split_handle_width,
@@ -3985,7 +4066,7 @@ pub fn split_controls<'a>(
                             widget_id,
                             PropertyChange::SplitHandleWidth(value),
                         ),
-                    ),
+                    ) },
                 ]),
             ]
             .spacing(LABEL_SPACING),

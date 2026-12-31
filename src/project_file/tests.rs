@@ -376,7 +376,10 @@ fn nothing_is_passed_over_without_a_word() {
     let found = hints("Moonveil", button);
     assert!(found.len() == 2 && found.iter().all(|hint| hint.text.contains("Moonveil has no style")), "{found:?}");
     assert_eq!(hints("Moonveil", "{ button: Go }"), []);
-    assert_eq!(hints("Moonveil", "{ slider: , style: Default }"), []);
+    assert_eq!(hints("Moonveil", "{ text_editor: , style: Default }"), []);
+    // One of Moonveil's own, so iced's styles mean nothing on it.
+    assert_eq!(hints("Moonveil", "{ slider: , style: Default }").len(), 1);
+    assert_eq!(hints("Moonveil", "{ slider: , style: Danger }"), []);
 }
 
 #[test]

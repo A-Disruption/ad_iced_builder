@@ -249,11 +249,14 @@ pub struct ImportTracker {
     pub uses_vector: bool,
     /// True if any icon widget, or text_input/combo_box with icon enabled, is present.
     pub uses_icon: bool,
+    /// The buttons with a flow of their own, in a project on Moonveil.
+    moon: Option<HashSet<WidgetId>>,
 }
 
 impl ImportTracker {
-    pub fn new() -> Self {
+    pub fn new(moon: Option<HashSet<WidgetId>>) -> Self {
         Self {
+            moon,
             used_widgets: HashSet::new(),
             uses_length: false,
             uses_length_constraint: false,
@@ -279,6 +282,8 @@ impl ImportTracker {
         let before = is_row.then(|| self.used_widgets.clone());
 
         match widget.widget_type {
+            // Written with their whole paths.
+            _ if self.moon.as_ref().is_some_and(|pressed| parts::is_moonveils(widget, pressed)) => {}
             WidgetType::Container => {
                 self.used_widgets.insert("container");
                 if widget.children.is_empty() {
@@ -562,7 +567,7 @@ pub fn generate_imports(
     is_main: bool,
     uses_native_frame: bool,
 ) -> ImportTracker {
-    let mut tracker = ImportTracker::new();
+    let mut tracker = ImportTracker::new(b.looks.moon().map(|_| b.pressed.clone()));
     tracker.scan_widget(root);
     crate::schema::each_widget(root, &mut |widget| {
         if widget.widget_type == WidgetType::Scrollable

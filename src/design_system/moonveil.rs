@@ -7,13 +7,18 @@
 
 use iced::widget::{button, checkbox, container, pick_list, rule, scrollable, text, text_input};
 use moonveil::token::Intent;
+use moonveil::widget::accordion::Variant as AccordionVariant;
 use moonveil::widget::button::Variant as ButtonVariant;
 use moonveil::widget::checkbox::Variant as CheckboxVariant;
 use moonveil::widget::container::Variant as ContainerVariant;
 use moonveil::widget::pick_list::Variant as PickListVariant;
+use moonveil::widget::popover::Variant as PopoverVariant;
 use moonveil::widget::rule::Variant as RuleVariant;
+use moonveil::widget::slider::Variant as SliderVariant;
+use moonveil::widget::split::Variant as SplitVariant;
 use moonveil::widget::text::Variant as TextVariant;
 use moonveil::widget::text_input::Variant as InputVariant;
+use moonveil::widget::toggle::Variant as ToggleVariant;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -91,6 +96,43 @@ table!(RULES: RuleVariant {
     "Danger" => RuleVariant::Semantic(Intent::Danger),
 });
 
+table!(TOGGLES: ToggleVariant {
+    "Standard" => ToggleVariant::Standard,
+    "Invalid" => ToggleVariant::Invalid,
+    "Accent" => ToggleVariant::Semantic(Intent::Accent),
+    "Success" => ToggleVariant::Semantic(Intent::Success),
+    "Warning" => ToggleVariant::Semantic(Intent::Warning),
+    "Danger" => ToggleVariant::Semantic(Intent::Danger),
+});
+
+table!(SLIDERS: SliderVariant {
+    "Standard" => SliderVariant::Standard,
+    "Accent" => SliderVariant::Semantic(Intent::Accent),
+    "Success" => SliderVariant::Semantic(Intent::Success),
+    "Warning" => SliderVariant::Semantic(Intent::Warning),
+    "Danger" => SliderVariant::Semantic(Intent::Danger),
+});
+
+table!(ACCORDIONS: AccordionVariant {
+    "Grouped" => AccordionVariant::Grouped,
+    "Separated" => AccordionVariant::Separated,
+    "Flush" => AccordionVariant::Flush,
+    "Ghost" => AccordionVariant::Ghost,
+});
+
+table!(SPLITS: SplitVariant {
+    "Hairline" => SplitVariant::Hairline,
+    "Handle" => SplitVariant::Handle,
+    "Track" => SplitVariant::Track,
+    "Ghost" => SplitVariant::Ghost,
+    "Flat" => SplitVariant::Flat,
+});
+
+table!(POPOVERS: PopoverVariant {
+    "Standard" => PopoverVariant::Standard,
+    "Subtle" => PopoverVariant::Subtle,
+});
+
 /// The one style that is a variant plus a border and shadow.
 const FLOATING: &str = "Raised, floating";
 
@@ -116,6 +158,11 @@ pub fn style_names(kind: WidgetType) -> Vec<String> {
         WidgetType::PickList => names(PICK_LISTS),
         WidgetType::Checkbox => names(CHECKBOXES),
         WidgetType::Rule => names(RULES),
+        WidgetType::Toggler => names(TOGGLES),
+        WidgetType::Slider | WidgetType::VerticalSlider => names(SLIDERS),
+        WidgetType::Collapsible | WidgetType::CollapsibleGroup => names(ACCORDIONS),
+        WidgetType::Split => names(SPLITS),
+        WidgetType::Popover => names(POPOVERS),
         _ => Vec::new(),
     }
 }
@@ -197,6 +244,29 @@ pub fn rule_style(theme: &moonveil::Theme, name: Option<&str>) -> rule::Style {
     moonveil::widget::rule::appearance(theme, variant)
 }
 
+// The widgets below are Moonveil's own in the preview too, so they are given
+// the variant and draw themselves.
+
+pub fn toggle_variant(name: Option<&str>) -> ToggleVariant {
+    find(TOGGLES, name).map_or(ToggleVariant::default(), |(variant, _)| variant)
+}
+
+pub fn slider_variant(name: Option<&str>) -> SliderVariant {
+    find(SLIDERS, name).map_or(SliderVariant::default(), |(variant, _)| variant)
+}
+
+pub fn accordion_variant(name: Option<&str>) -> AccordionVariant {
+    find(ACCORDIONS, name).map_or(AccordionVariant::default(), |(variant, _)| variant)
+}
+
+pub fn split_variant(name: Option<&str>) -> SplitVariant {
+    find(SPLITS, name).map_or(SplitVariant::default(), |(variant, _)| variant)
+}
+
+pub fn popover_variant(name: Option<&str>) -> PopoverVariant {
+    find(POPOVERS, name).map_or(PopoverVariant::default(), |(variant, _)| variant)
+}
+
 /// What a generated project passes to `.class(..)`, or nothing for a default.
 pub fn class_code(kind: WidgetType, name: Option<&str>) -> Option<String> {
     let (module, code) = match kind {
@@ -207,6 +277,11 @@ pub fn class_code(kind: WidgetType, name: Option<&str>) -> Option<String> {
         WidgetType::PickList => ("pick_list", find(PICK_LISTS, name)?.1),
         WidgetType::Checkbox => ("checkbox", find(CHECKBOXES, name)?.1),
         WidgetType::Rule => ("rule", find(RULES, name)?.1),
+        WidgetType::Toggler => ("toggle", find(TOGGLES, name)?.1),
+        WidgetType::Slider | WidgetType::VerticalSlider => ("slider", find(SLIDERS, name)?.1),
+        WidgetType::Collapsible | WidgetType::CollapsibleGroup => ("accordion", find(ACCORDIONS, name)?.1),
+        WidgetType::Split => ("split", find(SPLITS, name)?.1),
+        WidgetType::Popover => ("popover", find(POPOVERS, name)?.1),
         _ => return None,
     };
 

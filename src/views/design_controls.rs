@@ -115,6 +115,7 @@ fn applies(widget: &Widget, prop: Prop) -> bool {
             ContainerSizingMode::Manual | ContainerSizingMode::CenterX
         ),
         (WidgetType::Row, Prop::Align) => !props.is_wrapping_row,
+        (WidgetType::Popover, Prop::MoonStyle) => !props.overlay_on_hover,
         _ => true,
     }
 }
@@ -270,7 +271,13 @@ pub fn view<'a>(
 
     for prop in Prop::governed(kind, design.system) {
         let shown = widgets.iter().any(|widget| {
+            // A section in a group looks like the group.
+            let parent = hierarchy.find_parent_id(widget.id);
+            let in_group = parent.and_then(|id| hierarchy.get_widget_by_id(id)).is_some_and(
+                |parent| parent.widget_type == WidgetType::CollapsibleGroup,
+            );
             applies(widget, prop)
+                && !in_group
                 && (matches!(prop, Prop::Weight | Prop::MoonStyle)
                     || is_decided(looks, widget, prop))
         });

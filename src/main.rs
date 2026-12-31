@@ -1855,8 +1855,9 @@ impl AdUiBuilder {
         schema::break_loops(&mut self.views);
         schema::put_main_outside(&mut self.views, &mut self.flows);
 
-        for view in self.views.values_mut() {
+        for (id, view) in &mut self.views {
             view.hierarchy.refresh_looks(&self.design);
+            view.hierarchy.pressed = logic::parts::pressed_in(*id, &self.flows);
         }
         self.moon_host = (self.design.system == design_system::DesignSystem::Moonveil)
             .then(|| design_system::moonveil::host_theme(&self.design.moon_theme.theme()));
@@ -1904,8 +1905,9 @@ impl AdUiBuilder {
     fn follow(&mut self) {
         self.run.follow(&self.views);
         self.mark_fresh();
-        for view in self.run.views.values_mut() {
+        for (id, view) in &mut self.run.views {
             view.hierarchy.refresh_looks(&self.design);
+            view.hierarchy.pressed = logic::parts::pressed_in(*id, &self.flows);
         }
     }
 
@@ -5437,6 +5439,64 @@ flows:
         }
     }
 
+    /// Moonveil's animations run in the preview: a change is drawn over
+    /// several frames, and is over after a while.
+    #[test]
+    #[ignore = "draws pictures to look at"]
+    fn moonveils_widgets_move() {
+        let folder = code_gen_version_two::build_dir().join("pictures");
+        // The same project before and after something changed in it.
+        let app = |kind: WidgetType, changed: bool| {
+            let (mut app, _) = AdUiBuilder::new();
+            app.design.system = design_system::DesignSystem::Moonveil;
+            app.regenerate_code();
+            let tree = &mut app.views.get_mut(&app.selected_view_id).unwrap().hierarchy;
+            let column = tree.add_child(WidgetId(0), WidgetType::Column).unwrap();
+            let id = tree.add_child(column, kind).unwrap();
+            tree.get_widget_by_id_mut(id).unwrap().properties.toggler_active = changed;
+            if kind == WidgetType::Collapsible {
+                tree.add_child(id, WidgetType::Button).unwrap();
+            }
+            app.regenerate_code();
+            app
+        };
+        for kind in [WidgetType::Toggler, WidgetType::Collapsible] {
+            let (before, after) = (app(kind, false), app(kind, true));
+            let settings = iced::Settings {
+                fonts: icon::FONTS.iter().map(|font| (*font).into()).collect(),
+                ..Default::default()
+            };
+            let page = |app: &AdUiBuilder| app.selected_view_id;
+            let mut ui = iced_test::Simulator::with_size(settings, [420.0, 420.0], before.project_window(page(&before)));
+            let theme = before.project_theme();
+            let picture = |at: &str| {
+                let file = folder.join(format!("moves_{kind:?}_{at}"));
+                let _ = std::fs::remove_file(format!("{}-wgpu.png", file.display()));
+                file
+            };
+            let [first, middle, last] = ["first", "middle", "last"].map(picture);
+            ui.snapshot(theme).unwrap().matches_image(&first).unwrap();
+            if kind == WidgetType::Collapsible {
+                // Its title is not a widget to look for.
+                ui.point_at([100.0, 20.0]);
+                ui.simulate(iced_test::simulator::click());
+            }
+            let mut ui = ui.rebuild(after.project_window(page(&after)));
+            let wait = |time| std::thread::sleep(std::time::Duration::from_millis(time));
+            ui.snapshot(theme).unwrap();
+            wait(50);
+            ui.snapshot(theme).unwrap().matches_image(&middle).unwrap();
+            wait(1000);
+            ui.snapshot(theme).unwrap();
+            let still = ui.snapshot(theme).unwrap();
+            still.matches_image(&last).unwrap();
+            assert!(!still.matches_image(&first).unwrap(), "{kind:?} did not change");
+            assert!(!still.matches_image(&middle).unwrap(), "{kind:?} was there at once");
+            wait(200);
+            assert!(ui.snapshot(theme).unwrap().matches_image(&last).unwrap(), "{kind:?} goes on");
+        }
+    }
+
     /// The inspector of every kind of widget there is, side by side.
     #[test]
     #[ignore = "draws pictures to look at"]
@@ -5451,9 +5511,23 @@ flows:
             Grid, Pin, Table, DataTable, ViewReference, Icon, RichText, ImageViewer, Hover, Sticky,
             Opaque,
         ];
-        let app = orders_app();
+        let mut app = orders_app();
         let trees = kinds.map(data_structures::widget_hierarchy::WidgetHierarchy::new);
-        for (at, some) in trees.chunks(7).enumerate() {
+        let moon = design_system::Design {
+            system: design_system::DesignSystem::Moonveil,
+            ..Default::default()
+        };
+        // Those that are another widget on Moonveil.
+        let others = [Toggler, Slider, VerticalSlider, Collapsible, CollapsibleGroup, Split, Popover].map(|kind| {
+            let mut tree = data_structures::widget_hierarchy::WidgetHierarchy::new(kind);
+            tree.refresh_looks(&moon);
+            tree
+        });
+        let sheets = trees.chunks(7).chain(others.chunks(7)).enumerate();
+        for (at, some) in sheets {
+            if at == trees.len().div_ceil(7) {
+                app.design = moon.clone();
+            }
             let sheet = row(some.iter().map(|tree| {
                 let one = inspector::view(
                     tree,

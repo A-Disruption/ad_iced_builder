@@ -177,6 +177,18 @@ impl Prop {
             WidgetType::PaneGrid => {
                 vec![style, Self::PadY, Self::PadX, Self::Spacing, Self::TextSize]
             }
+            // Moonveil has a widget of its own for each of these.
+            WidgetType::Toggler
+            | WidgetType::Slider
+            | WidgetType::VerticalSlider
+            | WidgetType::Collapsible
+            | WidgetType::CollapsibleGroup
+            | WidgetType::Split
+            | WidgetType::Popover
+                if system == DesignSystem::Moonveil =>
+            {
+                vec![style]
+            }
             // Drawn by a widget with one look of its own in both systems.
             WidgetType::DataTable => vec![Self::PadY, Self::PadX, Self::TextSize],
             _ => Vec::new(),

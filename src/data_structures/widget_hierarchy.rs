@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use crate::data_structures::properties::messages::*;
 use crate::data_structures::properties::properties::CommonProperties;
 use crate::data_structures::types::types::*;
-use crate::design_system::{Design, Prop};
+use crate::design_system::{Design, DesignSystem, Prop};
 use crate::design_system::resolve::{Look, Looks};
 use crate::enum_builder::TypeSystem;
 
@@ -46,6 +46,9 @@ pub struct WidgetHierarchy {
     /// The lists in the view's state that a table can show. Transient too.
     #[serde(skip)]
     pub lists: Vec<ListOfItems>,
+    /// The widgets whose press sets off a flow. Transient too.
+    #[serde(skip)]
+    pub pressed: HashSet<WidgetId>,
 }
 
 impl WidgetHierarchy {
@@ -61,6 +64,7 @@ impl WidgetHierarchy {
             common_properties: None,
             looks: Looks::default(),
             lists: Vec::new(),
+            pressed: HashSet::new(),
         }
     }
 
@@ -305,6 +309,13 @@ impl WidgetHierarchy {
         let child_id = WidgetId(self.next_id);
         self.next_id += 1;
         let mut child = Widget::new(widget_type, child_id);
+        if self.looks.system() == DesignSystem::Moonveil {
+            // Its standard sizes are not iced's.
+            child.properties.toggler_size = ::moonveil::widget::toggle::size::DEFAULT;
+            child.properties.toggler_spacing = child.properties.toggler_size / 2.0;
+            child.properties.slider_height = 20.0;
+            child.properties.slider_width = 20.0;
+        }
 
         // Check if parent is under a scrollable and handle accordingly
         if let Some((_, scroll_dir)) = self.get_scrollable_ancestor_info(parent_id) {

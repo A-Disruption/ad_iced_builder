@@ -12,6 +12,8 @@ use iced::widget::text::LineHeight;
 use iced::{Alignment, Length, Padding, Point, Theme};
 use std::collections::HashMap;
 
+mod moon;
+
 pub fn generate_widget_code(
     b: &mut CodeBuilder,
     widget: &Widget,
@@ -21,7 +23,11 @@ pub fn generate_widget_code(
     type_system: &TypeSystem,
     view_refs: &[ViewRefInfo],
 ) {
-    let mut generate = |b: &mut CodeBuilder| {
+    let mut generate = |b: &mut CodeBuilder, is_moonveils: bool| {
+        if is_moonveils {
+            let source = moon::Source { names, use_self, custom_styles, type_system, view_refs };
+            return moon::generate(b, widget, source);
+        }
         generate_bare_widget_code(
             b,
             widget,
@@ -36,7 +42,10 @@ pub fn generate_widget_code(
     // On Moonveil, two themes share the tree: anything with no Moonveil look
     // of its own is drawn in an iced theme made from Moonveil's colors, and
     // whatever is inside it switches back.
+    let is_moonveils =
+        b.looks.moon().is_some() && crate::logic::parts::is_moonveils(widget, &b.pressed);
     let wants_host = match widget.widget_type {
+        _ if is_moonveils => false,
         WidgetType::Container
         | WidgetType::Scrollable
         | WidgetType::Row
@@ -58,7 +67,7 @@ pub fn generate_widget_code(
     let is_hosted = b.hosted;
 
     if b.looks.moon().is_none() || wants_host == is_hosted {
-        generate(b);
+        generate(b, is_moonveils);
         return;
     }
 
@@ -71,7 +80,7 @@ pub fn generate_widget_code(
     b.newline();
     b.increase_indent();
     b.hosted = wants_host;
-    generate(b);
+    generate(b, is_moonveils);
     b.hosted = is_hosted;
     b.newline();
     b.decrease_indent();
@@ -1288,19 +1297,22 @@ fn generate_button(
     b.push(")");
 
     b.increase_indent();
-    if widget.properties.button_on_press_enabled {
+    let opens = b.press.clone().filter(|(id, _)| *id == widget.id);
+    if let Some((_, message)) = &opens {
+        b.dot_method("on_press", message);
+    } else if widget.properties.button_on_press_enabled {
         let variant = CodeBuilder::msg_variant(&name, "Pressed", has_custom_name);
         b.dot_method("on_press", &format!("Message::{}", variant));
     }
 
-    if widget.properties.button_on_press_with_enabled {
+    if widget.properties.button_on_press_with_enabled && opens.is_none() {
         let variant = CodeBuilder::msg_variant(&name, "Pressed", has_custom_name);
         b.newline();
         b.indent();
         b.push(&format!(".on_press_with(|| Message::{})", variant));
     }
 
-    if widget.properties.button_on_press_maybe_enabled {
+    if widget.properties.button_on_press_maybe_enabled && opens.is_none() {
         let variant = CodeBuilder::msg_variant(&name, "Pressed", has_custom_name);
         b.newline();
         b.indent();

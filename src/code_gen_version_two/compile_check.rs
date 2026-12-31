@@ -63,6 +63,7 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("roles_iced", roles_project(DesignSystem::Iced)),
         ("roles_moonveil", roles_project(DesignSystem::Moonveil)),
         ("hosted_moonveil", hosted_project()),
+        ("moonveils", moonveils_app().files()),
         ("actions", actions_app().files()),
         ("shown", shown_app().files()),
         ("lists", lists_app().files()),
@@ -874,8 +875,9 @@ impl Compared {
         let theme = iced::Theme::Dark;
         let mut run = crate::logic::Run::with_database();
         run.follow(&self.views);
-        for view in run.views.values_mut() {
+        for (id, view) in &mut run.views {
             view.hierarchy.refresh_looks(&self.design);
+            view.hierarchy.pressed = crate::logic::parts::pressed_in(*id, &self.flows);
         }
         run.refresh(&mut CodeGeneratorV2::new(
             &self.views,
@@ -921,6 +923,98 @@ fn roles_app(system: DesignSystem) -> Compared {
         types: TypeSystem::new(),
         size: [900.0, 1700.0],
         presses: Vec::new(),
+    }
+}
+
+/// The widgets that are Moonveil's own there, and what is drawn instead of its
+/// popover where that would not do.
+fn moonveils_app() -> Compared {
+    use crate::data_structures::properties::properties::Properties;
+    use crate::data_structures::types::type_implementations::Orientation;
+
+    let design = Design { system: DesignSystem::Moonveil, ..Design::default() };
+    let mut view = AppView::with_id(uuid::Uuid::new_v4(), "Main View".to_string(), 0);
+    view.is_main = true;
+    view.hierarchy.refresh_looks(&design);
+    let main = view.id;
+    let root = view.hierarchy.root().id;
+    let column = add(&mut view, root, WidgetType::Column);
+    let mut widget = |parent, kind, style: &str, set: &dyn Fn(&mut Properties)| {
+        let id = add(&mut view, parent, kind);
+        let widget = view.hierarchy.get_widget_by_id_mut(id).unwrap();
+        if !style.is_empty() {
+            widget.design.overrides.insert(Prop::MoonStyle, Value::style(style));
+        }
+        set(&mut widget.properties);
+        id
+    };
+    let say = |text: &'static str| move |props: &mut Properties| props.text_content = text.to_string();
+
+    widget(column, WidgetType::Toggler, "", &|props| props.toggler_label = "Plain".into());
+    widget(column, WidgetType::Toggler, "Success", &|props| {
+        props.toggler_label = "On".into();
+        props.toggler_active = true;
+        props.toggler_size = 24.0;
+    });
+    widget(column, WidgetType::Slider, "", &|props| {
+        props.slider_value = 30.0;
+        props.slider_step = 0.5;
+    });
+    widget(column, WidgetType::VerticalSlider, "Danger", &|props| {
+        props.slider_value = 60.0;
+        props.height = Length::Fixed(90.0);
+    });
+    for style in ["", "Separated"] {
+        let group = widget(column, WidgetType::CollapsibleGroup, style, &|_| {});
+        for title in ["Open", "Closed"] {
+            let section = widget(group, WidgetType::Collapsible, "", &|props| {
+                props.collapsible_title = title.into();
+                props.collapsible_expanded = title == "Open";
+            });
+            widget(section, WidgetType::Text, "", &say("In a section"));
+        }
+    }
+    widget(column, WidgetType::Collapsible, "Ghost", &|props| props.collapsible_title = "Alone".into());
+    let split = widget(column, WidgetType::Split, "Handle", &|props| {
+        props.height = Length::Fixed(120.0);
+        props.split_at = 0.3;
+    });
+    // One of the others in one of Moonveil's, and back.
+    widget(split, WidgetType::Radio, "", &|_| {});
+    widget(split, WidgetType::Split, "Track", &|props| props.orientation = Orientation::Horizontal);
+
+    let row = widget(column, WidgetType::Row, "", &|props| props.spacing = 20.0);
+    let popover = widget(row, WidgetType::Popover, "", &|_| {});
+    widget(popover, WidgetType::Button, "", &say("Filters"));
+    let panel = widget(popover, WidgetType::Column, "", &|props| props.spacing = 8.0);
+    widget(panel, WidgetType::Text, "", &say("What to show"));
+    widget(panel, WidgetType::Toggler, "", &|props| props.toggler_label = "Late ones".into());
+    widget(row, WidgetType::Popover, "Subtle", &say("Bare"));
+    // Its press means something already.
+    let busy = widget(row, WidgetType::Popover, "", &|props| props.overlay_animate = false);
+    let load = widget(busy, WidgetType::Button, "", &say("Load"));
+    widget(busy, WidgetType::Text, "", &say("Loaded"));
+
+    let mut field = CustomStateField::new("loads".to_string());
+    field.field_type = FieldType::Usize;
+    let loads = FieldRef { view: main, source: FieldSource::Own(field.id), path: Vec::new() };
+    view.custom_state.push(field);
+    let row = EventRow { widget: Some((main, load)), event: "on_press".to_string() };
+    let mut flow = AppFlow::new("Load", Trigger::Events(vec![row]));
+    let value = From::Formula("self.loads + 1".to_string());
+    flow.then(TRIGGER, 0, NodeKind::Set(vec![Change { field: Some(loads), value }]));
+
+    view.hierarchy.refresh_looks(&design);
+    Compared {
+        exported: Default::default(),
+        starting: None,
+        design,
+        views: BTreeMap::from([(main, view)]),
+        main,
+        flows: vec![flow],
+        types: TypeSystem::new(),
+        size: [700.0, 900.0],
+        presses: ["Filters", "Filters", "Bare", "Load"].map(String::from).to_vec(),
     }
 }
 
@@ -2675,7 +2769,7 @@ fn generated_projects_compile() {
     took("projects written");
     let pictures = dir.join("pictures");
     let _ = std::fs::remove_dir_all(&pictures);
-    let compared: [(&str, fn() -> Compared); 16] = [
+    let compared: [(&str, fn() -> Compared); 17] = [
         // The ones that take longest come first.
         ("order_screen", order_screen),
         ("books", books_app),
@@ -2693,6 +2787,7 @@ fn generated_projects_compile() {
         ("templates_moonveil", || templates_app(DesignSystem::Moonveil)),
         ("shown", shown_app),
         ("own_templates", own_templates_app),
+        ("moonveils", moonveils_app),
     ];
     // What the previews keep goes into files, so that the projects can be
     // compiled in the meantime.

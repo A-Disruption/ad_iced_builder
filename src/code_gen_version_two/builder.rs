@@ -1,6 +1,7 @@
 use crate::data_structures::types::type_implementations::{
     ContentFitChoice, FontType, MouseInteraction, PaddingMode,
 };
+use crate::data_structures::types::types::WidgetId;
 use crate::design_system::resolve::Looks;
 use iced::widget::text::LineHeight;
 use iced::advanced::graphics::core::length::{Bounds, Constraint, Sizing};
@@ -19,6 +20,10 @@ pub struct CodeBuilder {
     /// Whether what is being written sits inside a widget drawn in the iced
     /// theme that goes with a Moonveil one.
     pub hosted: bool,
+    /// The buttons with a flow of their own.
+    pub pressed: std::collections::HashSet<WidgetId>,
+    /// What a button sends instead of its own press.
+    pub press: Option<(WidgetId, String)>,
 }
 
 impl CodeBuilder {
@@ -30,6 +35,8 @@ impl CodeBuilder {
             looks: Looks::default(),
             shown: Default::default(),
             hosted: false,
+            pressed: Default::default(),
+            press: None,
         }
     }
 

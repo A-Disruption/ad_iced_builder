@@ -3,14 +3,17 @@
 //! editor.
 
 use super::project::Project;
+use crate::action_system::flow::{AppFlow, Trigger};
 use crate::code_gen_version_two::app::{date_picker_selection_initializer, escape_rust_string_literal};
 use crate::code_gen_version_two::builder::{CodeBuilder, to_pascal_case, to_snake_case};
 use crate::code_gen_version_two::events::ViewRefInfo;
 use crate::code_gen_version_two::types::enum_variant_constructor;
-use crate::data_structures::types::type_implementations::MenuItemKind;
+use crate::data_structures::properties::properties::Properties;
+use crate::data_structures::types::type_implementations::{ContainerAlignX, MenuItemKind, OverlayPosition};
 use crate::data_structures::types::types::{Widget, WidgetId, WidgetType};
 use crate::enum_builder::{FieldType, TypeSystem};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
 
 /// A field of a view's struct.
 #[derive(Debug, Clone, PartialEq)]
@@ -251,6 +254,67 @@ pub fn is_menu_row(widget: &Widget) -> bool {
 /// button has by itself.
 pub fn has_button_trigger(widget: &Widget) -> bool {
     widget.children.first().is_none_or(|first| first.widget_type == WidgetType::Button)
+}
+
+/// Whether a widget is Moonveil's own in a project on Moonveil, rather than
+/// ours or iced's in its colors.
+///
+/// `pressed` are the buttons with a flow of their own. Moonveil's popover is
+/// opened by the press itself, which would leave none for the flow, and it
+/// cannot open on hover.
+pub fn is_moonveils(widget: &Widget, pressed: &HashSet<WidgetId>) -> bool {
+    match widget.widget_type {
+        WidgetType::Toggler
+        | WidgetType::Slider
+        | WidgetType::VerticalSlider
+        | WidgetType::Collapsible
+        | WidgetType::CollapsibleGroup
+        | WidgetType::Split => true,
+        WidgetType::Popover => {
+            !widget.properties.overlay_on_hover
+                && widget.children.first().is_none_or(|first| {
+                    first.widget_type == WidgetType::Button
+                        && first.properties.button_on_press_enabled
+                        && !pressed.contains(&first.id)
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Where Moonveil's popover opens.
+pub fn moon_position(props: &Properties) -> moonveil::widget::popover::Position {
+    use ContainerAlignX::{Center, Left, Right};
+    use OverlayPosition as Side;
+    use moonveil::widget::popover::Position;
+
+    match (props.overlay_hover_position, props.overlay_hover_alignment) {
+        (Side::Top, Left) => Position::TopStart,
+        (Side::Top, Center) => Position::Top,
+        (Side::Top, Right) => Position::TopEnd,
+        (Side::Bottom, Left) => Position::BottomStart,
+        (Side::Bottom, Center) => Position::Bottom,
+        (Side::Bottom, Right) => Position::BottomEnd,
+        (Side::Left, Left) => Position::LeftStart,
+        (Side::Left, Center) => Position::Left,
+        (Side::Left, Right) => Position::LeftEnd,
+        (Side::Right, Left) => Position::RightStart,
+        (Side::Right, Center) => Position::Right,
+        (Side::Right, Right) => Position::RightEnd,
+    }
+}
+
+/// The widgets of a view whose press sets off a flow.
+pub fn pressed_in(view: Uuid, flows: &[AppFlow]) -> HashSet<WidgetId> {
+    let rows = flows.iter().filter(|flow| flow.enabled).filter_map(|flow| match &flow.trigger {
+        Trigger::Events(rows) => Some(rows),
+        _ => None,
+    });
+    rows.flatten()
+        .filter(|row| row.event == "on_press")
+        .filter_map(|row| row.widget.filter(|(of, _)| *of == view))
+        .map(|(_, widget)| widget)
+        .collect()
 }
 
 /// Whether the exported code has a button that only opens something, and so

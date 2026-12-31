@@ -200,8 +200,9 @@ impl Headless {
         }
         let mut run = Run::with_database();
         run.follow(&data.views);
-        for view in run.views.values_mut() {
+        for (id, view) in &mut run.views {
             view.hierarchy.refresh_looks(&design);
+            view.hierarchy.pressed = crate::logic::parts::pressed_in(*id, &data.flows);
         }
         let (windows, theme) = (BTreeMap::new(), iced::Theme::Dark);
         run.refresh(&mut CodeGeneratorV2::new(

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::logic::flows::Logic;
+use crate::logic::parts;
 use crate::logic::project::Project;
 use crate::data_structures::types::types::*;
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
@@ -245,6 +246,8 @@ impl<'a> CodeGeneratorV2<'a> {
                 any_icons = true;
                 all_icons.extend(icons);
             }
+            let moon = view_entry.hierarchy.looks().moon();
+            let pressed = moon.map(|_| parts::pressed_in(view_entry.id, self.flows));
             Self::scan_cargo_features(
                 root,
                 &mut needs_image,
@@ -254,6 +257,7 @@ impl<'a> CodeGeneratorV2<'a> {
                 &mut needs_iced_split,
                 &mut needs_advanced_table,
                 &mut widget_features,
+                pressed.as_ref(),
             );
         }
         // Saved styles are written whether something wears them or not.
@@ -535,8 +539,12 @@ pub fn finish() {{
         needs_iced_split: &mut bool,
         needs_advanced_table: &mut bool,
         widget_features: &mut BTreeSet<&'static str>,
+        // The buttons with a flow of their own, in a project on Moonveil.
+        moon: Option<&HashSet<WidgetId>>,
     ) {
+        let is_moonveils = moon.is_some_and(|pressed| parts::is_moonveils(widget, pressed));
         match widget.widget_type {
+            _ if is_moonveils => {}
             WidgetType::Image | WidgetType::ImageViewer => *needs_image = true,
             WidgetType::Svg => *needs_svg = true,
             WidgetType::Markdown => *needs_markdown = true,
@@ -576,6 +584,7 @@ pub fn finish() {{
             widget.properties.active_style_name.as_deref(),
         ]
         .contains(&Some(material))
+            && !is_moonveils
         {
             widget_features.insert("m3_theme");
         }
@@ -590,6 +599,7 @@ pub fn finish() {{
                 needs_iced_split,
                 needs_advanced_table,
                 widget_features,
+                moon,
             );
         }
     }
@@ -640,6 +650,7 @@ pub fn finish() {{
         let mut b = CodeBuilder::new();
         b.theme_code = app::theme_code(self.theme);
         b.looks = view.hierarchy.looks().clone();
+        b.pressed = parts::pressed_in(view.id, self.flows);
         if b.looks.moon().is_some() {
             b.theme_code = "crate::moonveil_theme::host()".to_string();
         }

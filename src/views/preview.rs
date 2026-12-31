@@ -22,6 +22,8 @@ use crate::views::theme_and_stylefn_builder::{CustomThemes, ThemePaneEnum};
 use widgets::collapsible::{self as collapsible_widget, CollapsibleGroup};
 use widgets::date_picker as date_picker_widget;
 
+mod moon;
+
 #[derive(Debug, Clone)]
 pub enum Message {
     /// A widget reported something.
@@ -648,7 +650,20 @@ fn build_widget_preview<'a>(
 ) -> Element<'a, Message> {
     let is_selected = hierarchy.selected_ids().contains(&widget.id);
 
+    let moonveils = moon::build(
+        moon::Canvas {
+            hierarchy,
+            theme,
+            custom_themes,
+            highlight_selected,
+            all_views,
+            view: current_view_id,
+            type_system,
+        },
+        widget,
+    );
     let content = match widget.widget_type {
+        _ if let Some(content) = moonveils => content,
         WidgetType::Container => build_container_preview(
             hierarchy,
             widget,
