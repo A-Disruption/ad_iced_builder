@@ -210,6 +210,14 @@ fn save_field(
         return None;
     };
     changes.push(change(into, value));
+    // What is under it makes room.
+    let grown = flow.node(node)?;
+    let (at, below) = (grown.position, grown.position.y + grown.kind.height() + 30.0);
+    for other in flow.nodes.iter_mut().filter(|other| other.id != node) {
+        if other.position.x == at.x && other.position.y > at.y {
+            other.position.y = other.position.y.max(below);
+        }
+    }
     Some(())
 }
 

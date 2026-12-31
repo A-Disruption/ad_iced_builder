@@ -493,8 +493,20 @@ fn table<'a>(state: &'a State, table: &'a Table) -> Element<'a, Message> {
             .boxed()
     });
 
+    let id = table.id;
+    let tint = move |theme: &Theme| -> Color {
+        let palette = theme.palette();
+        match id {
+            TableId::State(_) => palette.primary.base.color,
+            TableId::Struct(_) => palette.background.base.text,
+            TableId::Enum(_) => palette.success.base.color,
+        }
+    };
     let header = row![
-        glyph.size(ui::BODY),
+        glyph.size(ui::BODY).style(move |theme| text::Style {
+            color: Some(tint(theme)),
+            ..Default::default()
+        }),
         text(&table.name).size(ui::BODY).font(iced::Font {
             weight: iced::font::Weight::Semibold,
             ..iced::Font::DEFAULT
@@ -506,23 +518,14 @@ fn table<'a>(state: &'a State, table: &'a Table) -> Element<'a, Message> {
     .spacing(8)
     .align_y(Alignment::Center);
 
-    let id = table.id;
     let header = container(header)
         .padding(iced::Padding::from([0, 10]).left(16))
         .center_y(HEADER)
         .width(Fill)
-        .style(move |theme: &Theme| {
-            let palette = theme.palette();
-            let tint: Color = match id {
-                TableId::State(_) => palette.primary.base.color,
-                TableId::Struct(_) => palette.secondary.base.color,
-                TableId::Enum(_) => palette.success.base.color,
-            };
-            container::Style {
-                background: Some(tint.scale_alpha(0.28).into()),
-                border: iced::border::rounded(iced::border::top(5)),
-                ..container::Style::default()
-            }
+        .style(move |theme: &Theme| container::Style {
+            background: Some(tint(theme).scale_alpha(0.1).into()),
+            border: iced::border::rounded(iced::border::top(5)),
+            ..container::Style::default()
         });
 
     let divided = divided_at(table);
@@ -579,10 +582,9 @@ fn field<'a>(table: TableId, row: &'a Row, found: bool, problem: bool) -> Elemen
         .style(text::secondary);
 
     let line = iced::widget::row![
-        container(name).clip(true).width(Length::FillPortion(1)),
-        container(ty)
-            .clip(true)
-            .align_right(Length::FillPortion(1)),
+        // The name gets what it needs, and its type the rest.
+        name,
+        container(ty).clip(true).align_right(Fill),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -708,7 +710,7 @@ fn row_editor<'a>(
         text_input("name", state.typed(place).unwrap_or(&row.name))
             .on_input(move |name| Message::Edit(Edit::RenameRow(table_id, id, name)))
             .size(ui::SMALL)
-            .padding(4)
+            .padding([4, 8])
             .width(Fill),
     ]
     .spacing(2)
@@ -745,14 +747,14 @@ fn row_editor<'a>(
                     Message::Edit(Edit::SetType(table_id, id, field_type))
                 })
                 .text_size(ui::SMALL)
-                .padding(4)
+                .padding([4, 8])
                 .width(Fill),
             pick_list(Some(many), Many::ALL, ToString::to_string)
                 .on_select(move |many: Many| {
                     Message::Edit(Edit::SetType(table_id, id, many.of_base(base.clone())))
                 })
                 .text_size(ui::SMALL)
-                .padding(4)
+                .padding([4, 8])
                 .width(112),
         ]
         .spacing(4);
@@ -762,7 +764,7 @@ fn row_editor<'a>(
                 text_input(&initial.of_type, &initial.own)
                     .on_input(move |value| Message::Edit(Edit::SetInitial(table_id, id, value)))
                     .size(ui::SMALL)
-                    .padding(4)
+                    .padding([4, 8])
                     .width(110)
                     .boxed(),
             );
@@ -803,14 +805,14 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
         _ => text_input("Name", state.typed(place).unwrap_or(&table.name))
             .on_input(move |name| Message::Edit(Edit::RenameTable(id, name)))
             .size(ui::BODY)
-            .padding(5)
+            .padding([5, 8])
             .boxed(),
     };
     let mut head = iced::widget::row![title].spacing(6).align_y(Alignment::Center);
     if id.type_id().is_some() {
         head = head.push(
             button(icon::trash_2().size(ui::BODY))
-                .padding(5)
+                .padding([5, 8])
                 .style(button::text)
                 .on_press(Message::Edit(Edit::RemoveTable(id)))
                 .boxed(),

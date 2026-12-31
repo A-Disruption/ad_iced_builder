@@ -324,7 +324,7 @@ impl NodeKind {
             Self::ForEach { .. } => 4,
             Self::Rust(code) => 1 + code.lines().count().max(4),
         };
-        40.0 + 26.0 * rows as f32
+        48.0 + 27.0 * rows as f32
     }
 
     pub fn label(&self) -> &'static str {

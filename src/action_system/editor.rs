@@ -8,7 +8,7 @@ use super::node_body::{self, Choices, NODE_WIDTH};
 use crate::logic::Run;
 use iced::Widget as _;
 use crate::ui;
-use crate::ui::widget::{button, checkbox, column, container, row, scrollable, space, text, text_editor, text_input};
+use crate::ui::widget::{button, checkbox, column, container, row, rule, scrollable, space, text, text_editor, text_input};
 use iced::{Alignment, Element, Length, Point, Vector};
 use iced_nodegraph::prelude::*;
 use std::collections::HashMap;
@@ -303,10 +303,10 @@ pub fn view<'a>(
     let list = flows.iter().map(|flow| {
         let selected = open.is_some_and(|open| open.id == flow.id);
         let what = match (flow.enabled, run.problems_in(flow.id).count()) {
-            (false, _) => text("Off"),
-            (true, 0) => text(flow.trigger.label()),
-            (true, 1) => text("1 problem").style(problem),
-            (true, n) => text(format!("{n} problems")).style(problem),
+            (false, _) => text("Off").style(text::secondary),
+            (true, 0) => text(flow.trigger.label()).style(text::secondary),
+            (true, 1) => text("1 problem").style(text::danger),
+            (true, n) => text(format!("{n} problems")).style(text::danger),
         };
         button(column![text(&flow.name).size(ui::BODY), what.size(ui::SMALL)].spacing(2))
             .on_press(Message::Opened(flow.id))
@@ -316,7 +316,14 @@ pub fn view<'a>(
     });
     let list = container(
         column![
-            button(text("+ New flow").size(ui::BODY)).on_press(Message::Added).width(Length::Fill),
+            button(
+                row![crate::icon::plus().size(ui::BODY), text("New flow")]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+            )
+            .style(button::secondary)
+            .on_press(Message::Added)
+            .width(Length::Fill),
             scrollable(column(list).spacing(2)).height(Length::Fill),
         ]
         .spacing(8),
@@ -334,7 +341,7 @@ pub fn view<'a>(
         .center(Length::Fill)
         .boxed(),
     };
-    row![list, page].boxed()
+    row![list, rule::vertical(1), page].boxed()
 }
 
 /// The open flow's name and switches.
@@ -343,11 +350,10 @@ fn bar<'a>(flow: &'a AppFlow) -> Element<'a, Message> {
         row![
             text_input("Name", &flow.name)
                 .on_input(Message::Renamed)
-                .size(ui::BODY)
                 .width(Length::Fixed(240.0)),
-            checkbox(flow.enabled).label("On").size(ui::BODY).text_size(ui::SMALL).on_toggle(Message::Enabled),
+            checkbox(flow.enabled).label("On").on_toggle(Message::Enabled),
             space::horizontal(),
-            text("Right-click to add a node").size(ui::SMALL),
+            text("Right-click to add a node").size(ui::SMALL).style(text::secondary),
             button(text("Delete flow").size(ui::SMALL))
                 .on_press(Message::Deleted(flow.id))
                 .style(button::text),
@@ -421,20 +427,22 @@ fn canvas<'a>(
     iced::widget::stack![canvas, list].boxed()
 }
 
-fn problem(theme: &iced::Theme) -> text::Style {
-    text::Style { color: Some(theme.palette().danger.base.color), ..Default::default() }
-}
-
 fn card<'a>(
     title: &'a str,
     body: Element<'a, Message>,
     wrong: Vec<(u64, &'a str)>,
 ) -> Element<'a, Message> {
     let wrong = wrong.into_iter().map(|(_, why)| {
-        container(text(why).size(ui::SMALL).style(problem)).padding([0, 18]).boxed()
+        container(text(why).size(ui::SMALL).style(text::danger)).padding([0, 18]).boxed()
     });
-    container(column![text(title).size(ui::BODY), body].spacing(6).extend(wrong))
-        .padding([6, 4])
+    // In line with what is under it, between the pins.
+    let title = container(text(title).size(ui::BODY).font(iced::Font {
+        weight: iced::font::Weight::Semibold,
+        ..iced::Font::DEFAULT
+    }))
+    .padding([0.0, node_body::GUTTER + 4.0]);
+    container(column![title, body].spacing(8).extend(wrong))
+        .padding([10, 4])
         .width(Length::Fixed(NODE_WIDTH))
         .boxed()
 }
@@ -445,7 +453,7 @@ fn palette_list<'a>(palette: &'a Palette) -> Element<'a, Message> {
         [kind.label(), kind.description()].iter().any(|text| text.to_lowercase().contains(&wanted))
     });
     let kinds = kinds.map(|kind| {
-        button(column![text(kind.label()).size(ui::BODY), text(kind.description()).size(ui::SMALL)])
+        button(column![text(kind.label()).size(ui::BODY), text(kind.description()).size(ui::SMALL).style(text::secondary)])
             .on_press(Message::Picked(kind))
             .style(button::text)
             .width(Length::Fill)

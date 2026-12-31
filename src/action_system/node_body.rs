@@ -24,10 +24,10 @@ use iced_nodegraph::prelude::*;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-pub const NODE_WIDTH: f32 = 300.0;
-const SMALL: f32 = 11.0;
+pub const NODE_WIDTH: f32 = 330.0;
+const SMALL: f32 = ui::SMALL;
 /// Room for a pin on each side of a row, so that the pins are in a line.
-const GUTTER: f32 = 14.0;
+pub const GUTTER: f32 = 14.0;
 
 /// Something to pick, by what it is called.
 #[derive(Debug, Clone)]
@@ -69,6 +69,8 @@ impl PartialEq for WidgetChoice {
 pub struct Choices {
     pub types: TypeSystem,
     pub fields: Vec<(Choice<FieldRef>, Found)>,
+    /// State with a type that nothing here can pick, but a node may be set to.
+    pub others: Vec<Choice<FieldRef>>,
     pub widgets: Vec<Choice<WidgetChoice>>,
     pub destinations: Vec<Choice<Destination>>,
     /// The flows that wait to be run by another.
@@ -146,6 +148,7 @@ impl Choices {
             return;
         };
         let Some(ty) = found.ty.clone() else {
+            self.others.push(choice(format!("{view}: {}", found.name), field));
             return;
         };
         self.fields.push((choice(format!("{view}: {}", found.name), field.clone()), found));
@@ -175,6 +178,13 @@ impl Choices {
             _ => None,
         })
         .collect()
+    }
+
+    /// A field as something picked, also when it cannot be picked here.
+    fn named(&self, field: &FieldRef) -> Choice<FieldRef> {
+        let mut known = self.fields.iter().map(|(field, _)| field).chain(&self.others);
+        let known = known.find(|known| known.value == *field).cloned();
+        known.unwrap_or_else(|| choice("(gone)", field.clone()))
     }
 
     fn type_of(&self, field: &FieldRef) -> Option<&FieldType> {
@@ -296,10 +306,7 @@ fn field_picker<'a>(
     on: impl Fn(FieldRef) -> Message + 'a,
 ) -> Element<'a, Message> {
     let options: Vec<_> = choices.fields.iter().map(|(field, _)| field.clone()).collect();
-    let selected = selected.map(|field| {
-        let known = options.iter().find(|option| option.value == *field);
-        known.cloned().unwrap_or_else(|| choice("(gone)", field.clone()))
-    });
+    let selected = selected.map(|field| choices.named(field));
     pick(selected, options, "Choose a field", on)
 }
 
@@ -347,7 +354,7 @@ fn value_editor<'a>(
     };
     let source = sources.iter().find(|source| same(&source.value, value)).cloned();
     let set = on.clone();
-    let source = container(pick(source, sources, "From", set)).width(Length::Fixed(82.0));
+    let source = container(pick(source, sources, "From", set)).width(Length::Fixed(88.0));
 
     let editor: Element<'a, Message> = match value {
         Value::Typed(_) | Value::Variant(_) if variants.is_some() => {
@@ -915,7 +922,7 @@ pub fn trigger_body<'a>(flow: &'a AppFlow, choices: &'a Choices) -> Element<'a, 
                 let less = Trigger::Events(without(events, at));
                 let gone = small_button("\u{2715}", Message::TriggerWayRemoved(at, less));
                 let content =
-                    row![widget, container(what).width(Length::Fixed(84.0)), gone]
+                    row![widget, container(what).width(Length::Fixed(108.0)), gone]
                         .spacing(4)
                         .align_y(Alignment::Center);
                 rows.push(line(None, content, Some(Pin::Way(at))));
