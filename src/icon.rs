@@ -55,8 +55,8 @@ chrome_icons! {
     maximize_2 => "maximize-2",
     /// Give the other panes their room back.
     minimize_2 => "minimize-2",
-    /// The widget palette.
-    blocks => "blocks",
+    /// Something that went well.
+    check => "check",
     /// A tree row that is open.
     chevron_down => "chevron-down",
     /// Up one place.

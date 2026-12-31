@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use iced::Widget as _;
 use crate::ui;
-use crate::ui::widget::{hint, 
+use crate::ui::widget::{
+    hint,
     button, checkbox, column, container, pick_list, responsive, row, rule, space, stack, text, text_input,
     tooltip,
 };

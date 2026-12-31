@@ -3,8 +3,8 @@
 
 use crate::persistence::rows_beside;
 use iced::futures::channel::mpsc;
-use crate::ui;
-use crate::ui::widget::{button, column, container, row, space, text};
+use crate::{icon, ui};
+use crate::ui::widget::{button, column, container, row, text};
 use iced::{Center, Element, Fill, Subscription, Theme, Widget as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -159,16 +159,22 @@ pub fn view<'a>(news: &News, project: Option<&Path>) -> Element<'a, Message> {
         }
     };
     let words = column![text(title).size(ui::BODY)]
-        .extend(more.map(|more| text(more).size(ui::SMALL).boxed()))
+        .extend(more.map(|more| text(more).size(ui::SMALL).style(text::secondary).boxed()))
         .spacing(4)
         .width(Fill);
-    let bar = container(row![words, space(), buttons.spacing(8)].spacing(12).align_y(Center));
-    bar.padding([8, 16])
+    let tone = move |theme: &Theme| {
+        let palette = theme.palette();
+        if good { palette.success.base.color } else { palette.warning.base.color }
+    };
+    let sign = if good { icon::check() } else { icon::info() };
+    let sign = sign
+        .size(ui::TITLE)
+        .style(move |theme| text::Style { color: Some(tone(theme)), ..Default::default() });
+    container(row![sign, words, buttons.spacing(8)].spacing(12).align_y(Center))
+        .padding([8, 16])
         .width(Fill)
         .style(move |theme: &Theme| {
-            let palette = theme.palette();
-            let pair = if good { palette.success.weak } else { palette.warning.weak };
-            container::Style::default().background(pair.color).color(pair.text)
+            container::Style::default().background(tone(theme).scale_alpha(0.14))
         })
         .boxed()
 }

@@ -233,9 +233,9 @@ pub fn view<'a>(
                     .width(Length::Fill),
             )]),
             text(match design.system {
-                DesignSystem::Iced => "iced's own styles, and any made in the theme builder.",
+                DesignSystem::Iced => "iced's own styles, and any made on the Styles page.",
                 DesignSystem::Moonveil =>
-                    "Styles made in the theme builder do not apply here. Containers, text and \
+                    "Styles made on the Styles page do not apply here. Containers, text and \
                      buttons use Moonveil's; other widgets take its colors.",
             })
             .size(LABEL_SIZE)
@@ -250,7 +250,7 @@ pub fn view<'a>(
     };
 
     scroll_y(
-        container(column![
+        container(container(column![
             system,
             theme,
             steps(state, design),
@@ -258,7 +258,8 @@ pub fn view<'a>(
         ]
         .spacing(MAIN_SPACING))
             .width(Length::Fill.max(720))
-            .padding(10),
+            .padding(10))
+        .center_x(Length::Fill),
     )
     .width(Length::Fill)
     .height(Length::Fill)

@@ -4359,6 +4359,26 @@ mod tests {
         ));
         app.selected_view = Page::ThemeBuilder;
         shoot(&format!("screen_palette_{look}"), [1500.0, 950.0], app.view(editor), &app);
+
+        let news = [
+            follow::News::Done("Exported to C:/projects/shop".to_string()),
+            follow::News::Broken("line 12: a view needs a name".to_string()),
+            follow::News::Both(follow::Files::default(), None),
+        ];
+        let bars = column(news.iter().map(|news| {
+            follow::view(news, None).map(Message::File).boxed()
+        }));
+        shoot(&format!("news_{look}"), [1200.0, 180.0], bars.boxed(), &app);
+        for (name, pane) in [
+            ("button", theme_and_stylefn_builder::ThemePaneEnum::Button),
+            ("rule", theme_and_stylefn_builder::ThemePaneEnum::Rule),
+            ("input", theme_and_stylefn_builder::ThemePaneEnum::TextInput),
+        ] {
+            let _ = app
+                .custom_styles
+                .update(theme_and_stylefn_builder::Message::ChangeView(pane));
+            shoot(&format!("style_{name}_{look}"), [1500.0, 950.0], app.view(editor), &app);
+        }
     }
 
     /// The inspector of every kind of widget there is, side by side.

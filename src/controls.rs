@@ -13,7 +13,8 @@ use crate::design_system::Prop;
 use crate::icon;
 use crate::icon_lucide;
 use crate::ui;
-use crate::ui::widget::{hint, 
+use crate::ui::widget::{
+    hint,
     Column, Row, Space, button, checkbox, column, container, pick_list, radio, row, rule, scrollable,
     slider, space, text, text_editor, text_input, toggler, tooltip,
 };
@@ -6206,12 +6207,6 @@ pub fn padding_field<'a>(
 // rows runs to several screens. These lay small controls out in a wrapping row
 // instead, so the editor's width is actually used and related settings sit
 // beside each other.
-
-/// The width one control in the property grid occupies.
-///
-/// Wide enough for a pick list of anchor names, narrow enough that three fit
-/// across the editor at its default width.
-pub const FIELD_WIDTH: f32 = 168.0;
 
 /// How wide the label column is, down the left of every field.
 ///

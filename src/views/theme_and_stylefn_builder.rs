@@ -14,16 +14,20 @@ use crate::icon;
 use iced::clipboard;
 use iced::widget as plain;
 use crate::ui;
-use crate::ui::widget::{hint, 
-    Space, button, checkbox, column, combo_box, container, pick_list, radio, row,
-    scrollable, slider, text, text_editor, text_input, toggler, tooltip,
+use crate::controls::control_styling::MAIN_SPACING;
+use crate::controls::{
+    field, field_grid, note, pick_field, scroll_y, section, slider_field, text_field, toggle_field,
 };
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Task, Theme};
+use crate::ui::widget::{
+    Space, button, checkbox, column, combo_box, container, hint, pick_list, radio, row, rule,
+    slider, text, text_editor, text_input, toggler, tooltip,
+};
+use iced::theme::palette::Pair;
+use iced::{Background, Border, Color, Element, Length, Shadow, Task, Theme};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use tree_sitter_highlighter::{TreeSitterIcedHighlighter, TsSettings};
-use widgets::collapsible::collapsible;
 use widgets::color_picker_two::{SwatchGroup, color_picker_two};
 
 
@@ -87,30 +91,23 @@ fn color_to_hex(color: Color) -> String {
     )
 }
 
-/// A colour swatch that opens a picker, reporting the palette slot it hit.
+/// A colour with its name, on a swatch that opens a picker. It reports the
+/// palette slot it hit.
 ///
 /// This is the builder's replacement for the widgets crate's `ColorButton`,
 /// which went away with `color_picker`. `color_picker_two` is a surface the
 /// application opens rather than a self-contained button, so the swatch, the
 /// open flag and the palette-source lookup live here.
-fn color_button<'a>(
+fn color_field<'a>(
     label: &'a str,
     color: Color,
     theme: &Theme,
     open_slot: Option<&str>,
-    height: f32,
-    show_hex: bool,
     on_change: impl Fn(Color, Option<String>) -> Message + 'a,
 ) -> Element<'a, Message> {
     let is_open = open_slot == Some(label);
     let key = label.to_string();
     let toggle_key = key.clone();
-
-    let caption = if show_hex {
-        format!("{label}  {}", color_to_hex(color))
-    } else {
-        label.to_string()
-    };
 
     // Enough contrast to read the caption against whatever was picked.
     let caption_color = if color.r * 0.299 + color.g * 0.587 + color.b * 0.114 > 0.55 {
@@ -120,10 +117,12 @@ fn color_button<'a>(
     };
 
     let swatch = button(
-        container(text(caption).size(ui::SMALL).color(caption_color))
-            .center(Length::Fill)
-            .width(Length::Fill)
-            .height(Length::Fixed(height)),
+        container(
+            text(color_to_hex(color)).size(ui::SMALL).font(ui::CODE).color(caption_color),
+        )
+        .center(Length::Fill)
+        .width(Length::Fill)
+        .height(Length::Fixed(28.0)),
     )
     .padding(0)
     .style(move |theme: &Theme, _status| button::Style {
@@ -132,7 +131,7 @@ fn color_button<'a>(
         border: Border {
             color: theme.palette().background.strong.color,
             width: 1.0,
-            radius: 4.0.into(),
+            radius: 6.0.into(),
         },
         ..button::Style::default()
     })
@@ -153,8 +152,9 @@ fn color_button<'a>(
 
     // The picker renders a one-pixel anchor in place and hangs its surface off
     // that, so it sits beside the swatch rather than over it.
-    row![swatch, picker].boxed()
+    field(label, row![swatch, picker])
 }
+
 /// Shows what belongs to the project on the project's own background, inside
 /// a builder that has a theme of its own.
 fn in_project_theme<'a>(theme: &Theme, content: Element<'a, Message>) -> Element<'a, Message> {
@@ -192,6 +192,45 @@ pub enum ThemePaneEnum {
 }
 
 impl ThemePaneEnum {
+    /// What there is a page for.
+    const TABS: [Self; 13] = [
+        Self::ExtendedPalette,
+        Self::Button,
+        Self::Checkbox,
+        Self::Container,
+        Self::Menu,
+        Self::Picklist,
+        Self::Progressbar,
+        Self::Radio,
+        Self::Rule,
+        Self::Slider,
+        Self::TextEditor,
+        Self::TextInput,
+        Self::Toggler,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::ExtendedPalette => "Palette",
+            Self::Button => "Button",
+            Self::Checkbox => "Checkbox",
+            Self::Combobox => "Combo box",
+            Self::Container => "Container",
+            Self::Menu => "Menu",
+            Self::Panegrid => "Pane grid",
+            Self::Picklist => "Pick list",
+            Self::Progressbar => "Progress bar",
+            Self::QRCode => "QR code",
+            Self::Radio => "Radio",
+            Self::Rule => "Rule",
+            Self::Slider => "Slider",
+            Self::Table => "Table",
+            Self::TextEditor => "Text editor",
+            Self::TextInput => "Text input",
+            Self::Toggler => "Toggler",
+        }
+    }
+
     /// The style pane a widget type takes its styles from.
     ///
     /// The single-widget panels each name their pane inline; this is for the
@@ -1151,73 +1190,16 @@ impl CustomThemes {
             _ => self.show_style_builder(theme),
         };
 
-        column![
-            container(text("Themes and Styles").size(ui::TITLE),).center_x(Length::Fill),
-            row![
-                button(text("Palette Viewer"))
-                    .style(button::choice(self.selected_view == ThemePaneEnum::ExtendedPalette))
-                    .on_press(Message::ChangeView(ThemePaneEnum::ExtendedPalette)),
-                button(text("Button"))
-                    .style(button::choice(self.selected_view == ThemePaneEnum::Button))
-                    .on_press(Message::ChangeView(ThemePaneEnum::Button)),
-                button(text("Checkbox"))
-                    .style(button::choice(self.selected_view == ThemePaneEnum::Checkbox))
-                    .on_press(Message::ChangeView(ThemePaneEnum::Checkbox)),
-                button(text("Container"))
-                    .style(button::choice(self.selected_view == ThemePaneEnum::Container))
-                    .on_press(Message::ChangeView(ThemePaneEnum::Container)),
-                button(text("Menu"))
-                    .style(button::choice(self.selected_view == ThemePaneEnum::Menu))
-                    .on_press(Message::ChangeView(ThemePaneEnum::Menu)),
-                button(text("Pane Grid")).style(button::choice(self.selected_view == ThemePaneEnum::Panegrid)), //.on_press(Message::ChangeView(ThemePaneEnum::Panegrid)),
-                button(text("Picklist"))
-                    .style(button::choice(self.selected_view == ThemePaneEnum::Picklist))
-                    .on_press(Message::ChangeView(ThemePaneEnum::Picklist)),
-                button(text("Progressbar"))
-                    .style(button::choice(self.selected_view == ThemePaneEnum::Progressbar))
-                    .on_press(Message::ChangeView(ThemePaneEnum::Progressbar)),
-                button(text("QR Code")).style(button::choice(self.selected_view == ThemePaneEnum::QRCode)), //.on_press(Message::ChangeView(ThemePaneEnum::QRCode)),
-                button(text("Radio"))
-                    .style(button::choice(self.selected_view == ThemePaneEnum::Radio))
-                    .on_press(Message::ChangeView(ThemePaneEnum::Radio)),
-                button(text("Rule"))
-                    .style(button::choice(self.selected_view == ThemePaneEnum::Rule))
-                    .on_press(Message::ChangeView(ThemePaneEnum::Rule)),
-                button(text("Slider"))
-                    .style(button::choice(self.selected_view == ThemePaneEnum::Slider))
-                    .on_press(Message::ChangeView(ThemePaneEnum::Slider)),
-                button(text("Table")).style(button::choice(self.selected_view == ThemePaneEnum::Table)), //.on_press(Message::ChangeView(ThemePaneEnum::Table)),
-                button(text("Text Editor"))
-                    .style(button::choice(self.selected_view == ThemePaneEnum::TextEditor))
-                    .on_press(Message::ChangeView(ThemePaneEnum::TextEditor)),
-                button(text("Text Input"))
-                    .style(button::choice(self.selected_view == ThemePaneEnum::TextInput))
-                    .on_press(Message::ChangeView(ThemePaneEnum::TextInput)),
-                button(text("Toggler"))
-                    .style(button::choice(self.selected_view == ThemePaneEnum::Toggler))
-                    .on_press(Message::ChangeView(ThemePaneEnum::Toggler)),
-            ]
-            .spacing(10)
-            .wrap(),
-            content
-        ]
-        .spacing(10)
-        .boxed()
+        let tabs = ThemePaneEnum::TABS.map(|pane| {
+            button(text(pane.label()).size(ui::BODY))
+                .style(button::choice(self.selected_view == pane))
+                .on_press(Message::ChangeView(pane))
+                .boxed()
+        });
+        column![row(tabs).spacing(4).wrap(), rule::horizontal(1), content].spacing(10).boxed()
     }
 
     pub fn show_style_builder<'a>(&'a self, theme: &'a Theme) -> Element<'a, Message> {
-        let has_statuses = matches!(
-            self.selected_view,
-            ThemePaneEnum::Button
-                | ThemePaneEnum::Checkbox
-                | ThemePaneEnum::TextEditor
-                | ThemePaneEnum::TextInput
-                | ThemePaneEnum::Picklist
-                | ThemePaneEnum::Slider
-                | ThemePaneEnum::Radio
-                | ThemePaneEnum::Toggler
-                | ThemePaneEnum::Combobox
-        );
         let is_active_status = self.editing_status == EditingStatus::Active;
         let status = self.editing_status;
         let status_override = match status {
@@ -1271,673 +1253,301 @@ impl CustomThemes {
             )
         };
 
-        let content = column![
-            container(text(format!("{} Style", self.selected_view)).size(ui::TITLE))
-                .center_x(Length::Fill),
-            // Status tab row for widgets with Status variants
-            if has_statuses {
-                let statuses: &[(&str, EditingStatus)] = match self.selected_view {
-                    ThemePaneEnum::Button => &[
-                        ("Active", EditingStatus::Active),
-                        ("Hovered", EditingStatus::Hovered),
-                        ("Pressed", EditingStatus::Pressed),
-                        ("Disabled", EditingStatus::Disabled),
-                    ],
-                    ThemePaneEnum::Checkbox => &[
-                        ("Active", EditingStatus::Active),
-                        ("Hovered", EditingStatus::Hovered),
-                        ("Disabled", EditingStatus::Disabled),
-                    ],
-                    ThemePaneEnum::TextInput => &[
-                        ("Active", EditingStatus::Active),
-                        ("Hovered", EditingStatus::Hovered),
-                        ("Focused", EditingStatus::Focused),
-                        ("Disabled", EditingStatus::Disabled),
-                    ],
-                    ThemePaneEnum::TextEditor => &[
-                        ("Active", EditingStatus::Active),
-                        ("Hovered", EditingStatus::Hovered),
-                        ("Focused", EditingStatus::Focused),
-                        ("Disabled", EditingStatus::Disabled),
-                    ],
-                    ThemePaneEnum::Picklist => &[
-                        ("Active", EditingStatus::Active),
-                        ("Hovered", EditingStatus::Hovered),
-                        ("Opened", EditingStatus::Focused),
-                    ],
-                    ThemePaneEnum::Slider => &[
-                        ("Active", EditingStatus::Active),
-                        ("Hovered", EditingStatus::Hovered),
-                        ("Dragged", EditingStatus::Pressed),
-                    ],
-                    ThemePaneEnum::Radio => &[
-                        ("Active", EditingStatus::Active),
-                        ("Hovered", EditingStatus::Hovered),
-                    ],
-                    ThemePaneEnum::Toggler => &[
-                        ("Active", EditingStatus::Active),
-                        ("Hovered", EditingStatus::Hovered),
-                        ("Disabled", EditingStatus::Disabled),
-                    ],
-                    ThemePaneEnum::Combobox => &[
-                        ("Active", EditingStatus::Active),
-                        ("Hovered", EditingStatus::Hovered),
-                        ("Focused", EditingStatus::Focused),
-                        ("Disabled", EditingStatus::Disabled),
-                    ],
-                    _ => &[],
-                };
-                let mut r = row![].spacing(4);
-                for (label, s) in statuses {
-                    let s = *s;
-                    let has_override = match s {
-                        EditingStatus::Hovered => self.status_hovered_override.is_some(),
-                        EditingStatus::Pressed => self.status_pressed_override.is_some(),
-                        EditingStatus::Disabled => self.status_disabled_override.is_some(),
-                        EditingStatus::Focused => self.status_focused_override.is_some(),
-                        EditingStatus::Active => false,
-                    };
-                    let display = if has_override {
-                        format!("{}*", label)
-                    } else {
-                        label.to_string()
-                    };
-                    r = r.push(
-                        button(text(display))
-                            .style(button::choice(self.editing_status == s))
-                            .on_press(Message::SetEditingStatus(s)),
-                    );
+        use ThemePaneEnum as Pane;
+        let pane = self.selected_view;
+        let open = self.open_color_picker.as_deref();
+        let color = |label, color, on_change: fn(Color, Option<String>) -> Message| {
+            color_field(label, color, &self.theme, open, on_change)
+        };
+        // One that each state can have for itself.
+        let state_color = |label, which: StatusColorField, color| {
+            color_field(label, color, &self.theme, open, move |color, source| {
+                if !is_active_status {
+                    return Message::UpdateStatusColor { status, field: which, color, source };
                 }
-                r.boxed()
-            } else {
-                Space::new().boxed()
-            },
-            if self.selected_view != ThemePaneEnum::Rule {
-                row![
-                    column![
-                        container(text("text_color").size(ui::TITLE)).center_x(Length::Fill),
-                        color_button(
-                            if is_active_status {
-                                "text_color"
-                            } else {
-                                "text_color (override)"
-                            },
-                            current_text_color,
-                            &self.theme,
-                            self.open_color_picker.as_deref(),
-                            50.0,
-                            true,
-                            move |color, source| {
-                                if is_active_status {
-                                    Message::UpdateTextColor { color, source }
-                                } else {
-                                    Message::UpdateStatusColor {
-                                        status,
-                                        field: StatusColorField::Text,
-                                        color,
-                                        source,
-                                    }
-                                }
-                            },
-                        ),
-                    ]
-                    .width(Length::FillPortion(1)),
-                    column![
-                        container(text("background color").size(ui::TITLE)).center_x(Length::Fill),
-                        color_button(
-                            if is_active_status {
-                                "background color"
-                            } else {
-                                "background color (override)"
-                            },
-                            current_background_color,
-                            &self.theme,
-                            self.open_color_picker.as_deref(),
-                            50.0,
-                            true,
-                            move |color, source| {
-                                if is_active_status {
-                                    Message::UpdateBackgroundColor { color, source }
-                                } else {
-                                    Message::UpdateStatusColor {
-                                        status,
-                                        field: StatusColorField::Background,
-                                        color,
-                                        source,
-                                    }
-                                }
-                            },
-                        ),
-                    ]
-                    .width(Length::FillPortion(1)),
-                ]
-                .spacing(10)
-                .boxed()
-            } else {
-                Space::new().boxed()
-            },
-            if matches!(
-                self.selected_view,
-                ThemePaneEnum::Checkbox
-                    | ThemePaneEnum::TextInput
-                    | ThemePaneEnum::Picklist
-                    | ThemePaneEnum::Slider
-                    | ThemePaneEnum::Radio
-                    | ThemePaneEnum::Toggler
-                    | ThemePaneEnum::Combobox
-            ) {
-                row![
-                    column![
-                        container(text("icon_color").size(ui::TITLE)).center_x(Length::Fill),
-                        color_button(
-                            if is_active_status {
-                                "icon_color"
-                            } else {
-                                "icon_color (override)"
-                            },
-                            current_icon_color,
-                            &self.theme,
-                            self.open_color_picker.as_deref(),
-                            50.0,
-                            true,
-                            move |color, source| {
-                                if is_active_status {
-                                    Message::UpdateIconColor { color, source }
-                                } else {
-                                    Message::UpdateStatusColor {
-                                        status,
-                                        field: StatusColorField::Icon,
-                                        color,
-                                        source,
-                                    }
-                                }
-                            },
-                        ),
-                    ]
-                    .width(Length::FillPortion(1)),
-                ]
-                .spacing(10)
-            } else {
-                row![]
-            },
-            if matches!(
-                self.selected_view,
-                ThemePaneEnum::TextInput
-                    | ThemePaneEnum::TextEditor
-                    | ThemePaneEnum::Menu
-                    | ThemePaneEnum::Picklist
-                    | ThemePaneEnum::Combobox
-            ) && self.editing_status == EditingStatus::Active
-            {
-                column![
-                    row![
-                        if matches!(
-                            self.selected_view,
-                            ThemePaneEnum::TextInput
-                                | ThemePaneEnum::TextEditor
-                                | ThemePaneEnum::Picklist
-                                | ThemePaneEnum::Combobox
-                        ) {
-                            column![
-                                container(text("placeholder color").size(ui::TITLE))
-                                    .center_x(Length::Fill),
-                                color_button(
-                                    "placeholder color",
-                                    self.placeholder_color,
-                                    &self.theme,
-                                    self.open_color_picker.as_deref(),
-                                    50.0,
-                                    true,
-                                    |color, source| {
-                                        Message::UpdatePlaceholderColor { color, source }
-                                    },
-                                ),
-                            ]
-                            .width(Length::FillPortion(1))
-                            .boxed()
-                        } else {
-                            Space::new().width(Length::FillPortion(1)).boxed()
-                        },
-                        if matches!(
-                            self.selected_view,
-                            ThemePaneEnum::TextInput
-                                | ThemePaneEnum::TextEditor
-                                | ThemePaneEnum::Combobox
-                        ) {
-                            column![
-                                container(text("selection color").size(ui::TITLE))
-                                    .center_x(Length::Fill),
-                                color_button(
-                                    "selection color",
-                                    self.selection_color,
-                                    &self.theme,
-                                    self.open_color_picker.as_deref(),
-                                    50.0,
-                                    true,
-                                    |color, source| {
-                                        Message::UpdateSelectionColor { color, source }
-                                    },
-                                ),
-                            ]
-                            .width(Length::FillPortion(1))
-                            .boxed()
-                        } else {
-                            Space::new().width(Length::FillPortion(1)).boxed()
-                        },
-                    ]
-                    .spacing(10),
-                    if matches!(
-                        self.selected_view,
-                        ThemePaneEnum::Menu | ThemePaneEnum::Combobox
-                    ) {
-                        column![
-                            container(text("Menu Style").size(ui::TITLE)).center_x(Length::Fill),
-                            row![
-                                column![
-                                    container(text("selected text color").size(ui::TITLE))
-                                        .center_x(Length::Fill),
-                                    color_button(
-                                        "selected text color",
-                                        self.selected_text_color,
-                                        &self.theme,
-                                        self.open_color_picker.as_deref(),
-                                        50.0,
-                                        true,
-                                        |color, source| {
-                                            Message::UpdateSelectedTextColor { color, source }
-                                        },
-                                    ),
-                                ]
-                                .width(Length::FillPortion(1)),
-                                column![
-                                    container(text("selected bg color").size(ui::TITLE))
-                                        .center_x(Length::Fill),
-                                    color_button(
-                                        "selected background color",
-                                        self.selected_background_color,
-                                        &self.theme,
-                                        self.open_color_picker.as_deref(),
-                                        50.0,
-                                        true,
-                                        |color, source| {
-                                        Message::UpdateSelectedBackgroundColor { color, source }
-                                    },
-                                    ),
-                                ]
-                                .width(Length::FillPortion(1)),
-                            ]
-                            .spacing(10),
-                        ]
-                        .spacing(10)
-                        .boxed()
-                    } else {
-                        Space::new().boxed()
-                    },
-                ]
-                .spacing(10)
-            } else {
-                column![]
-            },
-            if self.selected_view == ThemePaneEnum::Rule {
-                column![
-                    container(text("Fill Mode").size(ui::TITLE)).center_x(Length::Fill),
-                    row![
-                        button(text("Full"))
-                            .style(button::choice(matches!(self.rule_fill_mode, RuleFillMode::Full)))
-                            .on_press(Message::UpdateRuleFillMode(RuleFillMode::Full)),
-                        button(text("Percent"))
-                            .style(button::choice(matches!(self.rule_fill_mode, RuleFillMode::Percent(_))))
-                            .on_press(Message::UpdateRuleFillMode(RuleFillMode::Percent(80.0))),
-                        button(text("Padded"))
-                            .style(button::choice(matches!(self.rule_fill_mode, RuleFillMode::Padded(_))))
-                            .on_press(Message::UpdateRuleFillMode(RuleFillMode::Padded(10))),
-                        button(text("Asymmetric"))
-                            .style(button::choice(matches!(
-                                    self.rule_fill_mode,
-                                    RuleFillMode::AsymmetricPadding(_, _)
-                                )))
-                            .on_press(Message::UpdateRuleFillMode(
-                                RuleFillMode::AsymmetricPadding(10, 20)
-                            )),
-                    ]
-                    .spacing(5)
-                    .wrap(),
-                    match &self.rule_fill_mode {
-                        RuleFillMode::Percent(p) => {
-                            let p = *p;
-                            column![
-                                text(format!("Percent: {:.0}%", p)).size(ui::BODY),
-                                slider(1.0..=100.0, p, |v| Message::UpdateRuleFillMode(
-                                    RuleFillMode::Percent(v)
-                                ))
-                                .step(1.0),
-                            ]
-                            .spacing(5)
-                        }
-                        RuleFillMode::Padded(pad) => {
-                            let pad = *pad;
-                            column![
-                                text(format!("Padding: {}", pad)).size(ui::BODY),
-                                slider(0.0..=100.0, pad as f32, |v| Message::UpdateRuleFillMode(
-                                    RuleFillMode::Padded(v as u16)
-                                ))
-                                .step(1.0),
-                            ]
-                            .spacing(5)
-                        }
-                        RuleFillMode::AsymmetricPadding(a, b) => {
-                            let (a, b) = (*a, *b);
-                            column![
-                                text(format!("Left: {}  Right: {}", a, b)).size(ui::BODY),
-                                slider(
-                                    0.0..=100.0,
-                                    a as f32,
-                                    move |v| Message::UpdateRuleFillMode(
-                                        RuleFillMode::AsymmetricPadding(v as u16, b)
-                                    )
-                                )
-                                .step(1.0),
-                                slider(
-                                    0.0..=100.0,
-                                    b as f32,
-                                    move |v| Message::UpdateRuleFillMode(
-                                        RuleFillMode::AsymmetricPadding(a, v as u16)
-                                    )
-                                )
-                                .step(1.0),
-                            ]
-                            .spacing(5)
-                        }
-                        _ => column![],
-                    },
-                ]
-                .spacing(10)
-            } else {
-                column![]
-            },
-            column![
-                container(text("Border").size(ui::TITLE)).center_x(Length::Fill),
-                row![
-                    column![
-                        text("Width:").size(ui::TITLE),
-                        slider(0.0..=30.0, self.border_width, Message::UpdateBorderWidth).step(1.0),
-                        text(format!("{:.0}", self.border_width)).size(ui::SMALL).center(),
-                    ]
-                    .width(Length::FillPortion(1))
-                    .align_x(Alignment::Center),
-                    column![
-                        container(text("border color").size(ui::TITLE)).center_x(Length::Fill),
-                        color_button(
-                            if is_active_status {
-                                "border color"
-                            } else {
-                                "border color (override)"
-                            },
-                            current_border_color,
-                            &self.theme,
-                            self.open_color_picker.as_deref(),
-                            50.0,
-                            true,
-                            move |color, source| {
-                                if is_active_status {
-                                    Message::UpdateBorderColor { color, source }
-                                } else {
-                                    Message::UpdateStatusColor {
-                                        status,
-                                        field: StatusColorField::Border,
-                                        color,
-                                        source,
-                                    }
-                                }
-                            },
-                        ),
-                    ]
-                    .width(Length::FillPortion(1)),
-                    if has_statuses && !is_active_status {
-                        button(text("Reset to auto"))
-                            .style(button::text)
-                            .on_press(Message::ResetStatusOverride(status))
-                            .boxed()
-                    } else {
-                        Space::new().boxed()
-                    },
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
-                container(text("border radius").size(ui::TITLE)).center_x(Length::Fill),
-                row![
-                    column![
-                        text("Top left").size(ui::TITLE),
-                        slider(
-                            0.0..=30.0,
-                            self.border_radius_top_left,
-                            Message::UpdateBorderRadiusTopLeft
-                        )
-                        .step(1.0),
-                        text(format!("{:.0}", self.border_radius_top_left))
-                            .size(ui::SMALL)
-                            .center(),
-                    ]
-                    .spacing(5),
-                    column![
-                        text("Top right").size(ui::TITLE),
-                        slider(
-                            0.0..=30.0,
-                            self.border_radius_top_right,
-                            Message::UpdateBorderRadiusTopRight
-                        )
-                        .step(1.0),
-                        text(format!("{:.0}", self.border_radius_top_right))
-                            .size(ui::SMALL)
-                            .center(),
-                    ]
-                    .spacing(5),
-                ]
-                .spacing(10),
-                row![
-                    column![
-                        text("Bottom left").size(ui::TITLE),
-                        slider(
-                            0.0..=30.0,
-                            self.border_radius_bottom_left,
-                            Message::UpdateBorderRadiusBottomLeft
-                        )
-                        .step(1.0),
-                        text(format!("{:.0}", self.border_radius_bottom_left))
-                            .size(ui::SMALL)
-                            .center(),
-                    ]
-                    .spacing(5),
-                    column![
-                        text("Bottom right").size(ui::TITLE),
-                        slider(
-                            0.0..=30.0,
-                            self.border_radius_bottom_right,
-                            Message::UpdateBorderRadiusBottomRight
-                        )
-                        .step(1.0),
-                        text(format!("{:.0}", self.border_radius_bottom_right))
-                            .size(ui::SMALL)
-                            .center(),
-                    ]
-                    .spacing(5),
-                ]
-                .spacing(10),
-            ]
-            .spacing(10),
-            if matches!(
-                self.selected_view,
-                ThemePaneEnum::Container
-                    | ThemePaneEnum::Button
-                    | ThemePaneEnum::Menu
-                    | ThemePaneEnum::Combobox
-            ) {
-                column![
-                    container(text("Shadow").size(ui::TITLE)).center_x(Length::Fill),
-                    row![
-                        column![
-                            Space::new().width(Length::Fill).height(Length::Fixed(10.0)),
-                            checkbox(self.shadow_enabled)
-                                .on_toggle(Message::UpdateShadowEnabled)
-                                .label("Enable Shadow"),
-                        ]
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                        if self.shadow_enabled {
-                            column![
-                                container(text("shadow color").size(ui::TITLE)).center_x(Length::Fill),
-                                color_button(
-                                    "shadow color",
-                                    self.shadow_color,
-                                    &self.theme,
-                                    self.open_color_picker.as_deref(),
-                                    50.0,
-                                    true,
-                                    |color, source| {
-                                        Message::UpdateShadowColor { color, source }
-                                    },
-                                )
-                            ]
-                            .width(Length::FillPortion(1))
-                        } else {
-                            column![].width(Length::FillPortion(1))
-                        }
-                    ]
-                    .align_y(Alignment::Start),
-                    if self.shadow_enabled {
-                        column![
-                            row![
-                                column![
-                                    text("Offset X").size(ui::SMALL),
-                                    slider(
-                                        -20.0..=20.0,
-                                        self.shadow_offset_x,
-                                        Message::UpdateShadowOffsetX
-                                    )
-                                    .step(1.0),
-                                    text(format!("{:.0}", self.shadow_offset_x))
-                                        .size(ui::SMALL)
-                                        .center(),
-                                ],
-                                column![
-                                    text("Offset Y").size(ui::SMALL),
-                                    slider(
-                                        -20.0..=20.0,
-                                        self.shadow_offset_y,
-                                        Message::UpdateShadowOffsetY
-                                    )
-                                    .step(1.0),
-                                    text(format!("{:.0}", self.shadow_offset_y))
-                                        .size(ui::SMALL)
-                                        .center(),
-                                ],
-                            ]
-                            .spacing(15),
-                            column![
-                                text("Blur Radius").size(ui::SMALL),
-                                slider(
-                                    0.0..=50.0,
-                                    self.shadow_blur_radius,
-                                    Message::UpdateShadowBlurRadius
-                                )
-                                .step(1.0),
-                                text(format!("{:.0}", self.shadow_blur_radius))
-                                    .size(ui::SMALL)
-                                    .center(),
-                            ],
-                        ]
-                        .spacing(10)
-                    } else {
-                        column![]
-                    },
-                ]
-                .spacing(10)
-            } else {
-                column![]
-            },
-            if matches!(
-                self.selected_view,
-                ThemePaneEnum::Container | ThemePaneEnum::Button | ThemePaneEnum::Rule
-            ) {
-                column![
-                    container(text("Snap").size(ui::TITLE)).center_x(Length::Fill),
-                    checkbox(self.snap)
-                        .label("Enable Snap")
-                        .on_toggle(Message::UpdateSnap),
-                ]
-                .spacing(10)
-            } else {
-                column![]
-            },
-        ]
-        .spacing(15)
-        .padding(15);
-
-        let saved_styles_list: Element<_> = {
-            if let Some(style_map) = self.styles.get(&self.selected_view) {
-                if !style_map.is_empty() {}
-            }
-
-            let styles_for_view = self.styles.get(&self.selected_view);
-
-            if styles_for_view.is_none() {
-                container(text("No styles saved for this widget yet.").center()).boxed()
-            } else {
-                let list_content = column(
-                    styles_for_view
-                        .unwrap()
-                        .iter()
-                        .map(|(name, definition)| {
-                            let preview_style = Self::preview_swatch_style(definition, &theme);
-
-                            button(
-                                container(text(name).size(ui::SMALL).center())
-                                    .center(Length::Fill)
-                                    .width(Length::Fill)
-                                    .height(Length::Fixed(30.0))
-                                    .style(move |_: &Theme| preview_style),
-                            )
-                            .style(button::text)
-                            .width(Length::Fill)
-                            .on_press(Message::SelectStyle(name.clone()))
-                        })
-                        .collect::<Vec<_>>(),
-                )
-                .padding(10)
-                .spacing(5);
-
-                crate::controls::scroll_y(list_content).boxed()
-            }
+                match which {
+                    StatusColorField::Text => Message::UpdateTextColor { color, source },
+                    StatusColorField::Background => {
+                        Message::UpdateBackgroundColor { color, source }
+                    }
+                    StatusColorField::Border => Message::UpdateBorderColor { color, source },
+                    StatusColorField::Icon => Message::UpdateIconColor { color, source },
+                }
+            })
         };
 
-        let style_selection = column![
-            // The list of saved styles
-            collapsible("Saved Styles", saved_styles_list)
-                .style(ui::fold)
-                .title_alignment(Alignment::Center)
-                .collapse_icon(icon::chevron_down())
-                .expand_icon(icon::chevron_right()),
-            // The controls for saving a new style
-            container(
-                column![
-                    text_input("Enter Style Name...", &self.style_name)
-                        .on_input(Message::UpdateStyleName)
-                        .padding(10),
-                    row![
-                        button(text("Save Style"))
-                            .on_press(Message::SaveStyle)
-                            .style(button::secondary),
-                        button(text("Reset to Default"))
-                            .on_press(Message::ResetToDefault)
-                            .style(button::secondary),
-                    ]
-                    .spacing(10),
-                ]
-                .spacing(10)
-                .align_x(Alignment::Center),
+        let states: &[(&str, EditingStatus)] = match pane {
+            Pane::Button => &[
+                ("Active", EditingStatus::Active),
+                ("Hovered", EditingStatus::Hovered),
+                ("Pressed", EditingStatus::Pressed),
+                ("Disabled", EditingStatus::Disabled),
+            ],
+            Pane::Checkbox | Pane::Toggler => &[
+                ("Active", EditingStatus::Active),
+                ("Hovered", EditingStatus::Hovered),
+                ("Disabled", EditingStatus::Disabled),
+            ],
+            Pane::TextInput | Pane::TextEditor | Pane::Combobox => &[
+                ("Active", EditingStatus::Active),
+                ("Hovered", EditingStatus::Hovered),
+                ("Focused", EditingStatus::Focused),
+                ("Disabled", EditingStatus::Disabled),
+            ],
+            Pane::Picklist => &[
+                ("Active", EditingStatus::Active),
+                ("Hovered", EditingStatus::Hovered),
+                ("Opened", EditingStatus::Focused),
+            ],
+            Pane::Slider => &[
+                ("Active", EditingStatus::Active),
+                ("Hovered", EditingStatus::Hovered),
+                ("Dragged", EditingStatus::Pressed),
+            ],
+            Pane::Radio => &[
+                ("Active", EditingStatus::Active),
+                ("Hovered", EditingStatus::Hovered),
+            ],
+            _ => &[],
+        };
+        let state = (!states.is_empty()).then(|| {
+            let tabs = states.iter().map(|(label, state)| {
+                let changed = match state {
+                    EditingStatus::Hovered => self.status_hovered_override.is_some(),
+                    EditingStatus::Pressed => self.status_pressed_override.is_some(),
+                    EditingStatus::Disabled => self.status_disabled_override.is_some(),
+                    EditingStatus::Focused => self.status_focused_override.is_some(),
+                    EditingStatus::Active => false,
+                };
+                let label = if changed { format!("{label}*") } else { label.to_string() };
+                button(text(label).size(ui::SMALL))
+                    .style(button::choice(status == *state))
+                    .on_press(Message::SetEditingStatus(*state))
+                    .boxed()
+            });
+            let reset = status_override.map(|_| {
+                button(text("Follow Active again").size(ui::SMALL))
+                    .style(button::secondary)
+                    .on_press(Message::ResetStatusOverride(status))
+                    .boxed()
+            });
+            let body = column![
+                row(tabs).spacing(4),
+                note("A state follows Active until you change a color of it."),
+            ]
+            .extend(reset)
+            .spacing(8);
+            section("State", body)
+        });
+
+        let has_icon = matches!(
+            pane,
+            Pane::Checkbox
+                | Pane::TextInput
+                | Pane::Picklist
+                | Pane::Slider
+                | Pane::Radio
+                | Pane::Toggler
+                | Pane::Combobox
+        );
+        let has_selection =
+            is_active_status && matches!(pane, Pane::TextInput | Pane::TextEditor | Pane::Combobox);
+        let has_placeholder = has_selection || is_active_status && pane == Pane::Picklist;
+        let mut colors = Vec::new();
+        if pane != Pane::Rule {
+            colors.push(state_color("Text", StatusColorField::Text, current_text_color));
+            colors.push(state_color(
+                "Background",
+                StatusColorField::Background,
+                current_background_color,
+            ));
+        }
+        if has_icon {
+            colors.push(state_color("Icon", StatusColorField::Icon, current_icon_color));
+        }
+        if has_placeholder {
+            colors.push(color("Placeholder", self.placeholder_color, |color, source| {
+                Message::UpdatePlaceholderColor { color, source }
+            }));
+        }
+        if has_selection {
+            colors.push(color("Selection", self.selection_color, |color, source| {
+                Message::UpdateSelectionColor { color, source }
+            }));
+        }
+        let colors = (!colors.is_empty()).then(|| section("Colors", field_grid(colors)));
+
+        let picked = (is_active_status && matches!(pane, Pane::Menu | Pane::Combobox)).then(|| {
+            section(
+                "Selected item",
+                field_grid(vec![
+                    color("Item text", self.selected_text_color, |color, source| {
+                        Message::UpdateSelectedTextColor { color, source }
+                    }),
+                    color("Item background", self.selected_background_color, |color, source| {
+                        Message::UpdateSelectedBackgroundColor { color, source }
+                    }),
+                ]),
+            )
+        });
+
+        let line = (pane == Pane::Rule).then(|| {
+            const MODES: [&str; 4] = ["Full", "Percent", "Padded", "Asymmetric"];
+            let slide = |label, range, value: f32, set: Box<dyn Fn(f32) -> RuleFillMode + 'a>| {
+                slider_field(label, range, value, move |value| {
+                    Message::UpdateRuleFillMode(set(value))
+                })
+            };
+            let (mode, details) = match self.rule_fill_mode {
+                RuleFillMode::Full => (0, vec![]),
+                RuleFillMode::Percent(percent) => (
+                    1,
+                    vec![slide("Percent", 1.0..=100.0, percent, Box::new(RuleFillMode::Percent))],
+                ),
+                RuleFillMode::Padded(room) => (
+                    2,
+                    vec![slide(
+                        "Padding",
+                        0.0..=100.0,
+                        room.into(),
+                        Box::new(|room| RuleFillMode::Padded(room as u16)),
+                    )],
+                ),
+                RuleFillMode::AsymmetricPadding(first, last) => (
+                    3,
+                    vec![
+                        slide(
+                            "Left",
+                            0.0..=100.0,
+                            first.into(),
+                            Box::new(move |first| {
+                                RuleFillMode::AsymmetricPadding(first as u16, last)
+                            }),
+                        ),
+                        slide(
+                            "Right",
+                            0.0..=100.0,
+                            last.into(),
+                            Box::new(move |last| {
+                                RuleFillMode::AsymmetricPadding(first, last as u16)
+                            }),
+                        ),
+                    ],
+                ),
+            };
+            let mut fields = vec![pick_field("Fill", MODES[mode], MODES, |mode| {
+                Message::UpdateRuleFillMode(match mode {
+                    "Percent" => RuleFillMode::Percent(80.0),
+                    "Padded" => RuleFillMode::Padded(10),
+                    "Asymmetric" => RuleFillMode::AsymmetricPadding(10, 20),
+                    _ => RuleFillMode::Full,
+                })
+            })];
+            fields.extend(details);
+            section("Line", field_grid(fields))
+        });
+
+        let corner = |label, radius, set: fn(f32) -> Message| {
+            slider_field(label, 0.0..=30.0, radius, set)
+        };
+        let mut border = vec![
+            state_color("Border color", StatusColorField::Border, current_border_color),
+            slider_field("Width", 0.0..=30.0, self.border_width, Message::UpdateBorderWidth),
+            corner("Top left", self.border_radius_top_left, Message::UpdateBorderRadiusTopLeft),
+            corner("Top right", self.border_radius_top_right, Message::UpdateBorderRadiusTopRight),
+            corner(
+                "Bottom left",
+                self.border_radius_bottom_left,
+                Message::UpdateBorderRadiusBottomLeft,
             ),
-        ]
-        .spacing(15);
+            corner(
+                "Bottom right",
+                self.border_radius_bottom_right,
+                Message::UpdateBorderRadiusBottomRight,
+            ),
+        ];
+        if matches!(pane, Pane::Container | Pane::Button | Pane::Rule) {
+            border.push(toggle_field("Snap to pixels", self.snap, Message::UpdateSnap));
+        }
+        let border = section("Border", field_grid(border));
+
+        let has_shadow =
+            matches!(pane, Pane::Container | Pane::Button | Pane::Menu | Pane::Combobox);
+        let shadow = has_shadow.then(|| {
+            let mut fields =
+                vec![toggle_field("Shadow", self.shadow_enabled, Message::UpdateShadowEnabled)];
+            if self.shadow_enabled {
+                fields.extend([
+                    color("Shadow color", self.shadow_color, |color, source| {
+                        Message::UpdateShadowColor { color, source }
+                    }),
+                    slider_field(
+                        "Across",
+                        -20.0..=20.0,
+                        self.shadow_offset_x,
+                        Message::UpdateShadowOffsetX,
+                    ),
+                    slider_field(
+                        "Down",
+                        -20.0..=20.0,
+                        self.shadow_offset_y,
+                        Message::UpdateShadowOffsetY,
+                    ),
+                    slider_field(
+                        "Blur",
+                        0.0..=50.0,
+                        self.shadow_blur_radius,
+                        Message::UpdateShadowBlurRadius,
+                    ),
+                ]);
+            }
+            section("Shadow", field_grid(fields))
+        });
+
+        let saved = self.styles.get(&pane).into_iter().flatten().map(|(name, definition)| {
+            let look = Self::preview_swatch_style(definition, theme);
+            button(
+                container(text(name).size(ui::SMALL))
+                    .center(Length::Fill)
+                    .height(Length::Fixed(30.0))
+                    .style(move |_: &Theme| look),
+            )
+            .style(button::text)
+            .padding(2)
+            .width(Length::Fill)
+            .on_press(Message::SelectStyle(name.clone()))
+            .boxed()
+        });
+        let saved: Vec<_> = saved.collect();
+        let saved = match saved.is_empty() {
+            true => note("None for this widget yet. Give one a name and save it.").boxed(),
+            false => column(saved).spacing(4).boxed(),
+        };
+        let can_save = (!self.style_name.is_empty()).then_some(Message::SaveStyle);
+        let saved = section(
+            "Saved styles",
+            column![
+                saved,
+                text_field("Name", "", &self.style_name, Message::UpdateStyleName),
+                row![
+                    button(text("Save style").size(ui::SMALL)).on_press_maybe(can_save),
+                    button(text("Start over").size(ui::SMALL))
+                        .style(button::secondary)
+                        .on_press(Message::ResetToDefault),
+                ]
+                .spacing(8),
+            ]
+            .spacing(8),
+        );
+
+        let settings = column![saved]
+            .extend(state)
+            .extend(colors)
+            .extend(picked)
+            .extend(line)
+            .push(border)
+            .extend(shadow)
+            .spacing(MAIN_SPACING);
 
         let current_definition = self.current_style_definition();
         let preview_content: Element<'_, Message> = match self.selected_view {
@@ -2159,27 +1769,26 @@ impl CustomThemes {
                 };
 
             column![
-                container(text("Style Code").size(ui::TITLE)).center_x(Length::Fill),
+                note("Code"),
                 internal_overlay(
                     code_element,
                     hint(
                         button(icon::copy())
                             .style(button::text)
                             .on_press(Message::CopyCode(code_string)),
-                        "Copy current file",
+                        "Copy the code",
                     )
                     .position(tooltip::Position::Left),
                 )
             ]
-            .spacing(10)
+            .spacing(6)
             .height(Length::Fill)
         };
 
         row![
-            crate::controls::scroll_y(column![style_selection, content].spacing(10))
-                .width(Length::Fixed(420.0)),
+            scroll_y(settings).width(Length::Fixed(400.0)).height(Length::Fill),
             column![
-                container(text("Live Preview").size(ui::TITLE)).center_x(Length::Fill),
+                note("Preview, in the project's theme"),
                 in_project_theme(
                     theme,
                     container(preview_content).center_x(Length::Fill).padding(20).boxed(),
@@ -2187,16 +1796,9 @@ impl CustomThemes {
                 code_view,
             ]
             .height(Length::Fill)
-            .spacing(10)
-            .padding(25),
+            .spacing(6),
         ]
-        .spacing(10)
-        .padding(Padding {
-            top: 10.0,
-            right: 5.0,
-            left: 5.0,
-            bottom: 10.0,
-        })
+        .spacing(16)
         .boxed()
     }
 
@@ -2742,430 +2344,93 @@ impl CustomThemes {
     /// View to see all colors of a theme
     pub fn show_theme_colors<'a>(&'a self, theme: &'a Theme) -> Element<'a, Message> {
         let palette = theme.palette();
-        let base = theme.seed();
+        let seed = theme.seed();
+        let line = palette.background.strong.color;
+        let heading = palette.background.base.text;
 
-        let base_palette = container(
-            column![
-                container(
-                    text("Palette")
-                        .size(ui::HEADING)
-                        .color(palette.background.strong.text)
-                )
-                .center(Length::Fill),
-                row![
-                    container(text("Background").center(),)
-                        .style(move |_: &Theme| container::Style {
-                            text_color: Some(base.text),
-                            background: Some(Background::Color(base.background)),
-                            border: Border {
-                                color: palette.background.strong.color,
-                                width: 1.0,
-                                radius: 0.0.into()
-                            },
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                    container(text("Text").center(),)
-                        .style(move |_: &Theme| container::Style {
-                            text_color: Some(base.background),
-                            background: Some(Background::Color(base.text)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                ]
-                .spacing(10),
-                row![
-                    container(text("Primary").center(),)
-                        .style(move |_: &Theme| container::Style {
-                            text_color: Some(base.background),
-                            background: Some(Background::Color(base.primary)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                    container(text("Success").center(),)
-                        .style(move |_: &Theme| container::Style {
-                            text_color: Some(base.background),
-                            background: Some(Background::Color(base.success)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                ]
-                .spacing(10),
-                row![
-                    container(text("Warning").center(),)
-                        .style(move |_: &Theme| container::Style {
-                            text_color: Some(base.background),
-                            background: Some(Background::Color(base.warning)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                    container(text("Danger").center(),)
-                        .style(move |_: &Theme| container::Style {
-                            text_color: Some(base.background),
-                            background: Some(Background::Color(base.danger)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                ]
-                .spacing(10),
+        let group = |name: &'a str, swatches: Vec<(&'a str, Color, Color)>| {
+            let swatches = swatches.into_iter().map(|(name, color, on)| {
+                plain::container(plain::column![
+                    plain::text(name).size(ui::BODY),
+                    plain::text(color_to_hex(color)).size(ui::SMALL).font(ui::CODE),
+                ])
+                .padding([8, 12])
+                .width(Length::Fill)
+                .style(move |_: &Theme| container::Style {
+                    text_color: Some(on),
+                    background: Some(color.into()),
+                    border: Border { color: line, width: 1.0, radius: 6.0.into() },
+                    ..Default::default()
+                })
+                .boxed()
+            });
+            plain::column![
+                plain::text(name).size(ui::BODY).color(heading),
+                plain::Row::with_children(swatches).spacing(8),
             ]
-            .spacing(15)
-            .padding(15)
-            .width(Length::Fill)
-            .height(Length::Shrink),
-        );
+            .spacing(6)
+            .boxed()
+        };
+        let shades = |name, base: Pair, weak: Pair, strong: Pair| {
+            group(
+                name,
+                vec![
+                    ("Base", base.color, base.text),
+                    ("Weak", weak.color, weak.text),
+                    ("Strong", strong.color, strong.text),
+                ],
+            )
+        };
 
-        let palette_showcase = crate::controls::scroll_y(
-            column![
-                base_palette,
-                container(
-                    text("Extended Palette")
-                        .size(ui::HEADING)
-                        .color(palette.background.strong.text)
-                )
-                .center(Length::Fill),
-                container(
-                    text("Background")
-                        .size(ui::TITLE)
-                        .color(palette.background.base.text)
-                )
-                .center(Length::Fill),
-                column![
-                    row![
-                        container(text("Base").center(),)
-                            .style(|_| container::Style {
-                                text_color: Some(palette.background.base.text),
-                                background: Some(Background::Color(palette.background.base.color)),
-                                border: Border {
-                                    color: palette.background.strong.color,
-                                    width: 1.0,
-                                    radius: 0.0.into()
-                                },
-                                ..Default::default()
-                            })
-                            .align_x(Alignment::Center)
-                            .align_y(Alignment::Center)
-                            .width(Length::FillPortion(1))
-                            .height(Length::Fixed(50.0)),
-                        container(text("Neutral").center(),)
-                            .style(|_| container::Style {
-                                text_color: Some(palette.background.neutral.text),
-                                background: Some(Background::Color(
-                                    palette.background.neutral.color
-                                )),
-                                ..Default::default()
-                            })
-                            .align_x(Alignment::Center)
-                            .align_y(Alignment::Center)
-                            .width(Length::FillPortion(1))
-                            .height(Length::Fixed(50.0)),
-                    ]
-                    .spacing(10),
-                    row![
-                        container(text("Weak").center(),)
-                            .style(|_| container::Style {
-                                text_color: Some(palette.background.weak.text),
-                                background: Some(Background::Color(palette.background.weak.color)),
-                                ..Default::default()
-                            })
-                            .align_x(Alignment::Center)
-                            .align_y(Alignment::Center)
-                            .width(Length::FillPortion(1))
-                            .height(Length::Fixed(50.0)),
-                        container(text("Weaker").center(),)
-                            .style(|_| container::Style {
-                                text_color: Some(palette.background.weaker.text),
-                                background: Some(Background::Color(
-                                    palette.background.weaker.color
-                                )),
-                                ..Default::default()
-                            })
-                            .align_x(Alignment::Center)
-                            .align_y(Alignment::Center)
-                            .width(Length::FillPortion(1))
-                            .height(Length::Fixed(50.0)),
-                        container(text("Weakest").center(),)
-                            .style(|_| container::Style {
-                                text_color: Some(palette.background.weakest.text),
-                                background: Some(Background::Color(
-                                    palette.background.weakest.color
-                                )),
-                                ..Default::default()
-                            })
-                            .align_x(Alignment::Center)
-                            .align_y(Alignment::Center)
-                            .width(Length::FillPortion(1))
-                            .height(Length::Fixed(50.0)),
-                    ]
-                    .spacing(10),
-                    row![
-                        container(text("Strong").center(),)
-                            .style(|_| container::Style {
-                                text_color: Some(palette.background.strong.text),
-                                background: Some(Background::Color(
-                                    palette.background.strong.color
-                                )),
-                                ..Default::default()
-                            })
-                            .align_x(Alignment::Center)
-                            .align_y(Alignment::Center)
-                            .width(Length::FillPortion(1))
-                            .height(Length::Fixed(50.0)),
-                        container(text("Stronger").center(),)
-                            .style(|_| container::Style {
-                                text_color: Some(palette.background.stronger.text),
-                                background: Some(Background::Color(
-                                    palette.background.stronger.color
-                                )),
-                                ..Default::default()
-                            })
-                            .align_x(Alignment::Center)
-                            .align_y(Alignment::Center)
-                            .width(Length::FillPortion(1))
-                            .height(Length::Fixed(50.0)),
-                        container(text("Strongest").center(),)
-                            .style(|_| container::Style {
-                                text_color: Some(palette.background.strongest.text),
-                                background: Some(Background::Color(
-                                    palette.background.strongest.color
-                                )),
-                                ..Default::default()
-                            })
-                            .align_x(Alignment::Center)
-                            .align_y(Alignment::Center)
-                            .width(Length::FillPortion(1))
-                            .height(Length::Fixed(50.0)),
-                    ]
-                    .spacing(10),
-                ]
-                .spacing(10),
-                container(text("Primary").size(ui::TITLE).color(palette.background.base.text))
-                    .center(Length::Fill),
-                row![
-                    container(text("Base").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.primary.base.text),
-                            background: Some(Background::Color(palette.primary.base.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                    container(text("Weak").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.primary.weak.text),
-                            background: Some(Background::Color(palette.primary.weak.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                    container(text("Strong").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.primary.strong.text),
-                            background: Some(Background::Color(palette.primary.strong.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                ]
-                .spacing(10),
-                container(
-                    text("Secondary")
-                        .size(ui::TITLE)
-                        .color(palette.background.base.text)
-                )
-                .center(Length::Fill),
-                row![
-                    container(text("Base").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.secondary.base.text),
-                            background: Some(Background::Color(palette.secondary.base.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                    container(text("Weak").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.secondary.weak.text),
-                            background: Some(Background::Color(palette.secondary.weak.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                    container(text("Strong").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.secondary.strong.text),
-                            background: Some(Background::Color(palette.secondary.strong.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                ]
-                .spacing(10),
-                container(text("Success").size(ui::TITLE).color(palette.background.base.text))
-                    .center(Length::Fill),
-                row![
-                    container(text("Base").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.success.base.text),
-                            background: Some(Background::Color(palette.success.base.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                    container(text("Weak").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.success.weak.text),
-                            background: Some(Background::Color(palette.success.weak.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                    container(text("Strong").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.success.strong.text),
-                            background: Some(Background::Color(palette.success.strong.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                ]
-                .spacing(10),
-                container(text("Warning").size(ui::TITLE).color(palette.background.base.text))
-                    .center(Length::Fill),
-                row![
-                    container(text("Base").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.warning.base.text),
-                            background: Some(Background::Color(palette.warning.base.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                    container(text("Weak").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.warning.weak.text),
-                            background: Some(Background::Color(palette.warning.weak.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                    container(text("Strong").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.warning.strong.text),
-                            background: Some(Background::Color(palette.warning.strong.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                ]
-                .spacing(10),
-                container(text("Danger").size(ui::TITLE).color(palette.background.base.text))
-                    .center(Length::Fill),
-                row![
-                    container(text("Base").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.danger.base.text),
-                            background: Some(Background::Color(palette.danger.base.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                    container(text("Weak").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.danger.weak.text),
-                            background: Some(Background::Color(palette.danger.weak.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                    container(text("Strong").center(),)
-                        .style(|_| container::Style {
-                            text_color: Some(palette.danger.strong.text),
-                            background: Some(Background::Color(palette.danger.strong.color)),
-                            ..Default::default()
-                        })
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::FillPortion(1))
-                        .height(Length::Fixed(50.0)),
-                ]
-                .spacing(10),
-            ]
-            .spacing(15)
-            .padding(15)
-            .width(Length::Fill)
-            .height(Length::Shrink),
-        );
+        let back = palette.background;
+        let groups = plain::Column::with_children([
+            group(
+                "What the theme is made of",
+                vec![
+                    ("Background", seed.background, seed.text),
+                    ("Text", seed.text, seed.background),
+                    ("Primary", seed.primary, palette.primary.base.text),
+                    ("Success", seed.success, palette.success.base.text),
+                    ("Warning", seed.warning, palette.warning.base.text),
+                    ("Danger", seed.danger, palette.danger.base.text),
+                ],
+            ),
+            group(
+                "Background",
+                vec![
+                    ("Base", back.base.color, back.base.text),
+                    ("Weakest", back.weakest.color, back.weakest.text),
+                    ("Weaker", back.weaker.color, back.weaker.text),
+                    ("Weak", back.weak.color, back.weak.text),
+                    ("Neutral", back.neutral.color, back.neutral.text),
+                    ("Strong", back.strong.color, back.strong.text),
+                    ("Stronger", back.stronger.color, back.stronger.text),
+                    ("Strongest", back.strongest.color, back.strongest.text),
+                ],
+            ),
+            shades("Primary", palette.primary.base, palette.primary.weak, palette.primary.strong),
+            shades(
+                "Secondary",
+                palette.secondary.base,
+                palette.secondary.weak,
+                palette.secondary.strong,
+            ),
+            shades("Success", palette.success.base, palette.success.weak, palette.success.strong),
+            shades("Warning", palette.warning.base, palette.warning.weak, palette.warning.strong),
+            shades("Danger", palette.danger.base, palette.danger.weak, palette.danger.strong),
+        ]);
 
-        let page = column![palette_showcase.style(|theme: &Theme, status| {
-            let palette = theme.palette();
-
-            // theme+status-aware default
-            let mut s = scrollable::default(theme, status);
-
-            // update values and return
-            s.container.background = Some(Background::Color(palette.background.base.color));
-            s.container.border = Border {
-                color: palette.background.strong.color,
-                width: 1.0,
-                radius: 5.0.into(),
-            };
-            s
-        })]
-        .padding(Padding {
-            top: 10.0,
-            right: 5.0,
-            left: 5.0,
-            bottom: 10.0,
-        })
-        .width(Length::Fill);
-        in_project_theme(theme, page.boxed())
+        column![
+            note("The project's theme, which is picked under Settings."),
+            in_project_theme(
+                theme,
+                plain::scrollable(plain::container(groups.spacing(16)).padding(20))
+                    .width(Length::Fill)
+                    .boxed(),
+            ),
+        ]
+        .spacing(6)
+        .boxed()
     }
 
     pub fn styles(&self) -> &BTreeMap<ThemePaneEnum, BTreeMap<String, SavedStyleDefinition>> {

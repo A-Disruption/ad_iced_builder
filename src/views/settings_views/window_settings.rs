@@ -1,22 +1,22 @@
 use iced::Widget as _;
-use crate::Window;
+use crate::{Window, WindowEnum};
 use crate::data_structures::types::types::AppView;
-use crate::controls::control_styling::{LABEL_SIZE, LABEL_SPACING, SECTION_SPACING};
-use crate::controls::{FIELD_WIDTH, field, field_grid, float_input, nothing, toggle_field};
+use crate::controls::control_styling::{LABEL_SPACING, MAIN_SPACING, SECTION_SPACING};
+use crate::controls::{
+    field, field_grid, float_input, note, nothing, pick_field, scroll_y, section, text_field,
+    toggle_field,
+};
 use crate::data_structures::types::types::NativeFrameSettings;
 use crate::icon;
 use crate::ui::Look;
 use crate::ui;
-use crate::ui::widget::{
-    button, checkbox, column, container, pick_list, row, space, text, text_input,
-};
+use crate::ui::widget::{button, column, container, hint, pick_list, row, text, text_input};
 use iced::{
     Alignment, Element, Length, Point, Task,
     window::{self, Level, Position},
 };
 use std::collections::BTreeMap;
 use uuid::Uuid;
-use widgets::collapsible::{CollapsibleGroup, collapsible};
 
 // Message for updating window config
 #[derive(Clone, Debug)]
@@ -464,180 +464,156 @@ pub fn view<'a>(
     theme: &'a iced::Theme,
     look: Look,
 ) -> Element<'a, Message> {
-    let mut window_settings = windows
+    let builder = section(
+        "Builder",
+        field_grid(vec![pick_field("Look", look, Look::ALL, Message::UpdateLook)]),
+    );
+    let project = section(
+        "Project",
+        field_grid(vec![pick_field(
+            "Theme",
+            theme.clone(),
+            iced::Theme::ALL,
+            Message::UpdateTheme,
+        )]),
+    );
+    // The builder's own window is not the project's to set.
+    let windows = windows
         .iter()
-        .map(|(id, window)| {
-            let settings = &window.config.settings;
+        .filter(|(_, window)| window.windowtype != WindowEnum::Editor)
+        .flat_map(|(id, window)| window_cards(*id, window, views));
 
-            let content = column![
-                // Header
-                text(format!("{} Settings", window.config.title)).size(ui::HEADING),
-                // Basic Settings Section
-                section_header("Basic Settings"),
-                labeled_input("Window Title", &window.config.title, move |title| {
-                    Message::Title(*id, title)
-                }),
-                labeled_picklist(
-                    "Assigned View",
-                    views,
-                    window.config.assigned_view_id,
-                    move |view| Message::AssignView(*id, view)
-                ),
-                // Size Settings Section
-                section_header("Size Settings"),
-                row![
-                    button(text("4k"))
-                        .on_press(Message::Preset4K(*id))
-                        .style(button::secondary),
-                    button(text("1440p"))
-                        .on_press(Message::Preset1440p(*id))
-                        .style(button::secondary),
-                    button(text("1080p"))
-                        .on_press(Message::Preset1080p(*id))
-                        .style(button::secondary),
-                ]
-                .spacing(10),
-                row![
-                    labeled_text_input("Width", &window.config.draft_width, move |width| {
-                        Message::Width(*id, width)
-                    }),
-                    labeled_text_input("Height", &window.config.draft_height, move |height| {
-                        Message::Height(*id, height)
-                    }),
-                ]
-                .spacing(10),
-                // Min Size
-                row![
-                    labeled_text_input("Min Width", &window.config.draft_min_width, move |width| {
-                        Message::MinWidth(*id, width)
-                    }),
-                    labeled_text_input(
-                        "Min Height",
-                        &window.config.draft_min_height,
-                        move |height| Message::MinHeight(*id, height)
-                    ),
-                    button(text("Clear"))
-                        .on_press(Message::ClearMinSize(*id))
-                        .padding(5),
-                ]
-                .spacing(10)
-                .align_y(Alignment::End),
-                // Max Size
-                row![
-                    labeled_text_input("Max Width", &window.config.draft_max_width, move |width| {
-                        Message::MaxWidth(*id, width)
-                    }),
-                    labeled_text_input(
-                        "Max Height",
-                        &window.config.draft_max_height,
-                        move |height| Message::MaxHeight(*id, height)
-                    ),
-                    button(text("Clear"))
-                        .on_press(Message::ClearMaxSize(*id))
-                        .padding(5),
-                ]
-                .spacing(10)
-                .align_y(Alignment::End),
-                // Position Settings Section
-                section_header("Position Settings"),
-                position_controls(
-                    id,
-                    settings.position,
-                    &window.config.draft_pos_x,
-                    &window.config.draft_pos_y
-                ),
-                // Window Behavior Section
-                section_header("Window Behavior"),
-                checkbox(settings.maximized)
-                    .label("Start Maximized")
-                    .on_toggle(move |b| Message::Maximized(*id, b)),
-                checkbox(settings.fullscreen)
-                    .label("Start Fullscreen")
-                    .on_toggle(move |b| Message::Fullscreen(*id, b)),
-                checkbox(settings.visible)
-                    .label("Visible")
-                    .on_toggle(move |b| Message::Visible(*id, b)),
-                checkbox(settings.resizable)
-                    .label("Resizable")
-                    .on_toggle(move |b| Message::Resizable(*id, b)),
-                checkbox(settings.decorations)
-                    .label("Show Decorations (title bar, borders)")
-                    .on_toggle(move |b| Message::Decorations(*id, b)),
-                checkbox(settings.transparent)
-                    .label("Transparent Background")
-                    .on_toggle(move |b| Message::Transparent(*id, b)),
-                checkbox(settings.exit_on_close_request)
-                    .label("Exit App on Close")
-                    .on_toggle(move |b| Message::ExitOnCloseRequest(*id, b)),
-                // Custom Frame Section
-                section_header("Title Bar"),
-                native_frame_controls(id, window, views),
-                // Window Level Section
-                section_header("Window Level"),
-                pick_list(
-                    Some(LevelChoice::from(settings.level)),
-                    LevelChoice::ALL,
-                    ToString::to_string,
-                )
-                .on_select(move |level| Message::SetLevel(*id, level.into()))
-                .placeholder("Select window level")
-                .width(Length::Fill),
-            ]
-            .spacing(15)
-            .padding(20);
-
-            collapsible(
-                window.title(),
-                crate::controls::scroll_y(content).height(Length::Fill),
-            )
-                .style(ui::fold)
-                .text_size(ui::BODY)
-                .expand_icon(icon::chevron_right())
-                .collapse_icon(icon::chevron_down())
-                .boxed()
-        })
-        .collect::<Vec<_>>();
-    window_settings.remove(0);
-
-    column![
-        row![
-            text("The builder's look").size(ui::BODY),
-            space::horizontal(),
-            pick_list(Some(look), Look::ALL, ToString::to_string)
-                .on_select(Message::UpdateLook)
-                .width(Length::Fixed(200.0))
-        ]
-        .align_y(Alignment::Center)
-        .padding(5),
-        row![
-            text("The project's theme").size(ui::BODY),
-            space::horizontal(),
-            pick_list(
-                Some(theme.clone()),
-                iced::Theme::ALL,
-                ToString::to_string,
-            )
-            .on_select(Message::UpdateTheme)
-                .width(Length::Fixed(200.0))
-        ]
-        .align_y(Alignment::Center)
-        .spacing(10)
-        .padding(5),
-        crate::controls::scroll_y(
-            CollapsibleGroup::new(window_settings)
-                .spacing(5.0)
-                .height(Length::Fill)
+    scroll_y(
+        container(
+            container(column![builder, project].extend(windows).spacing(MAIN_SPACING))
+                .width(Length::Fill.max(720))
+                .padding(10),
         )
-    ]
-    .padding(iced::Padding {
-        top: 0.0,
-        bottom: 10.0,
-        left: 0.0,
-        right: 0.0,
-    })
-    .spacing(10)
-    .width(400)
+        .center_x(Length::Fill),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
     .boxed()
+}
+
+/// Everything about the window the project opens in.
+fn window_cards<'a>(
+    id: window::Id,
+    window: &'a Window,
+    views: &'a BTreeMap<Uuid, AppView>,
+) -> [Element<'a, Message>; 5] {
+    let config = &window.config;
+    let settings = &config.settings;
+    let preset = |label, message| {
+        button(text(label).size(ui::SMALL)).on_press(message).style(button::secondary)
+    };
+
+    let main = section(
+        "Window",
+        field_grid(vec![
+            text_field("Title", "", &config.title, move |title| Message::Title(id, title)),
+            view_field("View", views, config.assigned_view_id, move |view| {
+                Message::AssignView(id, view)
+            }),
+        ]),
+    );
+    let size = section(
+        "Size",
+        field_grid(vec![
+            field(
+                "Preset",
+                row![
+                    preset("4K", Message::Preset4K(id)),
+                    preset("1440p", Message::Preset1440p(id)),
+                    preset("1080p", Message::Preset1080p(id)),
+                ]
+                .spacing(LABEL_SPACING),
+            ),
+            pair_field(
+                "Size",
+                ["Width", "Height"],
+                (&config.draft_width, move |width| Message::Width(id, width)),
+                (&config.draft_height, move |height| Message::Height(id, height)),
+                None,
+            ),
+            pair_field(
+                "Smallest",
+                ["Any width", "Any height"],
+                (&config.draft_min_width, move |width| Message::MinWidth(id, width)),
+                (&config.draft_min_height, move |height| Message::MinHeight(id, height)),
+                Some(Message::ClearMinSize(id)),
+            ),
+            pair_field(
+                "Largest",
+                ["Any width", "Any height"],
+                (&config.draft_max_width, move |width| Message::MaxWidth(id, width)),
+                (&config.draft_max_height, move |height| Message::MaxHeight(id, height)),
+                Some(Message::ClearMaxSize(id)),
+            ),
+            note("In pixels.").boxed(),
+        ]),
+    );
+    let place = |label, on, message| {
+        button(text(label).size(ui::SMALL)).on_press(message).style(button::choice(on))
+    };
+    let position = section(
+        "Position",
+        field_grid(vec![
+            field(
+                "Place",
+                row![
+                    place(
+                        "Default",
+                        matches!(settings.position, Position::Default),
+                        Message::PositionDefault(id),
+                    ),
+                    place(
+                        "Centered",
+                        matches!(settings.position, Position::Centered),
+                        Message::PositionCentered(id),
+                    ),
+                ]
+                .spacing(LABEL_SPACING),
+            ),
+            pair_field(
+                "Exact",
+                ["From the left", "From the top"],
+                (&config.draft_pos_x, move |x| Message::PositionX(id, x)),
+                (&config.draft_pos_y, move |y| Message::PositionY(id, y)),
+                None,
+            ),
+            note("In pixels, on the screen.").boxed(),
+        ]),
+    );
+    let behavior = section(
+        "Behavior",
+        field_grid(vec![
+            pick_field(
+                "Level",
+                LevelChoice::from(settings.level),
+                LevelChoice::ALL,
+                move |level| Message::SetLevel(id, level.into()),
+            ),
+            toggle_field("Maximized", settings.maximized, move |on| Message::Maximized(id, on)),
+            toggle_field("Fullscreen", settings.fullscreen, move |on| {
+                Message::Fullscreen(id, on)
+            }),
+            toggle_field("Visible", settings.visible, move |on| Message::Visible(id, on)),
+            toggle_field("Resizable", settings.resizable, move |on| Message::Resizable(id, on)),
+            toggle_field("Decorations", settings.decorations, move |on| {
+                Message::Decorations(id, on)
+            }),
+            toggle_field("Transparent", settings.transparent, move |on| {
+                Message::Transparent(id, on)
+            }),
+            toggle_field("Closing exits", settings.exit_on_close_request, move |on| {
+                Message::ExitOnCloseRequest(id, on)
+            }),
+        ]),
+    );
+    let bar = section("Title bar", native_frame_controls(id, window, views));
+
+    [main, size, position, behavior, bar]
 }
 
 /// The custom title bar: whether to draw one, and what it looks like.
@@ -645,20 +621,18 @@ pub fn view<'a>(
 /// Everything below the switch is hidden while it is off — none of it does
 /// anything to a platform-decorated window.
 fn native_frame_controls<'a>(
-    id: &'a window::Id,
+    id: window::Id,
     window: &'a Window,
     views: &'a BTreeMap<Uuid, AppView>,
 ) -> Element<'a, Message> {
     let enable = column![
-        checkbox(window.config.use_native_frame)
-            .label("Draw a custom title bar (iced-native-frame)")
-            .on_toggle(move |on| Message::UseNativeFrame(*id, on)),
-        text(
-            "The window draws its own title bar out of iced widgets, keeping \
-             native caption semantics — Snap Layouts on Windows 11, \
-             drag-to-snap, and resize cursors. The Visualizer previews it."
-        )
-        .size(LABEL_SIZE),
+        toggle_field("Custom", window.config.use_native_frame, move |on| {
+            Message::UseNativeFrame(id, on)
+        }),
+        note(
+            "The window draws its own title bar, and still snaps, drags and resizes like any \
+             other. The preview shows it.",
+        ),
     ]
     .spacing(LABEL_SPACING);
 
@@ -667,16 +641,16 @@ fn native_frame_controls<'a>(
     }
 
     let frame = window.config.native_frame;
-    let set = move |setting: FrameSetting| Message::NativeFrameSetting(*id, setting);
+    let set = move |setting: FrameSetting| Message::NativeFrameSetting(id, setting);
 
     // The view drawn into the row between the title and the caption controls.
     // Anything with a `view` can go there, so every view in the project is
     // offered; "None" leaves the space empty.
-    let title_bar_views: Vec<TitleBarChoice> = std::iter::once(TitleBarChoice::none())
+    let title_bar_views: Vec<ViewChoice> = std::iter::once(ViewChoice::none())
         .chain(
             views
                 .values()
-                .map(|view| TitleBarChoice::view(view.id, &view.name)),
+                .map(|view| ViewChoice::view(view.id, &view.name)),
         )
         .collect();
 
@@ -689,8 +663,8 @@ fn native_frame_controls<'a>(
         field(
             "Contents",
             pick_list(selected_title_bar, title_bar_views, ToString::to_string)
-                .on_select(move |choice| Message::TitleBarView(*id, choice.id))
-                .width(FIELD_WIDTH),
+                .on_select(move |choice| Message::TitleBarView(id, choice.id))
+                .width(Length::Fill),
         ),
         toggle_field("Show title", frame.show_title, move |on| {
             set(FrameSetting::ShowTitle(on))
@@ -779,17 +753,17 @@ fn native_frame_controls<'a>(
     column![enable, content].spacing(SECTION_SPACING).boxed()
 }
 
-/// One entry in the title-bar contents picker.
+/// A view to pick, or none.
 ///
 /// A pick list needs `Display`, and `Option<Uuid>` has none that reads as a
 /// view name, so the name travels with the id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct TitleBarChoice<'a> {
+struct ViewChoice<'a> {
     id: Option<Uuid>,
     name: &'a str,
 }
 
-impl<'a> TitleBarChoice<'a> {
+impl<'a> ViewChoice<'a> {
     fn none() -> Self {
         Self {
             id: None,
@@ -805,163 +779,51 @@ impl<'a> TitleBarChoice<'a> {
     }
 }
 
-impl std::fmt::Display for TitleBarChoice<'_> {
+impl std::fmt::Display for ViewChoice<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.name)
     }
 }
 
-fn section_header<'a>(title: &'a str) -> Element<'a, Message> {
-    column![
-        space::vertical().height(10),
-        text(title).size(ui::TITLE),
-        container(space::vertical().height(1))
-            .width(Length::Fill)
-            .style(|theme: &iced::Theme| {
-                container::Style {
-                    background: Some(iced::Background::Color(
-                        theme.palette().background.strong.color,
-                    )),
-                    ..Default::default()
-                }
-            }),
-        space::vertical().height(5),
-    ]
-    .boxed()
-}
-
-fn labeled_text_input<'a>(
+/// Two numbers that belong together, and a way to have neither.
+fn pair_field<'a>(
     label: &'a str,
-    value: &'a str,
-    on_input: impl Fn(String) -> Message + 'a,
+    hints: [&'a str; 2],
+    (first, on_first): (&'a str, impl Fn(String) -> Message + 'a),
+    (second, on_second): (&'a str, impl Fn(String) -> Message + 'a),
+    clear: Option<Message>,
 ) -> Element<'a, Message> {
-    column![
-        text(label).size(ui::SMALL),
-        text_input("", value).on_input(on_input).padding(5),
-    ]
-    .spacing(3)
-    .width(Length::Fill)
-    .boxed()
+    let clear = clear.map(|message| {
+        hint(
+            button(icon::x().size(ui::BODY)).style(button::text).padding(6).on_press(message),
+            "No limit",
+        )
+        .boxed()
+    });
+    field(
+        label,
+        row![
+            text_input(hints[0], first).on_input(on_first).width(Length::Fill),
+            text_input(hints[1], second).on_input(on_second).width(Length::Fill),
+        ]
+        .extend(clear)
+        .spacing(LABEL_SPACING)
+        .align_y(Alignment::Center),
+    )
 }
 
-/// Text input with label (for non-numeric strings)
-fn labeled_input<'a>(
-    label: &'a str,
-    value: &'a str,
-    on_input: impl Fn(String) -> Message + 'a,
-) -> Element<'a, Message> {
-    column![
-        text(label).size(ui::BODY),
-        text_input("", value)
-            .on_input(on_input)
-            .padding(8)
-            .width(Length::Fill),
-    ]
-    .spacing(5)
-    .boxed()
-}
-
-fn labeled_picklist<'a>(
+fn view_field<'a>(
     label: &'a str,
     views: &'a BTreeMap<Uuid, AppView>,
     selected: Option<Uuid>,
     on_select: impl Fn(Option<Uuid>) -> Message + 'a,
 ) -> Element<'a, Message> {
-    // Helper struct to wrap view options with names
-    #[derive(Debug, Clone, PartialEq)]
-    enum ViewOption {
-        None,
-        View { id: Uuid, name: String },
-    }
-
-    impl std::fmt::Display for ViewOption {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            match self {
-                ViewOption::None => write!(f, "No View Assigned"),
-                ViewOption::View { name, .. } => write!(f, "{}", name),
-            }
-        }
-    }
-
-    // Build options list: None first, then all views
-    let mut options = vec![ViewOption::None];
-    options.extend(views.iter().map(|(id, view)| ViewOption::View {
-        id: *id,
-        name: view.name.clone(),
-    }));
-
-    // Determine current selection
-    let current_selection = selected
-        .and_then(|id| {
-            views.get(&id).map(|view| ViewOption::View {
-                id,
-                name: view.name.clone(),
-            })
-        })
-        .unwrap_or(ViewOption::None);
-
-    column![
-        text(label).size(ui::BODY),
-        pick_list(
-            Some(current_selection),
-            options,
-            ToString::to_string,
-        )
-        .on_select(move |option| match option {
-                ViewOption::None => on_select(None),
-                ViewOption::View { id, .. } => on_select(Some(id)),
-            })
-        .placeholder("Select view...")
-        .width(Length::Fill),
-    ]
-    .spacing(5)
-    .boxed()
-}
-
-/// Position controls with preset buttons
-fn position_controls<'a>(
-    id: &'a window::Id,
-    position: Position,
-    x: &'a str,
-    y: &'a str,
-) -> Element<'a, Message> {
-    let is_specific = match position {
-        Position::SpecificWith(_) | Position::Specific(_) => true,
-        _ => false,
-    };
-
-    column![
-        row![
-            button(text("Default"))
-                .on_press(Message::PositionDefault(*id))
-                .padding(8)
-                .style(button::choice(matches!(position, Position::Default))),
-            button(text("Centered"))
-                .on_press(Message::PositionCentered(*id))
-                .padding(8)
-                .style(button::choice(matches!(position, Position::Centered))),
-        ]
-        .spacing(10),
-        text("Or set specific position:").size(ui::SMALL),
-        row![
-            labeled_text_input("X Position", &x, move |pos_x| Message::PositionX(
-                *id, pos_x
-            )),
-            labeled_text_input("Y Position", &y, move |pos_y| Message::PositionY(
-                *id, pos_y
-            )),
-        ]
-        .spacing(10),
-        if is_specific {
-            text("Note: Specific position is relative to the screen")
-                .size(ui::SMALL)
-                .style(text::secondary)
-        } else {
-            text("")
-        },
-    ]
-    .spacing(8)
-    .boxed()
+    let options: Vec<_> = std::iter::once(ViewChoice::none())
+        .chain(views.values().map(|view| ViewChoice::view(view.id, &view.name)))
+        .collect();
+    let selected = options.iter().find(|choice| choice.id == selected).copied();
+    let selected = selected.unwrap_or(ViewChoice::none());
+    pick_field(label, selected, options, move |choice| on_select(choice.id))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
