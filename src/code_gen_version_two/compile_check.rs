@@ -205,6 +205,7 @@ pub(crate) fn events_view(types: &TypeSystem, order: &FieldType, status: &FieldT
             }
         }
     }
+    filled_menu(&mut view, column);
     view.hierarchy.refresh_looks(&Design::default());
     view
 }
@@ -392,6 +393,26 @@ fn every_widget_wears_its_style() {
         "toast::my_brand",
     ] {
         assert!(code.contains(&format!("styles::{style}")), "{style}\n{code}");
+    }
+}
+
+/// A menu with a row of every kind, and one that opens another menu.
+fn filled_menu(view: &mut AppView, parent: WidgetId) {
+    use crate::data_structures::types::type_implementations::MenuItemKind;
+
+    let menu = add(view, parent, WidgetType::Menu);
+    add(view, menu, WidgetType::Button);
+    for kind in [WidgetType::Button, WidgetType::Checkbox, WidgetType::Toggler, WidgetType::Text] {
+        add(view, menu, kind);
+    }
+    let shown = add(view, menu, WidgetType::Button);
+    add(view, shown, WidgetType::Text);
+    let more = add(view, menu, WidgetType::Button);
+    let props = &mut view.hierarchy.get_widget_by_id_mut(more).unwrap().properties;
+    props.menu_item_kind = MenuItemKind::Submenu;
+    props.text_content = "More \"of\" these".to_string();
+    for kind in [WidgetType::Button, WidgetType::Toggler, WidgetType::Button] {
+        add(view, more, kind);
     }
 }
 

@@ -2996,7 +2996,7 @@ pub fn overlay_controls<'a>(
 
     let blurb = match kind {
         WidgetType::Popover => "Child 1 is the trigger, child 2 is the panel it opens.",
-        WidgetType::Menu => "Child 1 is the trigger. Every child after it is one row of the panel.",
+        WidgetType::Menu => "The first child opens it, and each one after that is a row. A button is a row to press; a checkbox or toggler is one to tick.",
         WidgetType::Layer => "The single child is the panel content. A layer is positioned against \
              the window rather than a trigger, so the application decides when it \
              is open.",
@@ -3024,10 +3024,18 @@ pub fn overlay_controls<'a>(
         )
     };
 
+    let add_row: Element<'a, Message> = match is_menu {
+        true => button(text("Add a row"))
+            .style(button::secondary)
+            .on_press(Message::AddPiece(widget_id))
+            .boxed(),
+        false => nothing(),
+    };
     let header = section(
         "About",
         field_grid(vec![
             note(blurb).boxed(),
+            add_row,
             preset_picker,
             // All four take an `id`, and the generated code emits one when it is
             // set, so the panel has to be able to set it.
@@ -3468,7 +3476,9 @@ pub fn overlay_controls<'a>(
             }
         }
 
-        if is_menu {
+        // A button always goes without a surface around it.
+        let is_button = crate::logic::parts::has_button_trigger(widget);
+        if is_menu && !is_button {
             behaviour.push(toggle_field(
                 "Plain trigger",
                 props.menu_plain_trigger,
@@ -3480,12 +3490,11 @@ pub fn overlay_controls<'a>(
 
         let body: Element<'a, Message> = if has_trigger_child {
             let mut rows = column![
-                text(
-                    "The trigger child renders unchanged: the widget wraps it without \
-                     adding padding or styling of its own.",
-                )
-                .size(LABEL_SIZE)
-                .style(text::secondary),
+                note(match (is_menu, is_button) {
+                    (true, true) => "The first child opens it. The menu takes the press, so the button's own does nothing.",
+                    (true, false) => "The first child opens it, on a surface that lights up unless it is plain.",
+                    _ => "The first child opens it, and otherwise works as usual.",
+                }),
             ]
             .spacing(SECTION_SPACING);
 
@@ -3493,7 +3502,7 @@ pub fn overlay_controls<'a>(
                 rows = rows.push(field_grid(behaviour));
             }
 
-            if is_menu {
+            if is_menu && !is_button && !props.menu_plain_trigger {
                 rows = rows.push(padding_field(
                     "Trigger padding",
                     props.menu_trigger_padding,
@@ -6319,14 +6328,37 @@ pub fn overlay_child_role(h: &WidgetHierarchy, widget_id: WidgetId) -> Option<Wi
 /// The settings a widget has by virtue of sitting inside a Menu or a Toast.
 pub fn overlay_child_controls<'a>(
     role: WidgetType,
-    widget_id: WidgetId,
-    props: &'a Properties,
+    widget: &'a Widget,
 ) -> Element<'a, Message> {
+    let (widget_id, props) = (widget.id, &*widget.properties);
     match role {
         WidgetType::Menu => {
             let kind = props.menu_item_kind;
+            let is_ticked = matches!(widget.widget_type, WidgetType::Checkbox | WidgetType::Toggler);
+            let about = match (widget.widget_type, kind) {
+                (_, MenuItemKind::Separator) => "A line between rows.",
+                (WidgetType::Button, MenuItemKind::Submenu) => {
+                    "Its text is the row, and what is in it are the rows of the menu it opens."
+                }
+                (WidgetType::Button, _) => {
+                    "Its text is the row, and its press is the row's. The menu draws the rest, so its style, \
+                     size and padding do not show here."
+                }
+                (_, MenuItemKind::Entry | MenuItemKind::Toggle) if is_ticked => {
+                    "A row to tick. The menu draws it, so its style and size do not show here."
+                }
+                _ => "This is only drawn on the row. For a row that does something, use a button, checkbox or toggler.",
+            };
+            let more: Element<'a, Message> =
+                match widget.widget_type == WidgetType::Button && kind == MenuItemKind::Submenu {
+                    true => button(text("Add a row"))
+                        .style(button::secondary)
+                        .on_press(Message::AddPiece(widget_id))
+                        .boxed(),
+                    false => nothing(),
+                };
 
-            let checked: Element<'a, Message> = if kind == MenuItemKind::Toggle {
+            let checked: Element<'a, Message> = if kind == MenuItemKind::Toggle && !is_ticked {
                 checkbox(props.menu_item_checked)
                     .label("Checked")
                     .on_toggle(move |value| {
@@ -6395,6 +6427,7 @@ pub fn overlay_child_controls<'a>(
             };
 
             section("Menu row", column![
+                note(about),
                 column![
                     text("Row kind").size(LABEL_SIZE),
                     pick_list(Some(kind), MenuItemKind::ALL, ToString::to_string)
@@ -6405,6 +6438,7 @@ pub fn overlay_child_controls<'a>(
                         .width(180),
                 ]
                 .spacing(LABEL_SPACING),
+                more,
                 checked,
                 checkbox(props.menu_item_enabled)
                     .label("Enabled")

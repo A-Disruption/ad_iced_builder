@@ -7,6 +7,7 @@ use crate::code_gen_version_two::app::{date_picker_selection_initializer, escape
 use crate::code_gen_version_two::builder::{CodeBuilder, to_pascal_case, to_snake_case};
 use crate::code_gen_version_two::events::ViewRefInfo;
 use crate::code_gen_version_two::types::enum_variant_constructor;
+use crate::data_structures::types::type_implementations::MenuItemKind;
 use crate::data_structures::types::types::{Widget, WidgetId, WidgetType};
 use crate::enum_builder::{FieldType, TypeSystem};
 use std::collections::HashMap;
@@ -231,11 +232,36 @@ pub fn with_values(content: &str, change: impl Fn(&str) -> String) -> String {
 pub fn shows_text(widget: &Widget) -> bool {
     match widget.widget_type {
         WidgetType::Text => true,
+        // What is in a submenu's row is the menu it opens.
+        WidgetType::Button if widget.properties.menu_item_kind == MenuItemKind::Submenu => true,
         WidgetType::Button | WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
             widget.children.is_empty()
         }
         _ => false,
     }
+}
+
+/// Whether a widget in a menu becomes a row of it, rather than something
+/// drawn on one: the menu shows its label and does its part when pressed.
+pub fn is_menu_row(widget: &Widget) -> bool {
+    matches!(widget.widget_type, WidgetType::Button | WidgetType::Checkbox | WidgetType::Toggler)
+}
+
+/// Whether what opens a popover or a menu is a button, which draws all that a
+/// button has by itself.
+pub fn has_button_trigger(widget: &Widget) -> bool {
+    widget.children.first().is_none_or(|first| first.widget_type == WidgetType::Button)
+}
+
+/// Whether the exported code has a button that only opens something, and so
+/// needs a message that does nothing.
+pub fn needs_noop(root: &Widget) -> bool {
+    let mut needs = false;
+    crate::schema::each_widget(root, &mut |widget| {
+        needs |= matches!(widget.widget_type, WidgetType::Popover | WidgetType::Menu)
+            && widget.children.is_empty();
+    });
+    needs
 }
 
 /// Rust for the values in a widget's text.

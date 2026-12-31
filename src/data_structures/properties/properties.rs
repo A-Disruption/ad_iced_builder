@@ -1575,15 +1575,14 @@ impl Properties {
                 props.overlay_max_width = None;
                 props.overlay_animate = true;
 
-                // These four are wrappers: they position something and get out
-                // of its way. So the surface contributes no padding, no corner
-                // rounding and no style of its own, and whatever is placed
-                // inside brings its own look. Everything that is *placement*
-                // rather than decoration still matches each widget's own
-                // `new()`, so a widget put here sits where a hand-written one
-                // would.
-                props.overlay_padding = 0.0;
-                props.overlay_radius = 0.0;
+                // Each starts as its own `new()` does, so that a text put in one
+                // has room around it.
+                (props.overlay_padding, props.overlay_radius) = match widget_type {
+                    WidgetType::Popover => (12.0, 8.0),
+                    WidgetType::Menu => (4.0, 6.0),
+                    WidgetType::Layer => (16.0, 10.0),
+                    _ => (14.0, 8.0),
+                };
                 props.overlay_style_name = None;
 
                 match widget_type {
@@ -1599,14 +1598,11 @@ impl Properties {
                         props.overlay_close_on_click_outside = true;
                     }
                     // `Placement::new(Side::Bottom).gap(4)`, `Motion::QUICK`.
-                    // Rows carry no padding either — a row is whatever widget
-                    // was put in it.
                     WidgetType::Menu => {
                         props.overlay_hover_position = OverlayPosition::Bottom;
                         props.overlay_hover_alignment = ContainerAlignX::Left;
                         props.overlay_hover_gap = 4.0;
                         props.overlay_animation_preset = OverlayAnimationPreset::Quick;
-                        props.menu_item_padding = Padding::new(0.0);
                     }
                     // `Anchor::Center`, margin 16, `Motion::SMOOTH`, no
                     // backdrop, and neither draggable nor resizable.

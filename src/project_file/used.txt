@@ -334,6 +334,7 @@ layer
   overlay_radius
   overlay_resizable
   overlay_title
+  padding without children
   pane_title in a pane grid
   text_content without children
   toast_timeout_secs in a toast
@@ -379,6 +380,7 @@ menu
   overlay_min_width
   overlay_padding
   overlay_radius
+  padding without children
   pane_title in a pane grid
   text_content without children
   toast_timeout_secs in a toast
@@ -504,6 +506,7 @@ popover
   overlay_padding
   overlay_radius
   overlay_safe_triangle
+  padding without children
   pane_title in a pane grid
   text_content without children
   toast_timeout_secs in a toast

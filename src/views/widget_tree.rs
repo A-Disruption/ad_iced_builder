@@ -142,7 +142,29 @@ pub fn update(
         }
 
         Message::AddPiece(id) => {
-            let _ = hierarchy.add_child(id, WidgetType::Text);
+            let kind = hierarchy.get_widget_by_id(id).map(|widget| widget.widget_type);
+            if kind == Some(WidgetType::RichText) {
+                let _ = hierarchy.add_child(id, WidgetType::Text);
+                return Task::none();
+            }
+            // A row of a menu, whose first child is what opens it.
+            let is_first = |tree: &WidgetHierarchy| {
+                kind == Some(WidgetType::Menu)
+                    && tree.get_widget_by_id(id).is_some_and(|menu| menu.children.is_empty())
+            };
+            if is_first(hierarchy) {
+                let label = hierarchy.get_widget_by_id(id).map(|menu| menu.properties.text_content.clone());
+                if let Ok(trigger) = hierarchy.add_child(id, WidgetType::Button)
+                    && let Some(trigger) = hierarchy.get_widget_by_id_mut(trigger)
+                {
+                    trigger.properties.text_content = label.unwrap_or_default();
+                }
+            }
+            if let Ok(row) = hierarchy.add_child(id, WidgetType::Button)
+                && let Some(row) = hierarchy.get_widget_by_id_mut(row)
+            {
+                row.properties.text_content = "New row".to_string();
+            }
         }
         Message::DeleteWidget(id) => {
             let _ = hierarchy.delete_widget(id);
@@ -863,7 +885,7 @@ pub fn controls_for_widget<'a>(
     // own panel whatever type it happens to be.
     match overlay_child_role(&hierarchy, widget_id) {
         Some(role) => column![
-            overlay_child_controls(role, widget_id, &widget.properties),
+            overlay_child_controls(role, widget),
             controls_view,
         ]
         .spacing(5)

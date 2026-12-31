@@ -227,6 +227,10 @@ impl WidgetHierarchy {
                 ),
                 WidgetType::CollapsibleGroup => (None, Some(&[WidgetType::Collapsible])),
                 WidgetType::RichText => (None, Some(&[WidgetType::Text])),
+                // The rows of the menu it opens.
+                WidgetType::Button if parent.properties.menu_item_kind == crate::data_structures::types::type_implementations::MenuItemKind::Submenu => {
+                    (None, None)
+                }
 
                 // One child: the thing being wrapped.
                 WidgetType::Container

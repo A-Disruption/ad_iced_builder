@@ -3498,7 +3498,21 @@ fn generate_overlay_child(
 
             b.indent();
             let label = text_argument(b, label);
-            b.push(&format!("iced::widget::button(iced::widget::text({label}))"));
+            let own_style = props
+                .custom_style_name
+                .as_deref()
+                .and_then(|name| resolve_overlay_trigger_style_fn(custom_styles, name));
+            // Without a style of its own it is one of Moonveil's buttons there.
+            let is_native = b.looks.moon().is_some() && own_style.is_none();
+            b.push(&match is_native {
+                true => format!(
+                    "crate::moonveil_theme::native(moonveil::widget::button(moonveil::widget::text({label}).size(14))"
+                ),
+                false => format!("iced::widget::button(iced::widget::text({label}))"),
+            });
+            // The widget around it opens by itself, but a button without a
+            // message is drawn as one that is turned off.
+            b.push(".on_press(Message::Noop)");
 
             if !matches!(props.width, Length::Fit) {
                 b.push(&format!(".width({})", format_length(props.width)));
@@ -3507,12 +3521,16 @@ fn generate_overlay_child(
                 b.push(&format!(".height({})", format_length(props.height)));
             }
 
-            if let Some(style_fn) = props
-                .custom_style_name
-                .as_deref()
-                .and_then(|name| resolve_overlay_trigger_style_fn(custom_styles, name))
-            {
-                b.push(&format!(".style({style_fn})"));
+            if props.padding != Padding::from([5.0, 10.0]) {
+                b.push(&format!(".padding({})", format_padding(&props.padding)));
+            }
+            match is_native {
+                true => b.push(".class(moonveil::widget::button::Variant::Secondary))"),
+                false => {
+                    if let Some(style) = own_style {
+                        b.push(&format!(".style({style})"));
+                    }
+                }
             }
         }
         (true, None) => {
@@ -3752,26 +3770,61 @@ fn generate_menu_row(
         return;
     }
 
+    let name = names.get(&child.id).map_or("widget", String::as_str);
+    let has_custom_name = !props.widget_name.trim().is_empty();
+    let message = |suffix| format!("Message::{}", CodeBuilder::msg_variant(name, suffix, has_custom_name));
+    // What it is checked by, for one that switches something.
+    let ticked = match child.widget_type {
+        WidgetType::Checkbox => Some((format!("self.{}_checked", to_snake_case(name)), &props.checkbox_label)),
+        WidgetType::Toggler => Some((format!("self.{}_active", to_snake_case(name)), &props.toggler_label)),
+        _ => None,
+    };
+    let is_submenu = props.menu_item_kind == MenuItemKind::Submenu;
+
     b.indent();
     b.push(match props.menu_item_kind {
         MenuItemKind::Submenu => "widgets::menu::submenu(",
         MenuItemKind::Toggle => "widgets::menu::toggle(",
+        _ if ticked.is_some() => "widgets::menu::toggle(",
         _ => "widgets::menu::item(",
     });
     b.newline();
     b.increase_indent();
 
-    generate_widget_code(
-        b,
-        child,
-        names,
-        use_self,
-        custom_styles,
-        type_system,
-        view_refs,
-    );
+    // A button, checkbox or toggler is the row, so only its label goes on it.
+    let label = match (&ticked, child.widget_type) {
+        (Some((_, label)), _) => Some(format!("\"{}\"", escape_string_literal(label))),
+        (None, WidgetType::Button) if child.children.is_empty() || is_submenu => {
+            Some(text_argument(b, &props.text_content))
+        }
+        _ => None,
+    };
+    let content = match child.widget_type {
+        WidgetType::Button => child.children.first().unwrap_or(child),
+        _ => child,
+    };
+    match label {
+        Some(label) => {
+            b.indent();
+            b.push(&format!("iced::widget::text({label})"));
+        }
+        None => generate_widget_code(
+            b,
+            content,
+            names,
+            use_self,
+            custom_styles,
+            type_system,
+            view_refs,
+        ),
+    }
 
     match props.menu_item_kind {
+        MenuItemKind::Entry | MenuItemKind::Toggle if let Some((checked, _)) = &ticked => {
+            b.push(",");
+            b.newline();
+            b.line(&format!("{checked},"));
+        }
         MenuItemKind::Submenu => {
             b.push(",");
             b.newline();
@@ -3805,6 +3858,17 @@ fn generate_menu_row(
     b.indent();
     b.push(")");
     b.increase_indent();
+
+    if let Some((checked, _)) = ticked.as_ref().filter(|_| !is_submenu) {
+        b.dot_method("on_press", &format!("{}(!{checked})", message("Toggled")));
+    } else if child.widget_type == WidgetType::Button
+        && !is_submenu
+        && (props.button_on_press_enabled
+            || props.button_on_press_maybe_enabled
+            || props.button_on_press_with_enabled)
+    {
+        b.dot_method("on_press", &message("Pressed"));
+    }
 
     // The panel indents every row past the widest icon, so a row with one
     // does not push its neighbours' labels out of line.
@@ -3917,7 +3981,8 @@ fn generate_menu(
             &format_padding(&props.menu_trigger_padding),
         );
     }
-    if props.menu_plain_trigger {
+    // A button has a surface already.
+    if props.menu_plain_trigger || crate::logic::parts::has_button_trigger(widget) {
         b.dot_method_no_args("plain_trigger");
     }
     if props.menu_check_side != MenuCheckSide::Leading {

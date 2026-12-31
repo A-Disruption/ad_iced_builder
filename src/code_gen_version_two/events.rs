@@ -269,7 +269,14 @@ impl ImportTracker {
     }
 
     pub fn scan_widget(&mut self, widget: &Widget) {
+        self.scan(widget, false);
+    }
+
+    fn scan(&mut self, widget: &Widget, in_menu: bool) {
         let props = &widget.properties;
+        // Of a button that is a row, only the label is written.
+        let is_row = in_menu && parts::is_menu_row(widget);
+        let before = is_row.then(|| self.used_widgets.clone());
 
         match widget.widget_type {
             WidgetType::Container => {
@@ -478,6 +485,9 @@ impl ImportTracker {
             }
             WidgetType::ViewReference => {}
         }
+        if let Some(before) = before {
+            self.used_widgets = before;
+        }
 
         self.uses_length = true;
 
@@ -539,8 +549,9 @@ impl ImportTracker {
             }
         }
 
-        for child in &widget.children {
-            self.scan_widget(child);
+        let is_submenu = is_row && props.menu_item_kind == crate::data_structures::types::type_implementations::MenuItemKind::Submenu;
+        for (at, child) in widget.children.iter().enumerate() {
+            self.scan(child, is_submenu || (widget.widget_type == WidgetType::Menu && at > 0));
         }
     }
 }
@@ -706,7 +717,7 @@ pub fn generate_message_enum(b: &mut CodeBuilder, code: &ViewCode<'_>) {
     if !code.refs().is_empty() {
         variants.push("ViewMessages(ViewMessages),".to_string());
     }
-    if variants.is_empty() {
+    if variants.is_empty() || parts::needs_noop(code.root()) {
         variants.push("Noop,".to_string());
     }
 
@@ -820,7 +831,7 @@ pub fn generate_update(b: &mut CodeBuilder, code: &ViewCode<'_>) {
         b.decrease_indent();
         b.line("},");
     }
-    if !any {
+    if !any || parts::needs_noop(code.root()) {
         b.line("Message::Noop => {}");
     }
 

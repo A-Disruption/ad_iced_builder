@@ -3127,15 +3127,19 @@ fn overlay_trigger_child<'a>(
         // describe that button -- there is nothing else for them to mean.
         None => {
             let props = &widget.properties;
+            let moon = hierarchy.looks().moon();
 
             let mut trigger = button(text(if props.text_content.is_empty() {
                 "Trigger"
             } else {
                 &props.text_content
-            }))
+            }).size(if moon.is_some() { 14.0 } else { 16.0 }))
             .width(props.width)
             .height(props.height)
-            .padding(props.padding);
+            .padding(props.padding)
+            // The widget around it opens by itself, but a button without a
+            // message is drawn as one that is turned off.
+            .on_press(Message::Noop);
 
             if let Some(style_name) = selected_widget_style_name(widget, current_view_id, all_views)
             {
@@ -3143,10 +3147,13 @@ fn overlay_trigger_child<'a>(
 
                 trigger = trigger.style(move |theme: &Theme, status| {
                     resolve_button_style(custom_themes, theme, status, &style_name)
-                        .unwrap_or_else(|| button::secondary(theme, status))
+                        .unwrap_or_else(|| button::primary(theme, status))
                 });
             } else {
-                trigger = trigger.style(button::secondary);
+                trigger = trigger.style(move |theme: &Theme, status| match moon {
+                    Some(moon) => moonveil::button_style(moon, status, Some("Secondary")),
+                    None => button::primary(theme, status),
+                });
             }
 
             trigger.boxed()
@@ -3299,18 +3306,44 @@ fn menu_item_for<'a>(
         return widgets::menu::separator();
     }
 
-    let content = build_widget_preview(
-        hierarchy,
-        child,
-        theme,
-        custom_themes,
-        highlight_selected,
-        all_views,
-        current_view_id,
-        type_system,
-    );
+    let is_submenu = props.menu_item_kind == MenuItemKind::Submenu;
+    // What it is checked by, for one that switches something.
+    let ticked = match child.widget_type {
+        WidgetType::Checkbox => Some((props.checkbox_checked, &props.checkbox_label)),
+        WidgetType::Toggler => Some((props.toggler_active, &props.toggler_label)),
+        _ => None,
+    };
+    // A button, checkbox or toggler is the row, so only its label goes on it.
+    let label = match (ticked, child.widget_type) {
+        (Some((_, label)), _) => Some(label),
+        (None, WidgetType::Button) if child.children.is_empty() || is_submenu => Some(&props.text_content),
+        _ => None,
+    };
+    let content = match label {
+        Some(label) if highlight_selected && hierarchy.selected_ids().contains(&child.id) => {
+            text(label).explain(theme.palette().success.strong.color).boxed()
+        }
+        Some(label) => text(label).boxed(),
+        None => build_widget_preview(
+            hierarchy,
+            match child.widget_type {
+                WidgetType::Button => child.children.first().unwrap_or(child),
+                _ => child,
+            },
+            theme,
+            custom_themes,
+            highlight_selected,
+            all_views,
+            current_view_id,
+            type_system,
+        ),
+    };
 
     let item = match props.menu_item_kind {
+        MenuItemKind::Entry | MenuItemKind::Toggle if let Some((checked, _)) = ticked => {
+            widgets::menu::toggle(content, checked)
+                .on_press(event(child.id, current_view_id, "on_toggle", [Arg::Bool(!checked)]))
+        }
         MenuItemKind::Submenu => {
             let nested = child
                 .children
@@ -3333,6 +3366,14 @@ fn menu_item_for<'a>(
         }
         MenuItemKind::Toggle => widgets::menu::toggle(content, props.menu_item_checked),
         _ => widgets::menu::item(content),
+    };
+    let is_pressed = child.widget_type == WidgetType::Button
+        && (props.button_on_press_enabled
+            || props.button_on_press_maybe_enabled
+            || props.button_on_press_with_enabled);
+    let item = match is_pressed && !is_submenu {
+        true => item.on_press(event(child.id, current_view_id, "on_press", [])),
+        false => item,
     };
 
     let item = if props.menu_item_icon_enabled {
@@ -3411,7 +3452,8 @@ fn build_menu_preview<'a>(
         .radius(props.overlay_radius)
         .on_toggle(move |value| event(widget.id, current_view_id, "on_toggle", [Arg::Bool(value)]));
 
-    if props.menu_plain_trigger {
+    // A button has a surface already.
+    if props.menu_plain_trigger || crate::logic::parts::has_button_trigger(widget) {
         menu = menu.plain_trigger();
     }
 

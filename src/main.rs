@@ -5030,6 +5030,122 @@ flows:
         (app, text)
     }
 
+    /// A popover and a menu as they are added, the same with a button for a
+    /// trigger and something in them, and a layer.
+    fn overlays_app(open: bool) -> (AdUiBuilder, Vec<WidgetId>) {
+        let (mut app, _) = AdUiBuilder::new();
+        let tree = &mut app.views.get_mut(&app.selected_view_id).unwrap().hierarchy;
+        let mut add = |parent, kind, label: &str| {
+            let id = tree.add_child(parent, kind).unwrap();
+            let props = &mut tree.get_widget_by_id_mut(id).unwrap().properties;
+            match kind {
+                WidgetType::Checkbox => props.checkbox_label = label.to_string(),
+                _ if !label.is_empty() => props.text_content = label.to_string(),
+                _ => {}
+            }
+            props.overlay_initially_open = open && kind != WidgetType::Menu;
+            props.overlay_animate = false;
+            id
+        };
+        let row = add(WidgetId(0), WidgetType::Row, "");
+        let bare_popover = add(row, WidgetType::Popover, "");
+        let popover = add(row, WidgetType::Popover, "");
+        add(popover, WidgetType::Button, "Filters");
+        add(popover, WidgetType::Text, "What to show");
+        let bare_menu = add(row, WidgetType::Menu, "");
+        let menu = add(row, WidgetType::Menu, "");
+        add(menu, WidgetType::Button, "File");
+        let entry = add(menu, WidgetType::Button, "Open a file");
+        let check = add(menu, WidgetType::Checkbox, "Word wrap");
+        let line = add(menu, WidgetType::Text, "");
+        let more = add(menu, WidgetType::Text, "Just a text");
+        let layer = add(row, WidgetType::Layer, "");
+        tree.get_widget_by_id_mut(line).unwrap().properties.menu_item_kind =
+            data_structures::types::type_implementations::MenuItemKind::Separator;
+        tree.get_widget_by_id_mut(row).unwrap().properties.spacing = 90.0;
+        app.regenerate_code();
+        (app, vec![row, bare_popover, popover, bare_menu, menu, entry, check, more, layer])
+    }
+
+    #[test]
+    fn rows_of_a_menu_do_something() {
+        let (mut app, ids) = overlays_app(false);
+        let page = app.selected_view_id;
+        let [.., menu, entry, check, _, _] = ids[..] else { unreachable!() };
+        let reported = |app: &AdUiBuilder, row: usize| -> Vec<(WidgetId, &'static str)> {
+            use iced::keyboard::key::Named;
+
+            let mut ui = iced_test::simulator(app.project_window(page));
+            ui.click("File").unwrap();
+            for _ in 0..row {
+                let _ = ui.tap_key(Named::ArrowDown);
+            }
+            let _ = ui.tap_key(Named::Enter);
+            ui.into_messages()
+                .filter_map(|message| match message {
+                    Message::ViewMessages(ViewMessage::Preview(preview::Message::Event(event))) => {
+                        (event.name != "on_toggle" || event.widget != menu).then_some((event.widget, event.name))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(reported(&app, 1), [(entry, "on_press")]);
+        assert_eq!(reported(&app, 2), [(check, "on_toggle")]);
+        assert_eq!(reported(&app, 3), []);
+
+        let code = &app.generated_files["main.rs"];
+        for part in [
+            ".on_press(Message::ButtonPressed)",
+            "iced::widget::text(\"Word wrap\")",
+            "(!self.checkbox",
+            ".plain_trigger()",
+            "Message::Noop => {}",
+        ] {
+            assert!(code.contains(part), "no {part} in {code}");
+        }
+
+        // A row added to a menu that has none brings what opens it.
+        let bare = ids[3];
+        let send = |app: &mut AdUiBuilder, id| {
+            let _ = app.update(Message::ViewMessages(ViewMessage::WidgetTree(widget_tree::Message::AddPiece(id))));
+        };
+        send(&mut app, bare);
+        let children = &app.views[&page].hierarchy.get_widget_by_id(bare).unwrap().children;
+        let labels: Vec<_> = children.iter().map(|child| child.properties.text_content.as_str()).collect();
+        assert_eq!(labels, ["Menu", "New row"]);
+    }
+
+    /// The overlays closed, and open.
+    #[test]
+    #[ignore = "draws pictures"]
+    fn overlay_pictures() {
+        let folder = code_gen_version_two::build_dir().join("pictures");
+        for moon in [false, true] {
+            for (name, press) in [("closed", ""), ("menu", "Menu"), ("file", "File")] {
+                let (mut app, _) = overlays_app(!press.is_empty());
+                if moon {
+                    app.design.system = design_system::DesignSystem::Moonveil;
+                    app.regenerate_code();
+                }
+                let name = format!("overlays_{name}{}", if moon { "_moon" } else { "" });
+                let _ = std::fs::remove_file(folder.join(format!("{name}-wgpu.png")));
+                let settings = iced::Settings {
+                    fonts: icon::FONTS.iter().map(|font| (*font).into()).collect(),
+                    ..Default::default()
+                };
+                let window = app.project_window(app.selected_view_id);
+                let mut ui = iced_test::Simulator::with_size(settings, [900.0, 330.0], window);
+                if !press.is_empty() {
+                    ui.click(press).unwrap();
+                }
+                let theme = app.project_theme();
+                ui.snapshot(theme).unwrap();
+                ui.snapshot(theme).unwrap().matches_image(folder.join(name)).unwrap();
+            }
+        }
+    }
+
     #[test]
     fn what_goes_around_others_works() {
         use iced_test::simulator;
