@@ -2185,16 +2185,16 @@ pub fn combobox_controls<'a>(
     let props = &widget.properties;
 
     let content = column![
-        [ThemePaneEnum::TextInput, ThemePaneEnum::Menu]
+        [ThemePaneEnum::Combobox, ThemePaneEnum::Menu]
             .into_iter()
             .any(|kind| !style_options_for_widget_type(custom_styles, kind).is_empty())
             .then(|| section("Style", column![
             named_style_picker(
                 custom_styles,
                 widget_id,
-                "Field",
+                "Style",
                 props.custom_style_name.clone(),
-                ThemePaneEnum::TextInput,
+                ThemePaneEnum::Combobox,
                 PropertyChange::CustomStyle,
             ),
             named_style_picker(
@@ -5884,6 +5884,13 @@ pub(crate) fn style_options_for_widget_type(
         ThemePaneEnum::Container => {
             for name in ContainerStyleType::all() {
                 push_style_option(&mut style_options, &name);
+            }
+        }
+        // Its field takes a text input's style as well.
+        ThemePaneEnum::Combobox => {
+            let inputs = custom_themes.styles().get(&ThemePaneEnum::TextInput);
+            for name in inputs.into_iter().flat_map(|styles| styles.keys()) {
+                push_style_option(&mut style_options, name);
             }
         }
         ThemePaneEnum::Button => {

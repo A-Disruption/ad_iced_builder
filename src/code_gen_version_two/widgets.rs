@@ -928,24 +928,20 @@ fn input_icon_expr(family: &str, name: &str, size: f32, color_fn: Option<&str>) 
 /// iced master dropped `text_input::Style::icon`, so the colour a style
 /// defines for the icon lives in a function beside the style rather than in
 /// it. See `styles::input_icon_color_fn`.
-fn input_icon_color_fn(custom_styles: &CustomThemes, style_name: Option<&str>) -> Option<String> {
+fn input_icon_color_fn(
+    custom_styles: &CustomThemes,
+    kinds: &[ThemePaneEnum],
+    style_name: Option<&str>,
+) -> Option<String> {
     let style_name = style_name?;
 
-    if has_custom_style(custom_styles, ThemePaneEnum::TextInput, style_name) {
-        return Some(format!(
-            "styles::text_input::{}_icon",
-            style_fn_name(style_name)
-        ));
-    }
-
-    if has_custom_style(custom_styles, ThemePaneEnum::Combobox, style_name) {
-        return Some(format!(
-            "styles::combo_box::{}_input_style_icon",
-            style_fn_name(style_name)
-        ));
-    }
-
-    None
+    let name = style_fn_name(style_name);
+    kinds.iter().find(|kind| has_custom_style(custom_styles, **kind, style_name)).map(|kind| {
+        match kind {
+            ThemePaneEnum::Combobox => format!("styles::combo_box::{name}_input_style_icon"),
+            _ => format!("styles::text_input::{name}_icon"),
+        }
+    })
 }
 
 /// Opens the `row!` an input's icon is composed into, emitting the icon first
@@ -1788,7 +1784,7 @@ fn generate_textinput(
     let has_custom_name = !widget.properties.widget_name.trim().is_empty();
 
     let icon = props.text_input_icon_enabled.then(|| {
-        let color_fn = input_icon_color_fn(custom_styles, look.style.as_deref());
+        let color_fn = input_icon_color_fn(custom_styles, &[ThemePaneEnum::TextInput], look.style.as_deref());
 
         input_icon_expr(
             &props.text_input_icon_family,
@@ -1894,7 +1890,11 @@ fn generate_combobox(
     let has_custom_name = !widget.properties.widget_name.trim().is_empty();
 
     let icon = props.combobox_icon_enabled.then(|| {
-        let color_fn = input_icon_color_fn(custom_styles, props.custom_style_name.as_deref());
+        let color_fn = input_icon_color_fn(
+            custom_styles,
+            &[ThemePaneEnum::Combobox, ThemePaneEnum::TextInput],
+            props.custom_style_name.as_deref(),
+        );
 
         input_icon_expr(
             &props.combobox_icon_family,
@@ -1975,34 +1975,23 @@ fn generate_combobox(
         b.add_width(props.width);
     }
 
-    let mut uses_split_styles = false;
-    if let Some(style_name) = props.custom_style_name.as_deref() {
-        if has_custom_style(custom_styles, ThemePaneEnum::TextInput, style_name) {
-            b.add_input_style("styles::text_input", &style_fn_name(style_name));
-            uses_split_styles = true;
-        }
+    // A combo box's style is for the field and its menu; a text input's only
+    // for the field. A menu's own style goes before both.
+    let style = props.custom_style_name.as_deref();
+    let menu = props.menu_style_name.as_deref();
+    let menu = menu.filter(|menu| has_custom_style(custom_styles, ThemePaneEnum::Menu, menu));
+    let whole = style.filter(|name| has_custom_style(custom_styles, ThemePaneEnum::Combobox, name));
+    if let Some(name) = whole {
+        b.add_input_style("styles::combo_box", &format!("{}_input_style", style_fn_name(name)));
+    } else if let Some(name) =
+        style.filter(|name| has_custom_style(custom_styles, ThemePaneEnum::TextInput, name))
+    {
+        b.add_input_style("styles::text_input", &style_fn_name(name));
     }
-
-    if let Some(style_name) = props.menu_style_name.as_deref() {
-        if has_custom_style(custom_styles, ThemePaneEnum::Menu, style_name) {
-            b.add_menu_style("styles::menu", &style_fn_name(style_name));
-            uses_split_styles = true;
-        }
-    }
-
-    if !uses_split_styles {
-        if let Some(style) = props.custom_style_name.as_deref() {
-            if has_custom_style(custom_styles, ThemePaneEnum::Combobox, style) {
-                b.add_input_style(
-                    "styles::combo_box",
-                    &format!("{}_input_style", style_fn_name(style)),
-                );
-                b.add_menu_style(
-                    "styles::combo_box",
-                    &format!("{}_menu_style", style_fn_name(style)),
-                );
-            }
-        }
+    if let Some(name) = menu {
+        b.add_menu_style("styles::menu", &style_fn_name(name));
+    } else if let Some(name) = whole {
+        b.add_menu_style("styles::combo_box", &format!("{}_menu_style", style_fn_name(name)));
     }
 
     if let Some(icon) = &icon {

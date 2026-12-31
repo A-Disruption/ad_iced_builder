@@ -333,6 +333,35 @@ fn gallery_views() -> Vec<AppView> {
     vec![main, side]
 }
 
+/// A combo box's own style is for its field and its menu, and a menu style
+/// goes before it.
+#[test]
+fn a_combo_box_wears_its_own_style() {
+    let mut styles = CustomThemes::new(&iced::Theme::Dark);
+    for pane in [ThemePaneEnum::Combobox, ThemePaneEnum::TextInput, ThemePaneEnum::Menu] {
+        let _ = styles.update(StyleMessage::ChangeView(pane));
+        let _ = styles.update(StyleMessage::UpdateStyleName("Mine".to_string()));
+        let _ = styles.update(StyleMessage::SaveStyle);
+    }
+    let code = |menu: Option<&str>| {
+        let mut view = AppView::with_id(uuid::Uuid::new_v4(), "Main View".to_string(), 0);
+        let root = view.hierarchy.root().id;
+        let column = add(&mut view, root, WidgetType::Column);
+        let id = add(&mut view, column, WidgetType::ComboBox);
+        let properties = &mut view.hierarchy.get_widget_by_id_mut(id).unwrap().properties;
+        properties.custom_style_name = Some("Mine".to_string());
+        properties.menu_style_name = menu.map(str::to_string);
+        let files = generate(BTreeMap::from([(view.id, view)]), &TypeSystem::new(), &styles);
+        files.iter().find(|(name, _)| name.ends_with("main.rs")).unwrap().1.clone()
+    };
+    let whole = code(None);
+    assert!(whole.contains("styles::combo_box::mine_input_style"), "{whole}");
+    assert!(whole.contains("styles::combo_box::mine_menu_style"), "{whole}");
+    let split = code(Some("Mine"));
+    assert!(split.contains("styles::combo_box::mine_input_style"), "{split}");
+    assert!(split.contains("styles::menu::mine"), "{split}");
+}
+
 /// Every kind of custom style, on every widget that takes one.
 fn styled_project() -> Files {
     let mut styles = CustomThemes::new(&iced::Theme::Dark);
@@ -1907,7 +1936,7 @@ fn lists_app() -> Compared {
             }
             "Raise all" => {
                 let loops = flow.then(TRIGGER, 0, each());
-                let twice = formula("item.price + item.price");
+                let twice = formula("item.price\n\n+ item.price");
                 let kind = NodeKind::ChangeItem {
                     list: field("stock"),
                     which: Which::At(named("item_index")),
@@ -1920,10 +1949,10 @@ fn lists_app() -> Compared {
                 let clear = flow.then(TRIGGER, 0, NodeKind::Clear(field("sum")));
                 let loops = flow.then(clear, 0, each());
                 let is_pen =
-                    Test { left: named("item.name"), is: Is::Equal, right: typed("Pen") };
+                    Test { left: named("item.name"), is: Is::Equal, right: formula("\"Pen\"\n    .to_string()") };
                 let test = flow.then(loops, 0, NodeKind::If { tests: vec![is_pen], any: false });
-                flow.then(test, 0, set("sum", formula("self.sum + item.price")));
-                flow.then(loops, 1, set("said", formula("format!(\"{} items\", self.stock.len())")));
+                flow.then(test, 0, set("sum", formula("self.sum\n    + item.price")));
+                flow.then(loops, 1, set("said", formula("format!(\n    \"{} items\",\n    self.stock.len(),\n)")));
             }
             "Replace" => {
                 let all = ItemChange { field: None, value: From::Field(own["draft"].clone()) };

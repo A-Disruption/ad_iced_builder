@@ -2160,47 +2160,21 @@ fn build_combo_box_preview<'a>(
     })
     .width(props.width);
 
-    let mut uses_split_styles = false;
-    // Whichever style pane the input half ends up coming from is what colours
-    // the composed icon.
-    let mut icon_style = None;
-
-    if let Some(style_name) = props.custom_style_name.as_deref() {
-        if let Some(definition) =
-            custom_style_definition(custom_themes, ThemePaneEnum::TextInput, style_name)
-        {
-            icon_style = Some(definition.clone());
-            cb = cb.input_style(move |theme: &Theme, status| {
-                definition.to_text_input_style(theme, status)
-            });
-            uses_split_styles = true;
-        }
+    // As in the generated code: a combo box's style is for the field and its
+    // menu, a text input's only for the field, and a menu's own goes first.
+    let style = props.custom_style_name.as_deref();
+    let styled = |kind, name| custom_style_definition(custom_themes, kind, name);
+    let whole = style.and_then(|name| styled(ThemePaneEnum::Combobox, name));
+    let field = whole.clone().or_else(|| styled(ThemePaneEnum::TextInput, style?));
+    let menu = props.menu_style_name.as_deref();
+    let menu = menu.and_then(|name| styled(ThemePaneEnum::Menu, name)).or(whole);
+    // The field's style is what colours the icon beside it.
+    let icon_style = field.clone();
+    if let Some(field) = field {
+        cb = cb.input_style(move |theme: &Theme, status| field.to_text_input_style(theme, status));
     }
-
-    if let Some(style_name) = props.menu_style_name.as_deref() {
-        if let Some(definition) =
-            custom_style_definition(custom_themes, ThemePaneEnum::Menu, style_name)
-        {
-            cb = cb.menu_style(move |theme: &Theme| definition.to_menu_style(theme));
-            uses_split_styles = true;
-        }
-    }
-
-    if !uses_split_styles {
-        if let Some(style_name) = props.custom_style_name.as_deref() {
-            if let Some(definition) =
-                custom_style_definition(custom_themes, ThemePaneEnum::Combobox, style_name)
-            {
-                icon_style = Some(definition.clone());
-
-                let def_input = definition.clone();
-                cb = cb.input_style(move |theme: &Theme, status| {
-                    def_input.to_combo_box_input_style(theme, status)
-                });
-                let def_menu = definition.clone();
-                cb = cb.menu_style(move |theme: &Theme| def_menu.to_combo_box_menu_style(theme));
-            }
-        }
+    if let Some(menu) = menu {
+        cb = cb.menu_style(move |theme: &Theme| menu.to_menu_style(theme));
     }
 
     with_input_icon(

@@ -193,10 +193,11 @@ pub enum ThemePaneEnum {
 
 impl ThemePaneEnum {
     /// What there is a page for.
-    const TABS: [Self; 13] = [
+    const TABS: [Self; 14] = [
         Self::ExtendedPalette,
         Self::Button,
         Self::Checkbox,
+        Self::Combobox,
         Self::Container,
         Self::Menu,
         Self::Picklist,

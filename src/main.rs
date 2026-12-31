@@ -4373,6 +4373,7 @@ mod tests {
             ("button", theme_and_stylefn_builder::ThemePaneEnum::Button),
             ("rule", theme_and_stylefn_builder::ThemePaneEnum::Rule),
             ("input", theme_and_stylefn_builder::ThemePaneEnum::TextInput),
+            ("combo", theme_and_stylefn_builder::ThemePaneEnum::Combobox),
         ] {
             let _ = app
                 .custom_styles
