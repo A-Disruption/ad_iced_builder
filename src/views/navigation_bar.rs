@@ -18,7 +18,8 @@ pub enum Message {
     OpenProject,
     SaveProject,
     SaveProjectAs,
-    ForAnAi,
+    /// Shows or hides the conversation with an AI.
+    Ai,
 }
 
 /// How the project on screen stands to its file.
@@ -113,7 +114,7 @@ pub fn project<'a>(name: String, saved: Saved) -> Element<'a, Message> {
                 action(icon::save(), "Save (Ctrl+S)", Message::SaveProject),
                 action(icon::save_all(), "Save as… (Ctrl+Shift+S)", Message::SaveProjectAs),
                 container(rule::vertical(1)).height(18),
-                action(icon::bot(), "Let an AI work on this project", Message::ForAnAi),
+                action(icon::bot(), "Work on this project with an AI", Message::Ai),
             ]
             .spacing(4)
             .align_y(Alignment::Center),

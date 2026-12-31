@@ -103,12 +103,15 @@ impl Program {
                     known("HOME", ".opencode/bin"),
                 ],
             };
-            folders.into_iter().flatten().map(|folder| folder.join(&file)).find(|file| file.is_file())
+            folders.into_iter().flatten().find_map(|folder| newest(&folder, &file))
         })
     }
 
     /// Opens a window in which the person signs in.
     pub fn open_sign_in(self) -> Result<(), String> {
+        if cfg!(test) {
+            return Ok(());
+        }
         let program = self.find().ok_or_else(|| format!("{self} is not installed"))?;
         let mut command = Command::new(program);
         command.args(match self {
@@ -122,6 +125,9 @@ impl Program {
 
     /// Asks it how it is signed in. This takes a moment, and asks no AI.
     pub fn sign_in(self) -> SignIn {
+        if cfg!(test) {
+            return SignIn::Plan("Test".to_string());
+        }
         let Some(program) = self.find() else {
             return SignIn::Missing;
         };
@@ -181,6 +187,17 @@ impl std::fmt::Display for Program {
             Program::OpenCode => "OpenCode",
         })
     }
+}
+
+/// The newest in a folder, or in a folder right inside it: an update of the
+/// ChatGPT app puts Codex into a new one, and leaves the old one where it was.
+fn newest(folder: &Path, file: &str) -> Option<PathBuf> {
+    let inside = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
+    std::iter::once(folder.to_path_buf())
+        .chain(inside)
+        .map(|folder| folder.join(file))
+        .filter(|file| file.is_file())
+        .max_by_key(|file| std::fs::metadata(file).and_then(|file| file.modified()).ok())
 }
 
 /// With a window of its own, or with none at all.
@@ -305,6 +322,10 @@ impl Ask {
 
     /// Sends it. What the program says comes from the receiver.
     pub fn send(self) -> Result<(Running, mpsc::UnboundedReceiver<Said>), String> {
+        if cfg!(test) {
+            // Tests say themselves what comes back.
+            return Ok((Running(Arc::default()), mpsc::unbounded().1));
+        }
         let program = self.program.find().ok_or_else(|| format!("{} is not installed", self.program))?;
         let input = (self.program != Program::OpenCode).then(|| self.text.clone());
         Ok(run(self.command(&program), input, self.program))
@@ -811,6 +832,20 @@ mod tests {
             assert!(words.contains(&"s".to_string()), "{words:?}");
             assert!(!words.iter().any(|word| word.contains("dangerous") || word == "--auto"));
         }
+    }
+
+    #[test]
+    fn the_newest_is_taken() {
+        let folder = std::env::temp_dir().join(format!("adui-newest-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("5449c1")).unwrap();
+        assert_eq!(newest(&folder, "codex.exe"), None);
+        let (old, new) = (folder.join("codex.exe"), folder.join("5449c1").join("codex.exe"));
+        std::fs::write(&new, "").unwrap();
+        std::fs::write(&old, "").unwrap();
+        let before = std::time::SystemTime::now() - std::time::Duration::from_secs(1000);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(before).unwrap();
+        assert_eq!(newest(&folder, "codex.exe"), Some(new));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// With programs that every Windows has, and no AI.

@@ -126,6 +126,8 @@ pub const CODE: iced::Font = iced::Font {
 #[serde(default)]
 pub struct Settings {
     pub look: Look,
+    /// The AI that was talked to last.
+    pub ai: crate::ai::Program,
 }
 
 /// Beside the user's templates. Tests have none.
@@ -178,7 +180,7 @@ mod tests {
         let path = folder.join("settings.json");
         assert_eq!(Settings::read(&path), Settings::default());
 
-        let settings = Settings { look: Look::HighContrast };
+        let settings = Settings { look: Look::HighContrast, ai: crate::ai::Program::Codex };
         settings.write(&path).unwrap();
         assert_eq!(Settings::read(&path), settings);
 

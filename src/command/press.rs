@@ -424,6 +424,9 @@ impl Open {
     }
 
     fn draw(&mut self, to: &Path) -> Result<(), String> {
+        if let Some(folder) = to.parent() {
+            std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+        }
         // Only the builder shows where there is nothing.
         for view in self.it.run.views.values_mut() {
             hide_bounds(view.hierarchy.root_mut());
@@ -582,11 +585,14 @@ mod tests {
     #[test]
     fn a_picture_is_drawn() {
         let (folder, file) = Folder::new(include_str!("../../examples/order_screen.adui"));
-        let to = folder.0.join("page.png");
-        std::fs::write(&to, "something older").unwrap();
-        let (out, good) = picture(&[&file, &to.to_string_lossy(), "customer=Ann", "--size", "400x300"]).unwrap();
-        assert!(good, "{out}");
-        assert!(std::fs::read(&to).unwrap().starts_with(b"\x89PNG"));
+        let to = folder.0.join("new").join("page.png");
+        // First where there is no folder yet, then over something older.
+        for _ in 0..2 {
+            let (out, good) = picture(&[&file, &to.to_string_lossy(), "customer=Ann", "--size", "400x300"]).unwrap();
+            assert!(good, "{out}");
+            assert!(std::fs::read(&to).unwrap().starts_with(b"\x89PNG"));
+            std::fs::write(&to, "something older").unwrap();
+        }
     }
 
     #[test]
