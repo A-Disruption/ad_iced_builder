@@ -6,6 +6,7 @@ use iced::{Alignment, Element, Length, Theme};
 
 use crate::icon;
 use crate::ui;
+use crate::views::editor_panes::{PaneKind, Shown};
 use crate::ui::widget::{Text, button, column, container, hint, row, rule, space, text, tooltip};
 
 /// How wide the pages are down the left.
@@ -19,6 +20,8 @@ pub enum Message {
     SaveProject,
     SaveProjectAs,
     ForAnAi,
+    /// Shows or hides a pane of the editor.
+    Pane(PaneKind),
 }
 
 /// How the project on screen stands to its file.
@@ -89,8 +92,9 @@ pub fn pages<'a>(current: &ViewSelection) -> Element<'a, Message> {
     .boxed()
 }
 
-/// The project: what it is called, whether it is saved, and its file.
-pub fn project<'a>(name: String, saved: Saved) -> Element<'a, Message> {
+/// The project: what it is called, whether it is saved, and its file. In the
+/// editor, `panes` says which of its panes are on screen.
+pub fn project<'a>(name: String, saved: Saved, panes: Option<Shown>) -> Element<'a, Message> {
     let action = |icon: Text<'a, Theme>, about: &'static str, message| {
         hint(
             button(icon.size(16).center()).width(32).padding(7).style(button::text).on_press(message),
@@ -103,11 +107,28 @@ pub fn project<'a>(name: String, saved: Saved) -> Element<'a, Message> {
         Saved::Never | Saved::Yes => text::secondary,
     });
 
+    let panes = panes.map(|shown| {
+        let all = PaneKind::ALL.map(|kind| {
+            let on = shown.has(kind);
+            let last = on && shown.panes().count() == 1;
+            button(text(kind.title()).size(ui::BODY))
+                .padding([4, 10])
+                .style(button::choice(on))
+                .on_press_maybe((!last).then_some(Message::Pane(kind)))
+                .boxed()
+        });
+        row![text("Show").size(ui::SMALL).style(text::secondary).boxed(), row(all).spacing(2).boxed()]
+            .push(container(rule::vertical(1)).height(18).boxed())
+            .spacing(8)
+            .align_y(Alignment::Center)
+    });
+
     column![
         container(
             row![
                 row![text(name).size(ui::BODY), state].spacing(12).align_y(Alignment::Center),
                 space::horizontal(),
+                panes,
                 action(icon::file_plus(), "New project", Message::NewProject),
                 action(icon::folder_open(), "Open project (Ctrl+O)", Message::OpenProject),
                 action(icon::save(), "Save (Ctrl+S)", Message::SaveProject),

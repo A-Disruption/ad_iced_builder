@@ -1,5 +1,5 @@
 use iced::Widget as _;
-use crate::ui::widget::{button, column, container, row, rule, text, text_editor};
+use crate::ui::widget::{button, column, container, hint, row, rule, text, text_editor, tooltip};
 use iced::{Element, Length, Subscription, Task, Theme, event, keyboard, window};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -357,7 +357,7 @@ impl AdUiBuilder {
             exports_starting: true,
             export: Default::default(),
             moon_host: None,
-            panes: views::editor_panes::new_state(),
+            panes: views::editor_panes::new_state(ui::Settings::load().panes),
             flows: Vec::new(),
             flow_editor: Default::default(),
             flow_choices: Default::default(),
@@ -695,6 +695,11 @@ impl AdUiBuilder {
                         navigation_bar::Message::SaveProjectAs => {
                             return Task::done(Message::SaveProjectAs);
                         }
+                        navigation_bar::Message::Pane(kind) => {
+                            return self.update(Message::ViewMessages(ViewMessage::EditorPanes(
+                                editor_panes::Message::Toggle(kind),
+                            )));
+                        }
                         navigation_bar::Message::ForAnAi => {
                             let said = match &self.save_path {
                                 Some(path) => command::guide::write_beside(path),
@@ -936,8 +941,12 @@ impl AdUiBuilder {
                         return result.map(|m| Message::ViewMessages(ViewMessage::AddViews(m)));
                     }
                     ViewMessage::EditorPanes(msg) => {
-                        editor_panes::update(&mut self.panes, msg);
-                        return Task::none();
+                        let before = self.settings.panes;
+                        editor_panes::update(&mut self.panes, &mut self.settings.panes, msg);
+                        return match before == self.settings.panes {
+                            true => Task::none(),
+                            false => self.save_settings(),
+                        };
                     }
                     ViewMessage::InspectorSplit(divider, ratio) => {
                         self.inspector_splits.set(divider, ratio);
@@ -1036,10 +1045,7 @@ impl AdUiBuilder {
 
                         if let settings_views::window_settings::Message::UpdateLook(look) = msg {
                             self.settings.look = look;
-                            return match self.settings.save() {
-                                Ok(()) => Task::none(),
-                                Err(error) => Task::done(Message::PersistenceError(error)),
-                            };
+                            return self.save_settings();
                         }
 
                         let touches_frame = settings_views::window_settings::touches_frame(&msg);
@@ -1675,7 +1681,8 @@ impl AdUiBuilder {
 
                 let page = column![around(navigation_bar::project(
                     self.project_name(),
-                    self.saved()
+                    self.saved(),
+                    (self.selected_view == Page::Main).then_some(self.settings.panes),
                 ))]
                 .extend(self.file.news.as_ref().map(|news| {
                     follow::view(news, self.save_path.as_deref()).map(Message::File).boxed()
@@ -1952,6 +1959,14 @@ impl AdUiBuilder {
         self.code_view_content = text_editor::Content::with_text(&code);
     }
 
+    /// Keeps what is remembered on this computer.
+    fn save_settings(&self) -> Task<Message> {
+        match self.settings.save() {
+            Ok(()) => Task::none(),
+            Err(error) => Task::done(Message::PersistenceError(error)),
+        }
+    }
+
     fn update_widget_preview_content(&mut self) {
         use crate::code_gen_version_two::CodeGeneratorV2;
 
@@ -2007,6 +2022,7 @@ impl AdUiBuilder {
                     &self.widget_preview_content,
                     selected_view.id,
                     self.inspector_splits,
+                    self.settings.panes.widget_code,
                     &self.design,
                     &self.template_state,
                 )
@@ -2026,6 +2042,9 @@ impl AdUiBuilder {
                     inspector::Message::Template(msg) => {
                         Message::ViewMessages(ViewMessage::AddViews(add_views::Message::Template(msg)))
                     }
+                    inspector::Message::ToggleCode => Message::ViewMessages(
+                        ViewMessage::EditorPanes(editor_panes::Message::ToggleWidgetCode),
+                    ),
                     inspector::Message::SplitMoved(divider, ratio) => Message::ViewMessages(
                         ViewMessage::InspectorSplit(divider, ratio),
                     ),
@@ -2061,11 +2080,20 @@ impl AdUiBuilder {
                     editor_panes::Message::ToggleMaximize(pane),
                 )),
             );
+            let hide = (self.settings.panes.panes().count() > 1).then(|| {
+                let hide = button(icon::x().size(ui::SMALL)).style(button::text).padding(6).on_press(
+                    Message::ViewMessages(ViewMessage::EditorPanes(
+                        editor_panes::Message::Toggle(*kind),
+                    )),
+                );
+                hint(hide, "Hide. The buttons at the top show it again.")
+                    .position(tooltip::Position::Bottom)
+            });
             // As tall as the buttons beside it, so that they are on one line.
             let title = container(text(kind.title()).size(ui::BODY)).center_y(28);
             let title_bar = pane_grid::TitleBar::new(title)
                 .controls(pane_grid::Controls::new(
-                    container(row![new_view, resize].spacing(2).align_y(iced::Alignment::Center))
+                    container(row![new_view, resize, hide].spacing(2).align_y(iced::Alignment::Center))
                         .center_y(28),
                 ))
                 .always_show_controls()
@@ -3038,7 +3066,7 @@ impl AdUiBuilder {
             exports_starting: data.exports_starting,
             export: Default::default(),
             moon_host: None,
-            panes: views::editor_panes::new_state(),
+            panes: views::editor_panes::new_state(ui::Settings::load().panes),
             flows,
             flow_editor: Default::default(),
             flow_choices: Default::default(),
@@ -5130,6 +5158,7 @@ flows:
                     &app.widget_preview_content,
                     app.selected_view_id,
                     inspector::Splits { body: 0.92 },
+                    true,
                     &app.design,
                     &app.template_state,
                 );

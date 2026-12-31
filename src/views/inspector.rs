@@ -49,6 +49,8 @@ pub enum Message {
     Template(template_picker::Message),
     /// One of the panel's dividers was dragged.
     SplitMoved(Divider, f32),
+    /// The heading of the code was pressed.
+    ToggleCode,
 }
 
 /// What can be dragged in the inspector.
@@ -97,6 +99,7 @@ pub fn view<'a>(
     preview_content: &'a iced::widget::text_editor::Content,
     view_id: Uuid,
     splits: Splits,
+    shows_code: bool,
     design: &'a Design,
     template_state: &'a template_picker::State,
 ) -> Element<'a, Message> {
@@ -158,23 +161,29 @@ pub fn view<'a>(
             )
             .map(Message::Single);
 
-            let code = titled(
-                "Code",
-                crate::controls::widget_code_view(preview_content).map(Message::Single).boxed(),
-            );
+            let settings = scroll_y(
+                column![design_section, properties, section("Wrap in", wrap_controls(hierarchy))]
+                    .spacing(15),
+            )
+            .height(Length::Fill);
 
-            let body = horizontal_split(
-                scroll_y(
-                    column![design_section, properties, section("Wrap in", wrap_controls(hierarchy))]
-                        .spacing(15),
+            let body = match shows_code {
+                true => horizontal_split(
+                    settings,
+                    column![
+                        code_heading(true),
+                        crate::controls::widget_code_view(preview_content).map(Message::Single),
+                    ]
+                    .spacing(4)
+                    .height(Length::Fill),
+                    splits.body,
+                    |ratio| Message::SplitMoved(Divider::Body, ratio),
                 )
-                .height(Length::Fill),
-                code,
-                splits.body,
-                |ratio| Message::SplitMoved(Divider::Body, ratio),
-            );
+                .boxed(),
+                false => column![settings, rule::horizontal(1), code_heading(false)].spacing(4).boxed(),
+            };
 
-            panel(header.boxed(), body.boxed())
+            panel(header.boxed(), body)
         }
 
         count => {
@@ -245,14 +254,21 @@ fn wrap_controls<'a>(hierarchy: &'a WidgetHierarchy) -> Element<'a, Message> {
     .boxed()
 }
 
-/// A small caption over a region of the panel.
-fn titled<'a>(label: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
-    column![
-        text(label).size(ui::SMALL).style(text::secondary),
-        body,
-    ]
-    .spacing(4)
-    .height(Length::Fill)
+/// The heading over the widget's code, which shows and hides it.
+fn code_heading<'a>(is_open: bool) -> Element<'a, Message> {
+    let arrow = match is_open {
+        true => icon::chevron_down(),
+        false => icon::chevron_right(),
+    };
+    button(
+        row![arrow.size(ui::SMALL), text("Code").size(ui::SMALL)]
+            .spacing(6)
+            .align_y(Alignment::Center),
+    )
+    .padding([3, 4])
+    .width(Length::Fill)
+    .style(button::text)
+    .on_press(Message::ToggleCode)
     .boxed()
 }
 
