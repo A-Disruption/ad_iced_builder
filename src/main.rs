@@ -888,6 +888,22 @@ impl AdUiBuilder {
                         if should_regenerate {
                             self.push_undo();
                         }
+                        if let add_views::Message::TreeMessage(widget_tree::Message::PropertyChanged(
+                            widget,
+                            data_structures::properties::messages::PropertyChange::BringPages,
+                        )) = &msg
+                        {
+                            let view = self.selected_view_id;
+                            let (changed, came) =
+                                schema::bring_pages(&mut self.views, &mut self.flows, view, *widget);
+                            if came || !changed.is_empty() {
+                                self.undo_stack.last_mut().expect("just pushed").changed = changed;
+                                self.regenerate_code();
+                            } else {
+                                self.undo_stack.pop();
+                            }
+                            return Task::none();
+                        }
                         let names = schema::Names::new(&self.type_system, &self.views);
 
                         let result = add_views::update(
@@ -1799,6 +1815,7 @@ impl AdUiBuilder {
         self.unsaved_changes = true;
         // Pasting can make one.
         schema::break_loops(&mut self.views);
+        schema::put_main_outside(&mut self.views, &mut self.flows);
 
         for view in self.views.values_mut() {
             view.hierarchy.refresh_looks(&self.design);
@@ -3891,6 +3908,148 @@ mod tests {
         assert_eq!(app.views[&page].custom_state.len(), state);
         assert_eq!(app.flows.len(), flows + brings.flows);
         working(&mut app);
+    }
+
+    /// Presses what says something in the preview, as with the mouse.
+    fn press_in_preview(app: &mut AdUiBuilder, says: &str) {
+        let settings = iced::Settings {
+            fonts: icon::FONTS.iter().map(|font| (*font).into()).collect(),
+            ..Default::default()
+        };
+        let messages: Vec<Message> = {
+            let window = app.project_window(app.selected_view_id);
+            let mut ui = iced_test::Simulator::with_size(settings, [1200.0, 800.0], window);
+            ui.click(says).unwrap_or_else(|error| panic!("{says}: {error}"));
+            ui.into_messages().collect()
+        };
+        assert!(!messages.is_empty(), "{says} does nothing");
+        for message in messages {
+            let _ = app.update(message);
+        }
+    }
+
+    fn shows_text(app: &AdUiBuilder, says: &str) -> bool {
+        let settings = iced::Settings {
+            fonts: icon::FONTS.iter().map(|font| (*font).into()).collect(),
+            ..Default::default()
+        };
+        let window = app.project_window(app.selected_view_id);
+        iced_test::Simulator::with_size(settings, [1200.0, 800.0], window).find(says).is_ok()
+    }
+
+    const MENU: &str = r#"
+app: Menu
+pages:
+  Items:
+    main: true
+    state: { count: i64 }
+    layout:
+      column:
+      children:
+        - text: The real list
+        - button: New item
+          name: new
+  Item form:
+    layout:
+      column:
+      children:
+        - text: Fill this in
+        - button: Back
+          name: back
+  Frame:
+    layout:
+      column:
+      children:
+        - button: To items
+          name: to_items
+          style_condition_field: shown_selection
+          style_condition_value: ShownSelection::StandIn
+          active_style_name: Primary
+        - button: To home
+          name: to_home
+        - view_reference: Home
+          name: shown
+          more_pages: [Stand in]
+  Home:
+    layout: { column: , children: [ { text: This is home } ] }
+  Stand in:
+    layout: { column: , children: [ { text: Put a page here } ] }
+flows:
+  Begin:
+    when: start
+    do: [ { set: { count: "=self.count + 1" } } ]
+  New:
+    when: new.on_press
+    do: [ { go to: Item form } ]
+  Back:
+    page: Item form
+    when: back.on_press
+    do: [ { go to: Items } ]
+  Show items:
+    page: Frame
+    when: to_items.on_press
+    do: [ { go to: Stand in, in: shown } ]
+  Show home:
+    page: Frame
+    when: to_home.on_press
+    do: [ { go to: Home, in: shown } ]
+"#;
+
+    /// What a template's placeholder is there for: a menu goes on working
+    /// when another page takes the place of one of its pages.
+    #[test]
+    fn a_page_that_takes_the_place_of_another_is_switched_to() {
+        let mut app = opened(MENU);
+        let id = |app: &AdUiBuilder, name: &str| {
+            app.views.values().find(|view| view.name == name).unwrap().id
+        };
+        let (frame, items) = (id(&app, "Frame"), id(&app, "Items"));
+        let send = |app: &mut AdUiBuilder, msg| {
+            let msg = add_views::Message::InTree(frame, msg);
+            let _ = app.update(Message::ViewMessages(ViewMessage::AddViews(msg)));
+        };
+        let mut switcher = None;
+        schema::each_widget(app.views[&frame].hierarchy.root(), &mut |widget| {
+            switcher = switcher.or((widget.widget_type == WidgetType::ViewReference).then_some(widget.id));
+        });
+        let switcher = switcher.unwrap();
+        let change = |change| widget_tree::Message::PropertyChanged(switcher, change);
+
+        send(&mut app, change(PropertyChange::SetExtraViewRef(0, items)));
+        let text = working(&mut app);
+        assert!(text.contains("ShownSelection::Items") && !text.contains("StandIn"), "{text}");
+        // What shows the others is what the application begins with.
+        assert!(app.views[&frame].is_main && !app.views[&items].is_main);
+        assert_eq!(app.run.value(items, "count"), Some("1"));
+
+        assert!(shows_text(&app, "This is home"));
+        press_in_preview(&mut app, "To items");
+        assert!(shows_text(&app, "The real list") && !shows_text(&app, "This is home"));
+        press_in_preview(&mut app, "To home");
+        assert!(shows_text(&app, "This is home"));
+
+        // The form comes into the frame, too, where it was in its place.
+        send(&mut app, change(PropertyChange::BringPages));
+        working(&mut app);
+        for (press, shown) in [("To items", "The real list"), ("New item", "Fill this in"), ("Back", "The real list")] {
+            press_in_preview(&mut app, press);
+            assert!(shows_text(&app, shown) && shows_text(&app, "To home"), "{press}");
+        }
+
+        let _ = app.update(Message::Undo);
+        working(&mut app);
+        let _ = app.update(Message::Undo);
+        app.refresh_run();
+        assert_eq!(app.run.problems().next(), None);
+        assert!(app.views[&items].is_main);
+        let stand_in = id(&app, "Stand in");
+        let goes = |flow: &AppFlow| {
+            use action_system::flow::{Destination, NodeKind};
+            flow.nodes.iter().any(|node| {
+                matches!(node.kind, NodeKind::GoTo(Some(Destination::Switcher { page, .. })) if page == stand_in)
+            })
+        };
+        assert!(app.flows.iter().any(goes));
     }
 
     /// An open list in a flow, and what is asked when a template is saved.

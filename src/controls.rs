@@ -4970,6 +4970,12 @@ pub fn view_reference_controls<'a>(
                     .boxed(),
             )
             .extend((!props.extra_view_ids.is_empty()).then(|| {
+                button(text("Add the pages these lead to"))
+                    .style(button::secondary)
+                    .on_press(Message::PropertyChanged(widget_id, PropertyChange::BringPages))
+                    .boxed()
+            }))
+            .extend((!props.extra_view_ids.is_empty()).then(|| {
                 note("Which one is shown is kept in the state, where a flow can change it.").boxed()
             }))
             .spacing(LABEL_SPACING),

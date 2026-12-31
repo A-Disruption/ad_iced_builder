@@ -385,6 +385,9 @@ pub enum PropertyChange {
     // View references
     ViewReferenceId(Option<Uuid>, String),
     AddExtraViewRef(Uuid),
+    /// Handled by the app, which knows the flows: the pages that the ones in
+    /// this widget lead to join them.
+    BringPages,
     SetExtraViewRef(usize, Uuid),
     RemoveExtraViewRef(usize),
 
@@ -1354,6 +1357,7 @@ pub fn apply_property_change(
             properties.referenced_view_id = view_id;
             properties.widget_name = name;
         }
+        PropertyChange::BringPages => {}
         PropertyChange::AddExtraViewRef(view_id) => properties.extra_view_ids.push(view_id),
         PropertyChange::SetExtraViewRef(idx, view_id) => {
             if let Some(slot) = properties.extra_view_ids.get_mut(idx) {

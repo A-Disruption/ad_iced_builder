@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::action_system::CustomStateField;
-use crate::action_system::flow::AppFlow;
+use crate::action_system::flow::{AppFlow, Destination, NodeKind};
 use crate::code_gen_version_two::events::collect_view_refs;
 use crate::logic::flows::{formulas_mut, home, renamed_field, with_names};
 use crate::logic::parts::{self, mentions};
@@ -158,6 +158,93 @@ pub fn break_loops(views: &mut BTreeMap<Uuid, AppView>) -> Vec<Uuid> {
     looped
 }
 
+/// Makes the view that shows the main one the main one: the application begins
+/// with what is around the others. Flows that were about the main view without
+/// saying so stay about that one.
+pub fn put_main_outside(views: &mut BTreeMap<Uuid, AppView>, flows: &mut [AppFlow]) -> bool {
+    let Some(old) = views.values().find(|view| view.is_main).map(|view| view.id) else {
+        return false;
+    };
+    let mut new = old;
+    // Without loops this comes to an end.
+    while let Some(holder) = views.values().filter(|view| view.id != new && view.id != old).filter(|view| {
+        let mut holds = false;
+        each_widget(view.hierarchy.root(), &mut |widget| holds |= shows(widget).any(|id| id == new));
+        holds
+    }).min_by_key(|view| view.order)
+    {
+        new = holder.id;
+    }
+    if new == old {
+        return false;
+    }
+    for view in views.values_mut() {
+        view.is_main = view.id == new;
+    }
+    for flow in flows {
+        if home(flow, Some(old)) == old && home(flow, Some(new)) != old {
+            flow.page = Some(old);
+        }
+    }
+    true
+}
+
+/// Puts the pages that a switcher's pages lead to in there with them, and has
+/// their flows switch it instead of taking up the whole window. Returns the
+/// flows that changed, as they were before, and whether any page came.
+pub fn bring_pages(
+    views: &mut BTreeMap<Uuid, AppView>,
+    flows: &mut [AppFlow],
+    view: Uuid,
+    widget: WidgetId,
+) -> (Vec<AppFlow>, bool) {
+    let main = views.values().find(|view| view.is_main).map(|view| view.id);
+    let held = |views: &BTreeMap<Uuid, AppView>| -> Vec<Uuid> {
+        let found = views.get(&view).and_then(|view| view.hierarchy.get_widget_by_id(widget));
+        found.into_iter().flat_map(shows).collect()
+    };
+    let before = held(views);
+    let mut pages = before.clone();
+    let mut at = 0;
+    while let Some(page) = pages.get(at).copied() {
+        at += 1;
+        for node in flows.iter().filter(|flow| home(flow, main) == page).flat_map(|flow| &flow.nodes) {
+            if let NodeKind::GoTo(Some(Destination::Page(to))) = node.kind
+                && !pages.contains(&to)
+                && views.contains_key(&to)
+                && !is_in(views, to, view)
+            {
+                pages.push(to);
+            }
+        }
+    }
+    let Some(switcher) = views.get_mut(&view).and_then(|view| view.hierarchy.get_widget_by_id_mut(widget))
+    else {
+        return (Vec::new(), false);
+    };
+    switcher.properties.extra_view_ids.extend(&pages[before.len()..]);
+    if pages.len() < 2 {
+        return (Vec::new(), false);
+    }
+
+    let mut changed = Vec::new();
+    for flow in flows.iter_mut().filter(|flow| pages.contains(&home(flow, main))) {
+        let old = flow.clone();
+        for node in &mut flow.nodes {
+            if let NodeKind::GoTo(Some(to)) = &mut node.kind
+                && let Destination::Page(page) = *to
+                && pages.contains(&page)
+            {
+                *to = Destination::Switcher { view, widget, page };
+            }
+        }
+        if *flow != old {
+            changed.push(old);
+        }
+    }
+    (changed, pages.len() > before.len())
+}
+
 pub fn each_widget_mut(widget: &mut Widget, visit: &mut impl FnMut(&mut Widget)) {
     visit(widget);
     for child in &mut widget.children {
@@ -173,18 +260,37 @@ pub fn each_widget_mut(widget: &mut Widget, visit: &mut impl FnMut(&mut Widget))
 pub struct Names {
     types: TypeSystem,
     state: BTreeMap<(Uuid, Uuid), String>,
-    /// What the pages of each switcher are called in Rust: the enum, the page
-    /// and its variant, by the view and the widget.
-    pages: HashMap<(Uuid, WidgetId), Vec<(String, Uuid, String)>>,
+    /// The page switchers, by the view and the widget.
+    switchers: HashMap<(Uuid, WidgetId), Switcher>,
 }
 
-fn switched(views: &BTreeMap<Uuid, AppView>) -> HashMap<(Uuid, WidgetId), Vec<(String, Uuid, String)>> {
+/// What a page switcher is in Rust.
+struct Switcher {
+    /// The state that says which page it is on, and its type.
+    field: String,
+    selection: String,
+    /// Each page with its variant.
+    pages: Vec<(Uuid, String)>,
+}
+
+/// A page switcher of a view with other names, or with another page in the
+/// place of one.
+struct Reswitched {
+    view: Uuid,
+    widget: WidgetId,
+    selection: (String, String),
+    /// The page and its variant, before and now.
+    pages: Vec<((Uuid, String), (Uuid, String))>,
+}
+
+fn switched(views: &BTreeMap<Uuid, AppView>) -> HashMap<(Uuid, WidgetId), Switcher> {
     let mut all = HashMap::new();
     for view in views.values() {
         for refs in collect_view_refs(view.hierarchy.root(), views) {
             let pages = std::iter::once(refs.referenced_view_id).chain(refs.extra_view_ids.iter().copied());
-            let pages = pages.filter_map(|page| Some((refs.selection_type(), page, refs.selection(page)?)));
-            all.insert((view.id, refs.widget_id), pages.collect());
+            let pages = pages.filter_map(|page| Some((page, refs.selection(page)?))).collect();
+            let field = format!("{}_selection", refs.field_name);
+            all.insert((view.id, refs.widget_id), Switcher { field, selection: refs.selection_type(), pages });
         }
     }
     all
@@ -200,6 +306,7 @@ struct Renamed {
     fields: Vec<(Uuid, String, String)>,
     /// By view and field.
     state: Vec<(Uuid, Uuid, String, String)>,
+    switchers: Vec<Reswitched>,
     /// The types, and each view's state with its type, as they are now.
     types: TypeSystem,
     now: Vec<(Uuid, String, FieldType)>,
@@ -217,7 +324,7 @@ impl Names {
                         .map(|field| ((view.id, field.id), field.name.clone()))
                 })
                 .collect(),
-            pages: switched(views),
+            switchers: switched(views),
         }
     }
 
@@ -229,6 +336,7 @@ impl Names {
             variants: Vec::new(),
             fields: Vec::new(),
             state: Vec::new(),
+            switchers: Vec::new(),
             types: types.clone(),
             now: Vec::new(),
         };
@@ -262,12 +370,26 @@ impl Names {
             }
         }
         let now = switched(views);
-        for (place, old) in &self.pages {
-            let new = now.get(place).into_iter().flatten();
-            for ((name, _, to), (_, _, from)) in
-                new.filter_map(|new| Some((new, old.iter().find(|old| old.1 == new.1 && old.0 == new.0)?)))
-            {
-                renamed.variants.extend(changed(from, to).map(|(from, to)| (name.clone(), from, to)));
+        for ((view, widget), old) in &self.switchers {
+            let Some(new) = now.get(&(*view, *widget)) else { continue };
+            let has = |all: &Switcher, id: Uuid| all.pages.iter().any(|(page, _)| *page == id);
+            let mut pages = Vec::new();
+            for (at, page) in old.pages.iter().enumerate() {
+                let same = new.pages.iter().find(|(id, _)| *id == page.0);
+                // Another one in its place takes over what was about it.
+                let instead = new
+                    .pages
+                    .get(at)
+                    .filter(|(id, _)| old.pages.len() == new.pages.len() && !has(old, *id));
+                pages.extend(same.or(instead).map(|now| (page.clone(), now.clone())));
+            }
+            if let Some((from, to)) = changed(&old.field, &new.field) {
+                renamed.state.push((*view, Uuid::nil(), from, to));
+            }
+            pages.retain(|(from, to)| from != to || old.selection != new.selection);
+            if !pages.is_empty() {
+                let selection = (old.selection.clone(), new.selection.clone());
+                renamed.switchers.push(Reswitched { view: *view, widget: *widget, selection, pages });
             }
         }
         for ((view, id), old) in &self.state {
@@ -329,6 +451,9 @@ impl Names {
                 {
                     let (mut type_name, mut variant) = (type_name.to_string(), variant.to_string());
                     renamed.enum_value(&mut type_name, &mut variant);
+                    if let Some((selection, page)) = renamed.shown(view_id, &type_name, &variant) {
+                        (type_name, variant) = (selection.to_string(), page.to_string());
+                    }
                     *value = format!("{type_name}::{variant}");
                 }
             });
@@ -337,6 +462,15 @@ impl Names {
         let main = views.values().find(|view| view.is_main).map(|view| view.id);
         for flow in flows {
             let home = home(flow, main);
+            for node in &mut flow.nodes {
+                if let NodeKind::GoTo(Some(Destination::Switcher { view, widget, page })) = &mut node.kind
+                    && let Some(switcher) =
+                        renamed.switchers.iter().find(|it| it.view == *view && it.widget == *widget)
+                    && let Some((_, now)) = switcher.pages.iter().find(|(old, _)| old.0 == *page)
+                {
+                    *page = now.0;
+                }
+            }
             for code in flow.nodes.iter_mut().flat_map(formulas_mut) {
                 *code = renamed.in_code(code, home);
             }
@@ -345,6 +479,15 @@ impl Names {
 }
 
 impl Renamed {
+    /// What the variant of a page switcher in a view is called now.
+    fn shown(&self, view: Uuid, selection: &str, variant: &str) -> Option<(&str, &str)> {
+        let of_view = self.switchers.iter().filter(|it| it.view == view && it.selection.0 == selection);
+        of_view
+            .flat_map(|it| it.pages.iter().map(move |page| (it, page)))
+            .find(|(_, (old, _))| old.1 == variant)
+            .map(|(it, (_, now))| (it.selection.1.as_str(), now.1.as_str()))
+    }
+
     fn enum_value(&self, type_name: &mut String, variant: &mut String) {
         if let Some((_, to)) = self.enums.iter().find(|(from, _)| from == type_name) {
             *type_name = to.clone();
@@ -369,6 +512,15 @@ impl Renamed {
             let types = || self.enums.iter().chain(&self.structs).find(|(from, _)| from == name);
             variant.map(|(.., to)| to.clone()).or_else(|| types().map(|(_, to)| to.clone()))
         });
+        for switcher in self.switchers.iter().filter(|it| it.view == view) {
+            let old = switcher.selection.0.as_str();
+            // Before the name of the type changes, which the variant goes by.
+            code = with_names(&code, |before, name| {
+                let now = (before == old).then(|| self.shown(view, old, name));
+                now.flatten().map(|(_, variant)| variant.to_string())
+            });
+            code = with_names(&code, |_, name| (name == old).then(|| switcher.selection.1.clone()));
+        }
         for (_, _, from, to) in self.state.iter().filter(|(owner, ..)| *owner == view) {
             code = renamed_field(&code, from, to);
         }

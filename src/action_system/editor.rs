@@ -9,7 +9,7 @@ use crate::logic::flows::{values_mut, values_of};
 use crate::logic::Run;
 use iced::Widget as _;
 use crate::ui;
-use crate::ui::widget::{button, checkbox, column, container, row, rule, scrollable, space, text, text_editor, text_input};
+use crate::ui::widget::{button, checkbox, column, container, row, rule, scrollable, space, text, text_editor, text_input, right_click};
 use iced::{Alignment, Element, Length, Point, Vector};
 use iced_nodegraph::prelude::*;
 use uuid::Uuid;
@@ -52,8 +52,10 @@ pub enum Message {
     CameraMoved(Point, f32),
 
     // The palette.
-    CursorMoved(Point),
-    PaletteOpened,
+    /// Somewhere on the canvas.
+    PaletteOpened(Point),
+    /// Without a place: the node goes where there is room.
+    AddNode,
     PaletteClosed,
     Filtered(String),
     Picked(NodeKind),
@@ -77,8 +79,6 @@ pub enum Message {
 #[derive(Debug, Clone, Default)]
 pub struct Editor {
     open: Option<Uuid>,
-    /// Where the cursor is on the canvas. A right press does not say.
-    cursor: Point,
     palette: Option<Palette>,
     /// The Rust in the nodes of the open flow, each with its cursor.
     code: Codes,
@@ -215,16 +215,14 @@ fn change(
             return false;
         }
 
-        Message::CursorMoved(position) => {
-            editor.cursor = position;
+        Message::PaletteOpened(at) => {
+            let world = on_canvas(flow, at);
+            editor.palette = Some(Palette { at, world, filter: String::new() });
             return false;
         }
-        Message::PaletteOpened => {
-            let at = editor.cursor;
-            let world = Point::new(
-                at.x / flow.zoom - flow.camera.x,
-                at.y / flow.zoom - flow.camera.y,
-            );
+        Message::AddNode => {
+            let at = Point::new(24.0, 24.0);
+            let world = room(flow, on_canvas(flow, at));
             editor.palette = Some(Palette { at, world, filter: String::new() });
             return false;
         }
@@ -297,6 +295,26 @@ fn change(
     true
 }
 
+/// About as high as a small node.
+const NODE_HEIGHT: f32 = 140.0;
+
+/// The place on the canvas that is at a point on the screen.
+fn on_canvas(flow: &AppFlow, at: Point) -> Point {
+    Point::new(at.x / flow.zoom - flow.camera.x, at.y / flow.zoom - flow.camera.y)
+}
+
+/// The first place from one on, going down, that no node is close to.
+fn room(flow: &AppFlow, mut at: Point) -> Point {
+    let nodes = || flow.nodes.iter().map(|node| node.position).chain([flow.trigger_position]);
+    while let Some(taken) = nodes()
+        .filter(|node| (node.x - at.x).abs() < NODE_WIDTH && (node.y - at.y).abs() < NODE_HEIGHT)
+        .max_by(|a, b| a.y.total_cmp(&b.y))
+    {
+        at.y = taken.y + NODE_HEIGHT;
+    }
+    at
+}
+
 /// Drops the wires of ways a node does not have any more.
 fn keep_ways(flow: &mut AppFlow, id: u64, choices: &Choices) {
     let ways = node_body::ways(flow, id, choices);
@@ -364,7 +382,8 @@ fn bar<'a>(flow: &'a AppFlow) -> Element<'a, Message> {
                 .width(Length::Fixed(240.0)),
             checkbox(flow.enabled).label("On").on_toggle(Message::Enabled),
             space::horizontal(),
-            text("Right-click to add a node").size(ui::SMALL).style(text::secondary),
+            button(text("Add node").size(ui::SMALL)).on_press(Message::AddNode).style(button::secondary),
+            text("or right-click").size(ui::SMALL).style(text::secondary),
             button(text("Delete flow").size(ui::SMALL))
                 .on_press(Message::Deleted(flow.id))
                 .style(button::text),
@@ -422,12 +441,10 @@ fn canvas<'a>(
         }
     }
 
-    // The canvas does not report a press on nothing, so it is caught here.
-    let canvas = iced::widget::mouse_area(graph)
-        .on_move(Message::CursorMoved)
-        .on_right_press(Message::PaletteOpened);
+    // The canvas keeps the right button to itself, for dragging it around.
+    let canvas = right_click(graph.boxed(), Message::PaletteOpened);
     let Some(palette) = &editor.palette else {
-        return canvas.boxed();
+        return canvas;
     };
     let list = widgets::layer::layer(palette_list(palette))
         .at(palette.at)
@@ -545,13 +562,54 @@ mod tests {
             vec![
                 Message::Added,
                 Message::CameraMoved(Point::new(100.0, 50.0), 2.0),
-                Message::CursorMoved(Point::new(200.0, 100.0)),
-                Message::PaletteOpened,
+                Message::PaletteOpened(Point::new(200.0, 100.0)),
                 Message::Picked(NodeKind::GoTo(None)),
             ],
         );
         assert_eq!(flows[0].nodes[0].position, Point::ORIGIN);
         assert!(editor.palette.is_none());
+    }
+
+    /// With a real press, as the canvas uses the right button, too.
+    #[test]
+    fn a_right_click_opens_the_palette_and_a_drag_does_not() {
+        use iced::{Event, mouse};
+
+        crate::command::draw_without_graphics_card();
+        let (mut flows, mut editor) = (Vec::new(), Editor::default());
+        edited(&mut flows, &mut editor, vec![Message::Added]);
+        let sent = |editor: &Editor, to: Point| -> Vec<Message> {
+            let (choices, run) = (Choices::default(), Run::default());
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                [1200.0, 800.0],
+                view(&flows, editor, &choices, &run),
+            );
+            let from = Point::new(700.0, 600.0);
+            ui.point_at(from);
+            let press = mouse::Event::ButtonPressed(mouse::Button::Right);
+            let _ = ui.simulate([mouse::Event::CursorMoved { position: from }, press].map(Event::Mouse));
+            ui.point_at(to);
+            let release = mouse::Event::ButtonReleased(mouse::Button::Right);
+            let _ = ui.simulate([mouse::Event::CursorMoved { position: to }, release].map(Event::Mouse));
+            ui.into_messages().collect()
+        };
+        let opens = |message: &Message| matches!(message, Message::PaletteOpened(_));
+        assert!(sent(&editor, Point::new(702.0, 601.0)).iter().any(opens));
+        let dragged = sent(&editor, Point::new(800.0, 650.0));
+        assert!(!dragged.iter().any(opens));
+        assert!(dragged.iter().any(|message| matches!(message, Message::CameraMoved(..))));
+    }
+
+    #[test]
+    fn the_button_puts_nodes_where_there_is_room() {
+        let (mut flows, mut editor) = (Vec::new(), Editor::default());
+        let add = || vec![Message::AddNode, Message::Picked(NodeKind::GoTo(None))];
+        edited(&mut flows, &mut editor, [vec![Message::Added], add(), add()].concat());
+        let mut at: Vec<f32> = flows[0].nodes.iter().map(|node| node.position.y).collect();
+        at.push(flows[0].trigger_position.y);
+        at.sort_by(f32::total_cmp);
+        assert!(at.windows(2).all(|two| two[1] - two[0] >= NODE_HEIGHT), "{at:?}");
     }
 
     #[test]

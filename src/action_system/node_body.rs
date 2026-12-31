@@ -74,6 +74,8 @@ pub struct Choices {
     pub others: Vec<Choice<FieldRef>>,
     pub widgets: Vec<Choice<WidgetChoice>>,
     pub destinations: Vec<Choice<Destination>>,
+    /// What going there does to the state of a page switcher.
+    pub sets: Vec<(Destination, String)>,
     /// The flows that wait to be run by another.
     pub called: Vec<Choice<Uuid>>,
     /// How a formula in each flow writes each field.
@@ -88,6 +90,12 @@ impl Choices {
         let mut choices = Self { types: types.clone(), ..Self::default() };
         let mut views: Vec<_> = project.views.values().collect();
         views.sort_by_key(|view| view.order);
+        // The pages in a switcher are offered there first.
+        let switched = |page: Uuid| {
+            let mut all = project.refs.values().flatten().filter(|refs| refs.is_multi());
+            all.any(|refs| refs.held().any(|(id, _)| id == page))
+        };
+        let mut whole = Vec::new();
 
         for view in &views {
             for state in project.state(view.id) {
@@ -110,7 +118,11 @@ impl Choices {
             let is_bar =
                 project.title_bar.as_ref().is_some_and(|bar| bar.view_id == view.id);
             if !is_bar && views.len() > 1 {
-                choices.destinations.push(choice(&view.name, Destination::Page(view.id)));
+                let label = match switched(view.id) {
+                    true => format!("{}, in the whole window", view.name),
+                    false => view.name.clone(),
+                };
+                whole.push(choice(label, Destination::Page(view.id)));
             }
         }
         for view in &views {
@@ -120,10 +132,15 @@ impl Choices {
                     let shows =
                         Destination::Switcher { view: view.id, widget: switcher.widget_id, page };
                     let label = format!("{name}, in {}: {}", view.name, switcher.field_name);
-                    choices.destinations.push(choice(label, shows));
+                    choices.destinations.push(choice(label, shows.clone()));
+                    let variant = switcher.selection(page).unwrap_or_default();
+                    let sets = format!("Sets {}_selection to {variant}", switcher.field_name);
+                    choices.sets.push((shows, sets));
                 }
             }
         }
+
+        choices.destinations.extend(whole);
 
         for flow in flows {
             let home = crate::logic::flows::home(flow, project.main);
@@ -614,7 +631,11 @@ pub fn body<'a>(
             let picker = pick(selected, choices.destinations.clone(), "Choose a page", move |to| {
                 edited(NodeKind::GoTo(Some(to)))
             });
-            vec![line(Some(Pin::In), picker, on)]
+            let mut lines = vec![line(Some(Pin::In), picker, on)];
+            if let Some(sets) = destination.as_ref().and_then(|it| choices.sets.iter().find(|(to, _)| to == it)) {
+                lines.push(line(None, text(&sets.1).size(SMALL).style(text::secondary).boxed(), on));
+            }
+            lines
         }
         NodeKind::Run(called) => {
             let selected = called.map(|called| {

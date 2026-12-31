@@ -835,6 +835,16 @@ fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
     let open = builder.get("open").and_then(Node::as_text).and_then(|name| book.page(name));
     data.selected_view_id = open.or(project.main).unwrap_or_default();
     drop(project);
+    if let Some(old) = data.views.values().find(|view| view.is_main).map(|view| view.id)
+        && crate::schema::put_main_outside(&mut data.views, &mut data.flows)
+    {
+        let new = data.views.values().find(|view| view.is_main).expect("just made");
+        let text = format!(
+            "`{}` shows the main page, so it has to be the main one. Move `main: true` there",
+            new.name
+        );
+        troubles.note(lines.pages.get(&old).copied().unwrap_or_default(), text);
+    }
     if let Some(tables) = builder.get("tables") {
         data.schema_layout = serde_json::from_value(from_node(tables, &Json::Null)).unwrap_or_default();
     }
