@@ -153,6 +153,21 @@ fn color_button<'a>(
     // that, so it sits beside the swatch rather than over it.
     row![swatch, picker].boxed()
 }
+/// Shows what belongs to the project on the project's own background, inside
+/// a builder that has a theme of its own.
+fn in_project_theme<'a>(theme: &Theme, content: Element<'a, Message>) -> Element<'a, Message> {
+    let page = container(content).style(|theme: &Theme| {
+        let base = theme.palette().background.base;
+        container::Style {
+            text_color: Some(base.text),
+            background: Some(base.color.into()),
+            border: iced::border::rounded(6),
+            ..Default::default()
+        }
+    });
+    iced::widget::themer(Some(theme.clone()), page).boxed()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ThemePaneEnum {
     ExtendedPalette,
@@ -2248,7 +2263,10 @@ impl CustomThemes {
                 .width(Length::Fixed(420.0)),
             column![
                 container(text("Live Preview").size(18)).center_x(Length::Fill),
-                container(preview_content).center_x(Length::Fill),
+                in_project_theme(
+                    theme,
+                    container(preview_content).center_x(Length::Fill).padding(20).boxed(),
+                ),
                 code_view,
             ]
             .height(Length::Fill)
@@ -3208,7 +3226,7 @@ impl CustomThemes {
             .height(Length::Shrink),
         );
 
-        column![palette_showcase.style(|theme: &Theme, status| {
+        let page = column![palette_showcase.style(|theme: &Theme, status| {
             let palette = theme.palette();
 
             // theme+status-aware default
@@ -3229,8 +3247,8 @@ impl CustomThemes {
             left: 5.0,
             bottom: 10.0,
         })
-        .width(Length::Fill)
-        .boxed()
+        .width(Length::Fill);
+        in_project_theme(theme, page.boxed())
     }
 
     pub fn styles(&self) -> &BTreeMap<ThemePaneEnum, BTreeMap<String, SavedStyleDefinition>> {

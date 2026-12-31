@@ -24,6 +24,7 @@ mod project_file;
 mod schema;
 mod styles;
 mod templates;
+mod ui;
 mod views;
 
 use design_system::Design;
@@ -100,7 +101,9 @@ struct AdUiBuilder {
 
     windows: BTreeMap<window::Id, Window>,
     selected_view: navigation_bar::ViewSelection,
+    /// The project's, which the builder does not wear.
     theme: Theme,
+    settings: ui::Settings,
 
     views: BTreeMap<Uuid, AppView>,
     selected_view_id: Uuid,
@@ -313,6 +316,7 @@ impl AdUiBuilder {
             selected_window: None,
             selected_view: navigation_bar::ViewSelection::Main,
             theme: iced::theme::Theme::Dark,
+            settings: ui::Settings::load(),
 
             views: BTreeMap::from([(view_id, initial_view)]),
             selected_view_id: view_id,
@@ -381,7 +385,7 @@ impl AdUiBuilder {
             Some(window) if window.windowtype != WindowEnum::Editor => {
                 self.project_theme().clone()
             }
-            _ => self.theme.clone(),
+            _ => self.settings.look.theme().clone(),
         }
     }
 
@@ -958,6 +962,14 @@ impl AdUiBuilder {
                             self.custom_styles.theme(&self.theme);
                             self.regenerate_code();
                             return Task::none();
+                        }
+
+                        if let settings_views::window_settings::Message::UpdateLook(look) = msg {
+                            self.settings.look = look;
+                            return match self.settings.save() {
+                                Ok(()) => Task::none(),
+                                Err(error) => Task::done(Message::PersistenceError(error)),
+                            };
                         }
 
                         let touches_frame = settings_views::window_settings::touches_frame(&msg);
@@ -1541,7 +1553,12 @@ impl AdUiBuilder {
             //            navigation_bar::ViewSelection::WidgetStyleBuilder => {}
             navigation_bar::ViewSelection::Settings => {
                 row![
-                    settings_views::window_settings::view(&self.windows, &self.views, &self.theme)
+                    settings_views::window_settings::view(
+                        &self.windows,
+                        &self.views,
+                        &self.theme,
+                        self.settings.look,
+                    )
                         .map(|msg| Message::ViewMessages(ViewMessage::WindowSettings(msg))),
                     // Right side
                     code_view
@@ -1584,7 +1601,7 @@ impl AdUiBuilder {
                 };
 
                 column![
-                    navigation_bar::navigation_bar(&self.selected_view, &self.theme).map(
+                    navigation_bar::navigation_bar(&self.selected_view, self.settings.look.theme()).map(
                         |selection| Message::ViewMessages(ViewMessage::NavigationBar(selection))
                     ),
                 ]
@@ -1901,7 +1918,7 @@ impl AdUiBuilder {
                 PaneKind::Inspector => inspector::view(
                     &selected_view.hierarchy,
                     &self.type_system,
-                    &self.theme,
+                    self.settings.look.theme(),
                     &self.views,
                     &self.custom_styles,
                     &self.widget_preview_content,
@@ -2737,6 +2754,7 @@ impl AdUiBuilder {
             selected_window: None,
             selected_view: navigation_bar::ViewSelection::Main,
             theme,
+            settings: ui::Settings::load(),
             views,
             selected_view_id,
             active_code_tab: "main.rs".to_string(),
@@ -3073,7 +3091,7 @@ mod tests {
             app.schema_layout.camera = Some(([0.0, 0.0], zoom));
             let page = views::schema_page::view(&app.schema_page, &app.type_system, &app.schema_layout).boxed();
             let mut ui = iced_test::Simulator::with_size(settings.clone(), [1600.0, 1000.0], page);
-            let _ = ui.snapshot(&app.theme);
+            let _ = ui.snapshot(app.settings.look.theme());
             // Moving the camera is an event and a redraw of the same page.
             let mut times: Vec<f32> = (0..15)
                 .map(|step| {
@@ -3085,7 +3103,7 @@ mod tests {
                     let _ = ui.simulate([iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
                         delta: iced::mouse::ScrollDelta::Lines { x: 0.0, y: 0.1 },
                     })]);
-                    let _ = ui.snapshot(&app.theme);
+                    let _ = ui.snapshot(app.settings.look.theme());
                     start.elapsed().as_secs_f32() * 1000.0
                 })
                 .collect();
@@ -3209,8 +3227,18 @@ mod tests {
         assert_eq!(app.generated_files["main.rs"], before);
     }
 
-    /// Saves a picture of `element` in the build folder's `pictures`.
+    /// Saves a picture of a part of the builder.
     fn shoot(name: &str, size: [f32; 2], element: Element<'_, Message>, app: &AdUiBuilder) {
+        shoot_in(app.settings.look.theme(), name, size, element);
+    }
+
+    /// Saves a picture of the project.
+    fn shoot_project(name: &str, size: [f32; 2], element: Element<'_, Message>, app: &AdUiBuilder) {
+        shoot_in(app.project_theme(), name, size, element);
+    }
+
+    /// Saves a picture of `element` in the build folder's `pictures`.
+    fn shoot_in(theme: &Theme, name: &str, size: [f32; 2], element: Element<'_, Message>) {
         let settings = iced::Settings {
             fonts: icon::FONTS.iter().map(|font| (*font).into()).collect(),
             ..Default::default()
@@ -3219,7 +3247,7 @@ mod tests {
         let _ = std::fs::remove_file(folder.join(format!("{name}-wgpu.png")));
 
         iced_test::Simulator::with_size(settings, size, element)
-            .snapshot(&app.theme)
+            .snapshot(theme)
             .expect("drawn")
             .matches_image(folder.join(name))
             .expect("saved");
@@ -4216,7 +4244,7 @@ mod tests {
             },
         ))));
         assert_eq!(used.run.value(page, "text_input_value"), Some("Ann"));
-        shoot("preview_state", [900.0, 700.0], used.project_window(page), &used);
+        shoot_project("preview_state", [900.0, 700.0], used.project_window(page), &used);
 
         for shape in templates::from_struct::Shape::ALL {
             let mut orders = orders_app();
@@ -4239,11 +4267,11 @@ mod tests {
             .map(|msg| Message::ViewMessages(ViewMessage::Preview(msg)))
             .boxed();
             let name = format!("order_{}", shape.label().to_lowercase());
-            shoot(&name, [900.0, 900.0], view, &orders);
+            shoot_project(&name, [900.0, 900.0], view, &orders);
         }
 
         let view = &app.views[&app.selected_view_id];
-        shoot(
+        shoot_project(
             "preview",
             [900.0, 900.0],
             preview::view(
@@ -4259,5 +4287,49 @@ mod tests {
             .boxed(),
             &app,
         );
+    }
+
+    /// Draws the builder's window with the pages that `PAGES` names, in the
+    /// look that `LOOK` counts to (0 to 2). The node graph can only be drawn
+    /// once in a process, so `schema` and `actions` don't go together. Run
+    /// with `--ignored`.
+    #[test]
+    #[ignore = "makes pictures, checks nothing"]
+    fn screens() {
+        use navigation_bar::ViewSelection as Page;
+
+        let pages = std::env::var("PAGES").unwrap_or("main,design,styles,settings".to_string());
+        let look = std::env::var("LOOK").map_or(0, |look| look.parse().unwrap());
+        let mut app = orders_app();
+        let types = app.type_system.structs.keys().copied().collect::<Vec<_>>();
+        app.make_pages(types[0], &templates::from_struct::Shape::ALL);
+        app.settings.look = ui::Look::ALL[look];
+        let editor = window::Id::unique();
+        for (id, kind) in [(editor, WindowEnum::Editor), (window::Id::unique(), WindowEnum::Visualizer)] {
+            app.windows.insert(id, Window::new(id, kind));
+        }
+
+        for (name, page) in [
+            ("main", Page::Main),
+            ("schema", Page::Schema),
+            ("actions", Page::Actions),
+            ("design", Page::Design),
+            ("styles", Page::ThemeBuilder),
+            ("settings", Page::Settings),
+        ] {
+            if !pages.split(',').any(|it| it == name) {
+                continue;
+            }
+            app.selected_view = page;
+            shoot(&format!("screen_{name}_{look}"), [1500.0, 950.0], app.view(editor), &app);
+        }
+        if !pages.contains("styles") {
+            return;
+        }
+        let _ = app.custom_styles.update(theme_and_stylefn_builder::Message::ChangeView(
+            theme_and_stylefn_builder::ThemePaneEnum::ExtendedPalette,
+        ));
+        app.selected_view = Page::ThemeBuilder;
+        shoot(&format!("screen_palette_{look}"), [1500.0, 950.0], app.view(editor), &app);
     }
 }

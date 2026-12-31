@@ -5,6 +5,7 @@ use crate::controls::control_styling::{LABEL_SIZE, LABEL_SPACING, SECTION_SPACIN
 use crate::controls::{FIELD_WIDTH, field, field_grid, float_input, nothing, toggle_field};
 use crate::data_structures::types::types::NativeFrameSettings;
 use crate::icon;
+use crate::ui::Look;
 use iced::widget::{
     button, checkbox, column, container, pick_list, row, space, text, text_input,
 };
@@ -23,6 +24,7 @@ pub enum Message {
     Title(window::Id, String),
     AssignView(window::Id, Option<Uuid>),
     UpdateTheme(iced::Theme),
+    UpdateLook(Look),
 
     // Size Settings
     Preset4K(window::Id),
@@ -132,7 +134,7 @@ pub fn touches_frame(message: &Message) -> bool {
 pub fn update(windows: &mut BTreeMap<window::Id, Window>, message: Message) -> Task<Message> {
     match message {
         // Updated in main
-        Message::UpdateTheme(_theme) => {}
+        Message::UpdateTheme(_) | Message::UpdateLook(_) => {}
 
         // Basic Settings
         Message::Title(id, title) => {
@@ -459,6 +461,7 @@ pub fn view<'a>(
     windows: &'a BTreeMap<window::Id, Window>,
     views: &'a BTreeMap<Uuid, AppView>,
     theme: &'a iced::Theme,
+    look: Look,
 ) -> Element<'a, Message> {
     let mut window_settings = windows
         .iter()
@@ -595,9 +598,17 @@ pub fn view<'a>(
 
     column![
         row![
-            text("Window Settings").size(18),
+            text("The builder's look").size(14),
             space::horizontal(),
-            text("Theme").size(14),
+            pick_list(Some(look), Look::ALL, ToString::to_string)
+                .on_select(Message::UpdateLook)
+                .width(Length::Fixed(200.0))
+        ]
+        .align_y(Alignment::Center)
+        .padding(5),
+        row![
+            text("The project's theme").size(14),
+            space::horizontal(),
             pick_list(
                 Some(theme.clone()),
                 iced::Theme::ALL,
