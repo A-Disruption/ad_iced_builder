@@ -54,8 +54,8 @@ iced_nodegraph = { git = "https://github.com/A-Disruption/iced_nodegraph.git", b
 iced_lucide = { git = "https://github.com/A-Disruption/iced_lucide.git", features = ["all"] }
 
 # Moonveil, the other design system a project can be drawn in. It and
-# `iced_anim` ask for iced by its GitHub address, which the second patch block
-# below answers.
+# `iced_anim` ask for iced's `master` on GitHub, as the patch block below does,
+# so there is one iced for all of them.
 moonveil = { git = "https://github.com/bradysimon/moonveil", rev = "a324acb" }
 
 saphyr-parser = "0.5"
@@ -94,24 +94,19 @@ default = []
 # crate in the graph asking for `iced 0.15.0-dev` resolves to one checkout —
 # which is what keeps `Element` and `Theme` one type across all of them.
 # 0.15 is unreleased, so this block is not optional.
-[patch.crates-io]
-# Pinned rather than tracking `branch = "master"`: master has already moved
-# past what this stack compiles against, and only the lockfile was holding it
-# here. `iced_widget` and `iced_wgpu` are listed because `iced_nodegraph` asks
-# for them by version -- cargo honours `[patch]` only in the manifest being
-# built, so its own copy does nothing for us.
 #
-# The address is a local copy of iced, unchanged. It has to differ from
-# GitHub's: Moonveil asks for iced's master from there, and cargo will not
-# patch an address with itself. Any copy that holds this commit will do:
-#     git clone --bare https://github.com/iced-rs/iced.git "C:/Rust Projects/iced-pinned.git"
-iced = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
-iced_core = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
-iced_runtime = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
-iced_widget = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
-iced_wgpu = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
-iced_test = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
-
-[patch."https://github.com/iced-rs/iced"]
-iced_core = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
-iced_widget = { git = "file:///C:/Rust%20Projects/iced-pinned.git", rev = "1778a675d3183f40c2e7cc2ab3234fe03cdba734" }
+# `iced_widget` and `iced_wgpu` are listed because `iced_nodegraph` asks for
+# them by version -- cargo honours `[patch]` only in the manifest being built,
+# so its own copy does nothing for us.
+#
+# This has to name the branch and not a commit: Moonveil and `iced_anim` ask
+# for iced's `master` themselves, and a commit here would give them a second
+# copy. Cargo.lock holds the exact commit, 1778a675, so build with the lock
+# file, and move iced on purpose with `cargo update -p iced`.
+[patch.crates-io]
+iced = { git = "https://github.com/iced-rs/iced", branch = "master" }
+iced_core = { git = "https://github.com/iced-rs/iced", branch = "master" }
+iced_runtime = { git = "https://github.com/iced-rs/iced", branch = "master" }
+iced_widget = { git = "https://github.com/iced-rs/iced", branch = "master" }
+iced_wgpu = { git = "https://github.com/iced-rs/iced", branch = "master" }
+iced_test = { git = "https://github.com/iced-rs/iced", branch = "master" }

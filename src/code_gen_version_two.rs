@@ -1969,10 +1969,11 @@ fn generate_cargo_toml(
     // crate in the graph asking for that version has to resolve to the same
     // checkout for `Element` and `Theme` to be one type across all of them.
     //
-    // The revision is pinned rather than tracking `branch = "master"`, and has
-    // to be: master moves, and a project that follows it will one day resolve
-    // an iced the widget crates no longer compile against. `ICED_REVISION` is
-    // whatever this builder itself resolved — see `build.rs`.
+    // The revision is pinned rather than tracking `branch = "master"`: master
+    // moves, and a project that follows it will one day resolve an iced the
+    // widget crates no longer compile against. `ICED_REVISION` is whatever
+    // this builder itself resolved — see `build.rs`. Moonveil allows no pin
+    // here, so those projects say how to set it in their lock file.
     let moonveil_dep = if needs_moonveil {
         format!(
             "moonveil = {{ git = \"https://github.com/bradysimon/moonveil\", rev = \"{}\" }}\n",
@@ -1983,22 +1984,18 @@ fn generate_cargo_toml(
     };
 
     let patch = if needs_moonveil {
-        // Moonveil asks for iced's master by its GitHub address. Cargo will
-        // not patch an address with itself, so everything is pointed at the
-        // same copy of iced this builder uses.
-        let copy = format!(
-            "{{ git = \"{}\", rev = \"{}\" }}",
-            env!("ICED_SOURCE"),
-            env!("ICED_REVISION")
-        );
+        // Moonveil asks for iced's master, and naming a commit here would
+        // give it a second iced of its own. The lock file does the pinning.
+        let master = "{ git = \"https://github.com/iced-rs/iced\", branch = \"master\" }";
         format!(
             "\n[patch.crates-io]\n\
-             # An unchanged copy of iced, at the revision this project was \
-             generated against.\n\
-             # Any copy at an address other than GitHub's will do.\n\
-             iced = {copy}\niced_core = {copy}\niced_widget = {copy}\n\n\
-             [patch.\"https://github.com/iced-rs/iced\"]\n\
-             iced_core = {copy}\niced_widget = {copy}\n"
+             # Moonveil follows iced's master, so everything here has to. If a \
+             newer iced\n\
+             # does not compile, go back to the one this project was generated \
+             against:\n\
+             #     cargo update iced --precise {}\n\
+             iced = {master}\niced_core = {master}\niced_widget = {master}\n",
+            env!("ICED_REVISION")
         )
     } else { format!(
         "\n[patch.crates-io]\n\
