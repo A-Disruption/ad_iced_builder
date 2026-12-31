@@ -16,7 +16,7 @@ use iced::widget as plain;
 use crate::ui;
 use crate::ui::widget::{hint, 
     Space, button, checkbox, column, combo_box, container, pick_list, radio, row,
-    rule, scrollable, slider, text, text_editor, text_input, toggler, tooltip,
+    scrollable, slider, text, text_editor, text_input, toggler, tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Task, Theme};
 use serde::{Deserialize, Serialize};
@@ -2146,7 +2146,7 @@ impl CustomThemes {
                             .on_action(Message::Edit)
                             .height(Length::Fill)
                             .style(text_editor::code)
-                            .font(EDITOR_FONT)
+                            .font(ui::CODE)
                             .size(ui::BODY)
                             .boxed();
                         (element, code_string)
@@ -3264,10 +3264,3 @@ pub enum Message {
     ComboboxSelected(String),
 }
 
-//const EDITOR_FONT: iced::Font = iced::Font::new("Consolas").weight(iced::font::Weight::Medium);
-pub const EDITOR_FONT: iced::Font = iced::Font {
-    family: iced::font::Family::Name("Consolas"),
-    weight: iced::font::Weight::Medium,
-    stretch: iced::font::Stretch::SemiExpanded,
-    style: iced::font::Style::Normal,
-};

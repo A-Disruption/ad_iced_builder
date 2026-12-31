@@ -48,10 +48,6 @@ pub mod button {
         semantic(theme, status, Intent::Danger, SemanticStyle::Ghost)
     }
 
-    pub fn success(theme: &Theme, status: Status) -> Style {
-        semantic(theme, status, Intent::Success, SemanticStyle::Soft)
-    }
-
     /// One of several of which one is chosen: a tab, a page, an entry.
     pub fn choice(is_chosen: bool) -> impl Fn(&Theme, Status) -> Style + Copy {
         move |theme, status| {
@@ -83,14 +79,6 @@ pub mod text {
     /// What explains the rest: labels, captions and hints.
     pub fn secondary(theme: &Theme) -> Style {
         appearance(moon(theme), Variant::Muted)
-    }
-
-    pub fn accent(theme: &Theme) -> Style {
-        appearance(moon(theme), Variant::Semantic(Intent::Accent))
-    }
-
-    pub fn success(theme: &Theme) -> Style {
-        appearance(moon(theme), Variant::Semantic(Intent::Success))
     }
 
     pub fn warning(theme: &Theme) -> Style {
@@ -135,17 +123,6 @@ pub mod container {
     pub fn floating(theme: &Theme) -> Style {
         floating_appearance(moon(theme), Variant::Popover)
     }
-
-    /// Something that went wrong.
-    pub fn problem(theme: &Theme) -> Style {
-        let colors = moon(theme).colors();
-        Style {
-            text_color: Some(colors.danger.foreground.into()),
-            background: Some(iced::Color::from(colors.danger.soft.active.color).into()),
-            border: iced::border::rounded(moon(theme).appearance().radius.md),
-            ..Style::default()
-        }
-    }
 }
 
 pub mod rule {
@@ -182,6 +159,8 @@ pub mod text_input {
         if matches!(status, Status::Active | Status::Disabled) {
             style.background = iced::Color::TRANSPARENT.into();
             style.border.color = iced::Color::TRANSPARENT;
+            // What stands there until it is named says what it is.
+            style.placeholder = style.value;
         }
         style
     }
@@ -191,7 +170,10 @@ pub fn text_input<'a, Message: Clone>(
     placeholder: impl IntoFragment<'a>,
     value: impl IntoFragment<'a>,
 ) -> TextInput<'a, Message, Theme> {
-    iced::widget::text_input(placeholder, value).size(BODY).style(text_input::default)
+    iced::widget::text_input(placeholder, value)
+        .size(BODY)
+        .padding([5, 10])
+        .style(text_input::default)
 }
 
 pub mod text_editor {

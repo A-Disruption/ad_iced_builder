@@ -51,6 +51,10 @@ chrome_icons! {
     arrow_right_left => "arrow-right-left",
     /// A ready-made section.
     layout_template => "layout-template",
+    /// Give a pane all the room.
+    maximize_2 => "maximize-2",
+    /// Give the other panes their room back.
+    minimize_2 => "minimize-2",
     /// The widget palette.
     blocks => "blocks",
     /// A tree row that is open.

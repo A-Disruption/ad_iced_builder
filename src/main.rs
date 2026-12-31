@@ -1919,8 +1919,6 @@ impl AdUiBuilder {
                     &self.schema_page,
                     &self.widget_picker,
                     self.hovered_row,
-                    &self.templates,
-                    &self.template_state,
                 )
                 .map(|msg| Message::ViewMessages(ViewMessage::AddViews(msg)))
                 .boxed(),
@@ -1972,18 +1970,34 @@ impl AdUiBuilder {
 
             // The title bar is also the drag handle: a pane can only be
             // rearranged by something the cursor can grab.
-            let title_bar = pane_grid::TitleBar::new(
-                text(kind.title()).size(ui::SMALL).style(text::secondary),
-            )
-            .controls(pane_grid::Controls::new(
-                button(text(if is_maximized { "\u{2013}" } else { "\u{2922}" }).size(12))
-                    .style(button::text)
-                    .padding(2)
-                    .on_press(Message::ViewMessages(ViewMessage::EditorPanes(
-                        editor_panes::Message::ToggleMaximize(pane),
-                    ))),
-            ))
-            .padding(iced::padding::left(8).right(4).top(2).bottom(2));
+            let new_view = matches!(kind, PaneKind::Tree).then(|| {
+                let picker = views::template_picker::view(
+                    &self.templates,
+                    &self.type_system,
+                    &self.template_state,
+                );
+                picker.map(|msg| {
+                    Message::ViewMessages(ViewMessage::AddViews(add_views::Message::Template(msg)))
+                })
+            });
+            let resize = match is_maximized {
+                true => icon::minimize_2(),
+                false => icon::maximize_2(),
+            };
+            let resize = button(resize.size(ui::SMALL)).style(button::text).padding(6).on_press(
+                Message::ViewMessages(ViewMessage::EditorPanes(
+                    editor_panes::Message::ToggleMaximize(pane),
+                )),
+            );
+            // As tall as the buttons beside it, so that they are on one line.
+            let title = container(text(kind.title()).size(ui::BODY)).center_y(28);
+            let title_bar = pane_grid::TitleBar::new(title)
+                .controls(pane_grid::Controls::new(
+                    container(row![new_view, resize].spacing(2).align_y(iced::Alignment::Center))
+                        .center_y(28),
+                ))
+                .always_show_controls()
+                .padding(iced::padding::left(10).right(6).top(4).bottom(2));
 
             pane_grid::Content::new(body)
                 .title_bar(title_bar)
@@ -4345,5 +4359,40 @@ mod tests {
         ));
         app.selected_view = Page::ThemeBuilder;
         shoot(&format!("screen_palette_{look}"), [1500.0, 950.0], app.view(editor), &app);
+    }
+
+    /// The inspector of every kind of widget there is, side by side.
+    #[test]
+    #[ignore = "draws pictures to look at"]
+    fn every_inspector() {
+        use WidgetType::*;
+
+        let kinds = [
+            Container, Scrollable, Row, Column, Button, Text, TextEditor, TextInput, Checkbox,
+            Radio, Slider, VerticalSlider, ProgressBar, Toggler, PickList, Space, Rule, Image, Svg,
+            Tooltip, ComboBox, Markdown, MouseArea, QRCode, Stack, Collapsible, CollapsibleGroup,
+            Popover, Menu, Layer, Toast, DatePicker, Split, Float, Responsive, Sensor, Themer,
+            Grid, Pin, Table, DataTable, ViewReference, Icon,
+        ];
+        let app = orders_app();
+        let trees = kinds.map(data_structures::widget_hierarchy::WidgetHierarchy::new);
+        for (at, some) in trees.chunks(7).enumerate() {
+            let sheet = row(some.iter().map(|tree| {
+                let one = inspector::view(
+                    tree,
+                    &app.type_system,
+                    app.settings.look.theme(),
+                    &app.views,
+                    &app.custom_styles,
+                    &app.widget_preview_content,
+                    app.selected_view_id,
+                    inspector::Splits { body: 0.92 },
+                    &app.design,
+                    &app.template_state,
+                );
+                container(one.map(|_| Message::PersistenceError(String::new()))).width(380).height(1300).boxed()
+            }));
+            shoot(&format!("inspectors_{at}"), [2660.0, 1300.0], sheet.boxed(), &app);
+        }
     }
 }

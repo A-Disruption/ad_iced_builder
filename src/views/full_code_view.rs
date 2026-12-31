@@ -4,7 +4,7 @@ use crate::icon;
 use crate::views::widget_tree::Message;
 use crate::ui;
 use crate::ui::widget::{hint, 
-    button, checkbox, column, row, rule, scrollable, space, text, text_editor, text_input, tooltip,
+    button, checkbox, column, row, rule, space, text, text_editor, text_input, tooltip,
 };
 use iced::{Alignment, Element, Length, Padding};
 use std::collections::HashMap;
@@ -28,8 +28,6 @@ fn export_bar<'a>(bar: ExportBar<'a>) -> Element<'a, Message> {
         hint(
             checkbox(bar.with_rows)
                 .label(format!("With the {rows} starting rows"))
-                .size(ui::TITLE)
-                .text_size(ui::BODY)
                 .on_toggle(move |with| send(Export::WithRows(with))),
             "Copied once, when the application first starts. Anybody who has it can read them",
         )
@@ -64,7 +62,7 @@ fn export_bar<'a>(bar: ExportBar<'a>) -> Element<'a, Message> {
         .align_y(Alignment::Center)
         .boxed()
     });
-    column![main].extend(note).extend(changed).spacing(8).padding([0, 10]).boxed()
+    column![main].extend(note).extend(changed).spacing(8).boxed()
 }
 
 pub fn view<'a>(
@@ -107,18 +105,7 @@ pub fn view<'a>(
     };
 
     column![].extend(export.map(export_bar)).extend([
-        row![
-            scrollable(file_tabs)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new()
-                ))
-                .width(Length::Fill),
-            space::horizontal().width(20),
-        ]
-        .align_y(Alignment::Center)
-        .padding(Padding::new(0.0).horizontal(10.0))
-        .height(Length::Shrink)
-        .boxed(),
+        file_tabs.wrap().boxed(),
         rule::horizontal(1).boxed(),
         // Code Content
         internal_overlay(
@@ -130,6 +117,7 @@ pub fn view<'a>(
                 .on_action(Message::CodeViewEdit)
                 .height(Length::Fill)
                 .style(text_editor::code)
+                .font(ui::CODE)
                 .size(ui::BODY),
             tooltip(
                 button(icon::copy())

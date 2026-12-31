@@ -5,10 +5,10 @@ use crate::icon;
 use crate::views::{schema_page, template_picker};
 use crate::widget_tree;
 use iced::{
-    Alignment, Element, Length, Task, padding,
+    Element, Length, Task, padding,
 };
 use crate::ui;
-use crate::ui::widget::{column, container, row, space, text};
+use crate::ui::widget::container;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 use widgets::collapsible::CollapsibleGroup;
@@ -124,18 +124,7 @@ pub fn view<'a>(
     schema: &'a schema_page::State,
     picker: &'a crate::views::widget_picker::PickerState,
     hovered: Option<crate::data_structures::types::types::WidgetId>,
-    templates: &'a [crate::templates::Template],
-    template_state: &'a template_picker::State,
 ) -> Element<'a, Message> {
-    let header = row![
-        space::horizontal(),
-        text("Views").size(ui::TITLE),
-        space::horizontal(),
-        template_picker::view(templates, type_system, template_state).map(Message::Template),
-    ]
-    .align_y(Alignment::Center)
-    .padding(padding::right(10));
-
     let sorted_list = sorted_views(views, ViewSortMode::InsertionOrder);
 
     let view_list: Vec<_> = sorted_list
@@ -170,15 +159,14 @@ pub fn view<'a>(
         })
         .collect();
 
-    container(column![
-        header,
+    container(
         crate::controls::scroll_y(CollapsibleGroup::new(view_list).spacing(5.0))
-            .height(Length::Fill)
-    ])
+            .height(Length::Fill),
+    )
     // The pane decides how wide the tree is now, not the tree. Its own outline
     // runs down the left edge, though, and a collapsible sitting flush against
     // it reads as overlapping it.
-    .padding(padding::left(4))
+    .padding(padding::left(4).top(4))
     .width(Length::Fill)
     .height(Length::Fill)
     .boxed()

@@ -18,7 +18,7 @@ use crate::ui::widget::{hint,
     slider, space, text, text_editor, text_input, toggler, tooltip,
 };
 use iced::advanced::graphics::core::length::{Bounds, Constraint, Sizing};
-use iced::{Alignment, Border, Element, Length, Padding, Theme, padding};
+use iced::{Alignment, Element, Length, Padding, Theme, padding};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 use widgets::anchor;
@@ -273,7 +273,7 @@ pub fn container_controls<'a>(
             )
         },
         section(
-            "Sizing",
+            "Alignment",
             column![
                 field_grid(vec![
                     pick_field(
@@ -327,15 +327,12 @@ pub fn container_controls<'a>(
                         nothing()
                     },
                 ]),
-                text(match props.container_sizing_mode {
-                    ContainerSizingMode::Manual => "Set width and height separately",
-                    ContainerSizingMode::CenterX => "Set width and center content horizontally",
-                    ContainerSizingMode::CenterY => "Set height and center content vertically",
-                    ContainerSizingMode::Center =>
-                        "Set size and center content in both directions",
-                })
-                .size(LABEL_SIZE - 1.0)
-                .style(text::secondary),
+                note(match props.container_sizing_mode {
+                    ContainerSizingMode::Manual => "Width, height and alignment are set one by one.",
+                    ContainerSizingMode::CenterX => "Centers what is inside from left to right. The height follows it.",
+                    ContainerSizingMode::CenterY => "Centers what is inside from top to bottom. The width follows it.",
+                    ContainerSizingMode::Center => "Centers what is inside both ways, at one size.",
+                }),
             ]
             .spacing(LABEL_SPACING),
         ),
@@ -352,10 +349,16 @@ pub fn container_controls<'a>(
                     widget_id,
                 )
             }
-            ContainerSizingMode::CenterX => {
-                column![
+            mode => {
+                let (label, is_height) = match mode {
+                    ContainerSizingMode::CenterX => ("Width", false),
+                    ContainerSizingMode::CenterY => ("Height", true),
+                    _ => ("Size", false),
+                };
+                section(
+                    "Size",
                     length_picker_scrollable_aware(
-                        "Width (centers content horizontally)",
+                        label,
                         props.container_center_length,
                         move |l| Message::PropertyChanged(
                             widget_id,
@@ -363,49 +366,9 @@ pub fn container_controls<'a>(
                         ),
                         h,
                         widget_id,
-                        false
+                        is_height,
                     ),
-                    text("Height will be determined by content")
-                        .size(LABEL_SIZE - 1.0)
-                        .style(text::secondary),
-                ]
-                .spacing(LABEL_SPACING)
-                .boxed()
-            }
-            ContainerSizingMode::CenterY => {
-                column![
-                    length_picker_scrollable_aware(
-                        "Height (centers content vertically)",
-                        props.container_center_length,
-                        move |l| Message::PropertyChanged(
-                            widget_id,
-                            PropertyChange::ContainerCenterLength(l)
-                        ),
-                        h,
-                        widget_id,
-                        true
-                    ),
-                    text("Width will be determined by content")
-                        .size(LABEL_SIZE - 1.0)
-                        .style(text::secondary),
-                ]
-                .spacing(LABEL_SPACING)
-                .boxed()
-            }
-            ContainerSizingMode::Center => {
-                column![length_picker_scrollable_aware(
-                    "Size (centers content in both directions)",
-                    props.container_center_length,
-                    move |l| Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::ContainerCenterLength(l)
-                    ),
-                    h,
-                    widget_id,
-                    false
-                ),]
-                .spacing(LABEL_SPACING)
-                .boxed()
+                )
             }
         },
         // Padding Controls
@@ -601,7 +564,6 @@ pub fn button_controls<'a>(
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
     let own = |prop| shows_own_control(h.looks(), widget, prop);
-    let palette = theme.palette();
 
     // Determine which handler is currently selected
     let selected_handler = if props.button_on_press_enabled {
@@ -618,30 +580,25 @@ pub fn button_controls<'a>(
 
     let content =
         column![
-        column![
-            text("Button Text").size(LABEL_SIZE),
-            text_input("Text", &props.text_content)
-                .on_input(move |v| Message::PropertyChanged(
-                    widget_id,
-                    PropertyChange::TextContent(v)
-                ))
-                .width(250),
-            if has_child {
-                text("Ignored — button is using its child widget as content.")
-                    .size(LABEL_SIZE - 2.0)
-                    .color(palette.primary.base.color)
-            } else {
-                text("")
-            },
-        ]
-        .spacing(LABEL_SPACING),
-        if own(Prop::TextSize) {
-            slider_field("Text size", 8.0..=72.0, props.text_size, move |v| {
-                Message::PropertyChanged(widget_id, PropertyChange::TextSize(v))
-            })
-        } else {
-            nothing()
-        },
+        section(
+            "Button",
+            column![
+                field_grid(vec![
+                    text_field("Text", "Text", &props.text_content, move |v| {
+                        Message::PropertyChanged(widget_id, PropertyChange::TextContent(v))
+                    }),
+                    if own(Prop::TextSize) {
+                        slider_field("Text size", 8.0..=72.0, props.text_size, move |v| {
+                            Message::PropertyChanged(widget_id, PropertyChange::TextSize(v))
+                        })
+                    } else {
+                        nothing()
+                    },
+                ]),
+                has_child.then(|| note("The widget inside the button is shown instead of the text.")),
+            ]
+            .spacing(LABEL_SPACING),
+        ),
         if h.looks().moon().is_some() {
             nothing()
         } else {
@@ -652,9 +609,7 @@ pub fn button_controls<'a>(
         } else {
             conditional_style_section(widget_id, props, theme, view_id, h.root(), views, type_system)
         },
-        column![
-            text("Events").size(SECTION_SIZE),
-            rule::horizontal(1),
+        section("Events", column![
             with_event_info(
                 radio(
                     "None (button disabled)",
@@ -702,8 +657,7 @@ pub fn button_controls<'a>(
                 theme,
                 "Optional action - use when the button should only be enabled in certain states",
             ),
-        ]
-        .spacing(SECTION_SPACING),
+        ].spacing(LABEL_SPACING)),
         size_controls_scrollable_aware(
             props.width,
             move |l| Message::PropertyChanged(widget_id, PropertyChange::Width(l)),
@@ -759,8 +713,8 @@ pub fn text_controls<'a>(
                 ),
                 if own(Prop::Style) {
                     field(
-                        "Colour",
-                        color_hex_input("", &props.draft_text_color, move |c| {
+                        "Color",
+                        color_hex_input(&props.draft_text_color, move |c| {
                             Message::PropertyChanged(widget_id, PropertyChange::DraftTextColor(c))
                         }),
                     )
@@ -933,9 +887,7 @@ pub fn text_input_controls<'a>(
                 }),
             ]),
         ),
-        column![
-            text("Events").size(SECTION_SIZE),
-            rule::horizontal(1),
+        section("Events", column![
             event_name_row(theme, "on_input", "Fires whenever the text value changes"),
             event_checkbox_row(
                 theme,
@@ -951,8 +903,7 @@ pub fn text_input_controls<'a>(
                 "Fires when text is pasted into the field",
                 move |v| Message::PropertyChanged(widget_id, PropertyChange::TextInputOnPaste(v)),
             ),
-        ]
-        .spacing(SECTION_SPACING),
+        ].spacing(LABEL_SPACING)),
         {
             // Icon section
             let picker = icon_picker(
@@ -1183,16 +1134,13 @@ pub fn text_editor_controls<'a>(
             ]
             .spacing(SECTION_SPACING),
         ),
-        column![
-            text("Events").size(SECTION_SIZE),
-            rule::horizontal(1),
+        section("Events", column![
             event_name_row(
                 theme,
                 "on_edit",
                 "Fires when the editor content changes and exposes the full text as `text`.",
             ),
-        ]
-        .spacing(SECTION_SPACING),
+        ].spacing(LABEL_SPACING)),
         size_controls_scrollable_aware(
             props.width,
             move |length| Message::PropertyChanged(widget_id, PropertyChange::Width(length)),
@@ -1388,77 +1336,31 @@ pub fn radio_controls<'a>(
                 }),
             ]),
         ),
-        column![
-            text("Options").size(SECTION_SIZE),
-            rule::horizontal(1),
-            column(
-                props
-                    .radio_options
-                    .iter()
-                    .enumerate()
-                    .map(|(i, option)| {
-                        let label = format!("Option {}", i + 1);
-                        row![
-                            text_input(label.clone(), option)
-                                .on_input({
-                                    let index = i;
-                                    let existing = props.radio_options.clone();
-                                    move |v| {
-                                        let mut next = existing.clone();
-                                        if index < next.len() {
-                                            next[index] = v;
-                                        }
-                                        Message::PropertyChanged(
-                                            widget_id,
-                                            PropertyChange::RadioOptions(next),
-                                        )
-                                    }
-                                })
-                                .width(220),
-                            button(text("Remove")).on_press({
-                                let index = i;
-                                let mut next = props.radio_options.clone();
-                                if index < next.len() && next.len() > 1 {
-                                    next.remove(index);
-                                }
-                                Message::PropertyChanged(
-                                    widget_id,
-                                    PropertyChange::RadioOptions(next),
-                                )
-                            }),
-                        ]
-                        .spacing(SECTION_SPACING)
-                        .align_y(Alignment::Center)
-                        .boxed()
+        section(
+            "Options",
+            column![
+                options_list(&props.radio_options, true, move |options| {
+                    Message::PropertyChanged(widget_id, PropertyChange::RadioOptions(options))
+                }),
+                field(
+                    "Default",
+                    pick_list(
+                        props.radio_options.get(props.radio_selected_index).cloned(),
+                        props.radio_options.clone(),
+                        ToString::to_string,
+                    )
+                    .on_select(move |selected| {
+                        let at = props.radio_options.iter().position(|it| *it == selected);
+                        Message::PropertyChanged(
+                            widget_id,
+                            PropertyChange::RadioSelectedIndex(at.unwrap_or(0)),
+                        )
                     })
-                    .collect::<Vec<Element<'a, Message>>>()
-            )
-            .spacing(LABEL_SPACING),
-            button(text("Add Option")).on_press({
-                let mut next = props.radio_options.clone();
-                next.push(format!("Option {}", next.len() + 1));
-                Message::PropertyChanged(widget_id, PropertyChange::RadioOptions(next))
-            })
-        ]
-        .spacing(SECTION_SPACING),
-        column![
-            text("Default Selection").size(LABEL_SIZE),
-            pick_list(
-                props.radio_options.get(props.radio_selected_index).cloned(),
-                props.radio_options.clone(),
-                ToString::to_string,
-            )
-            .on_select(move |selected| {
-                    let current = props.radio_options.clone();
-                    if let Some(ix) = current.iter().position(|s| s == &selected) {
-                        Message::PropertyChanged(widget_id, PropertyChange::RadioSelectedIndex(ix))
-                    } else {
-                        Message::PropertyChanged(widget_id, PropertyChange::RadioSelectedIndex(0))
-                    }
-                })
-            .width(220),
-        ]
-        .spacing(LABEL_SPACING),
+                    .width(Length::Fill),
+                ),
+            ]
+            .spacing(SECTION_SPACING),
+        ),
         size_controls_scrollable_aware(
             props.width,
             move |l| Message::PropertyChanged(widget_id, PropertyChange::Width(l)),
@@ -1476,6 +1378,48 @@ pub fn radio_controls<'a>(
 
 /// What a pick list says when its options are typed in.
 const OWN_OPTIONS: &str = "A list of its own";
+/// What a combo box says when they are an enum's.
+const FROM_ENUM: &str = "An enum";
+
+/// Options that are typed in: one to a line, and a way to add another.
+fn options_list<'a>(
+    options: &'a [String],
+    keeps_one: bool,
+    on_change: impl Fn(Vec<String>) -> Message + Copy + 'a,
+) -> Element<'a, Message> {
+    let lines = options.iter().enumerate().map(|(at, option)| {
+        let remove = (!keeps_one || options.len() > 1).then(|| {
+            let mut left = options.to_vec();
+            left.remove(at);
+            on_change(left)
+        });
+        row![
+            text_input(format!("Option {}", at + 1), option)
+                .on_input(move |typed| {
+                    let mut next = options.to_vec();
+                    next[at] = typed;
+                    on_change(next)
+                })
+                .width(Length::Fill),
+            button(icon::x().size(ui::BODY)).style(button::text).padding(6).on_press_maybe(remove),
+        ]
+        .spacing(LABEL_SPACING)
+        .align_y(Alignment::Center)
+        .boxed()
+    });
+    let mut more = options.to_vec();
+    more.push(format!("Option {}", options.len() + 1));
+
+    column(lines)
+        .push(
+            button(text("Add an option"))
+                .style(button::secondary)
+                .on_press(on_change(more))
+                .boxed(),
+        )
+        .spacing(FIELD_SPACING)
+        .boxed()
+}
 
 /// The rows of a table as something to choose from.
 fn rows_of(def: &crate::enum_builder::StructDef) -> String {
@@ -1520,7 +1464,7 @@ pub fn picklist_controls<'a>(
             named_style_picker(
                 custom_styles,
                 widget_id,
-                "Menu Style",
+                "Menu",
                 props.menu_style_name.clone(),
                 ThemePaneEnum::Menu,
                 PropertyChange::MenuStyle,
@@ -1562,97 +1506,48 @@ pub fn picklist_controls<'a>(
                 ),
             ]),
         ),
-        pick_field(
-            "Options from",
-            props
-                .referenced_enum
-                .and_then(|id| type_system.get_enum(id))
-                .map(|def| def.name.clone())
-                .or(props.picklist_linked.and_then(|id| type_system.get_struct(id)).map(rows_of))
-                .unwrap_or(OWN_OPTIONS.to_string()),
-            std::iter::once(OWN_OPTIONS.to_string())
-                .chain(type_system.enum_names())
-                .chain(type_system.linked().iter().filter_map(|id| type_system.get_struct(*id)).map(rows_of))
-                .collect::<Vec<_>>(),
-            move |name| {
-                let linked = type_system.linked().into_iter().find(|id| {
-                    type_system.get_struct(*id).is_some_and(|def| rows_of(def) == name)
-                });
-                if let Some(id) = linked {
-                    return Message::PropertyChanged(widget_id, PropertyChange::PickListLinked(id));
-                }
-                let id = type_system.get_enum_by_name(&name).map(|def| def.id);
-                Message::PropertyChanged(widget_id, PropertyChange::PickListEnum(id))
-            },
-        ),
-        if props.referenced_enum.is_some() || props.picklist_linked.is_some() { nothing() } else { column![
-            text("Options").size(SECTION_SIZE),
-            rule::horizontal(1),
-            column(
-                props
-                    .picklist_options
-                    .iter()
-                    .enumerate()
-                    .map(|(i, option)| {
-                        row![
-                            text_input(format!("Option {}", i + 1), option)
-                                .on_input({
-                                    let index = i;
-                                    let current = props.picklist_options.clone();
-                                    move |v| {
-                                        let mut new_options = current.clone();
-                                        if index < new_options.len() {
-                                            new_options[index] = v;
-                                        }
-                                        Message::PropertyChanged(
-                                            widget_id,
-                                            PropertyChange::PickListOptions(new_options),
-                                        )
-                                    }
-                                })
-                                .width(200),
-                            button(text("Remove"))
-                                .on_press({
-                                    let index = i;
-                                    let mut new_options = props.picklist_options.clone();
-                                    if index < new_options.len() {
-                                        new_options.remove(index);
-                                    }
-                                    Message::PropertyChanged(
-                                        widget_id,
-                                        PropertyChange::PickListOptions(new_options),
-                                    )
-                                })
-                                .style(button::danger)
-                                .padding(Padding::new(5.0)),
-                        ]
-                        .spacing(SECTION_SPACING)
-                        .align_y(Alignment::Center)
-                        .boxed()
+        section(
+            "Options",
+            column![
+                pick_field(
+                    "Options from",
+                    props
+                        .referenced_enum
+                        .and_then(|id| type_system.get_enum(id))
+                        .map(|def| def.name.clone())
+                        .or(props.picklist_linked.and_then(|id| type_system.get_struct(id)).map(rows_of))
+                        .unwrap_or(OWN_OPTIONS.to_string()),
+                    std::iter::once(OWN_OPTIONS.to_string())
+                        .chain(type_system.enum_names())
+                        .chain(type_system.linked().iter().filter_map(|id| type_system.get_struct(*id)).map(rows_of))
+                        .collect::<Vec<_>>(),
+                    move |name| {
+                        let linked = type_system.linked().into_iter().find(|id| {
+                            type_system.get_struct(*id).is_some_and(|def| rows_of(def) == name)
+                        });
+                        if let Some(id) = linked {
+                            return Message::PropertyChanged(widget_id, PropertyChange::PickListLinked(id));
+                        }
+                        let id = type_system.get_enum_by_name(&name).map(|def| def.id);
+                        Message::PropertyChanged(widget_id, PropertyChange::PickListEnum(id))
+                    },
+                ),
+                if props.referenced_enum.is_some() || props.picklist_linked.is_some() {
+                    nothing()
+                } else {
+                    options_list(&props.picklist_options, false, move |options| {
+                        Message::PropertyChanged(
+                            widget_id,
+                            PropertyChange::PickListOptions(options),
+                        )
                     })
-                    .collect::<Vec<Element<'a, Message>>>()
-            )
-            .spacing(LABEL_SPACING),
-            button(text("Add Option"))
-                .on_press({
-                    let mut new_options = props.picklist_options.clone();
-                    new_options.push(format!("Option {}", new_options.len() + 1));
-                    Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::PickListOptions(new_options),
-                    )
-                })
-                .style(button::success)
-                .padding(Padding::new(5.0)),
-        ]
-        .spacing(SECTION_SPACING)
-        .boxed() },
-        column![
-            text("Events").size(SECTION_SIZE),
-            rule::horizontal(1),
+                },
+            ]
+            .spacing(SECTION_SPACING),
+        ),
+        section("Events", column![
             event_name_row(theme, "on_select", "Fires when the user picks an option"),
-        ]
-        .spacing(SECTION_SPACING),
+        ].spacing(LABEL_SPACING)),
         if own(Prop::PadY) || own(Prop::PadX) {
             padding_controls(props.padding, widget_id, props.padding_mode, theme)
         } else {
@@ -1935,7 +1830,6 @@ pub fn rule_controls<'a>(
                     ) },
                 ]),
                 if !own(Prop::Thickness) { nothing() } else { column![
-                    text("Quick presets").size(LABEL_SIZE),
                     row([1.0_f32, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0]
                         .into_iter()
                         .map(|px| {
@@ -1944,7 +1838,8 @@ pub fn rule_controls<'a>(
                                     widget_id,
                                     PropertyChange::RuleThickness(px),
                                 ))
-                                .padding(6)
+                                .style(button::secondary)
+                                .padding([2, 8])
                                 .boxed()
                         })
                         .collect::<Vec<_>>())
@@ -2263,7 +2158,7 @@ pub fn tooltip_controls<'a>(
                     ),
                 ]),
                 text(
-                    "Tooltip wraps two children, added under it in the tree: the \n                     first is what you hover, the second is what it shows."
+                    "Tooltip wraps two children, added under it in the tree: the first is what you hover, the second is what it shows."
                 )
                 .size(LABEL_SIZE)
                 .style(text::secondary),
@@ -2288,22 +2183,15 @@ pub fn combobox_controls<'a>(
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
 
-    let selected = if let Some(referenced_enum) = props.referenced_enum {
-        let enum_id = type_system.get_enum(referenced_enum);
-        match enum_id {
-            Some(enum_def) => enum_def.name.clone(),
-            None => String::from("Choose an enum..."),
-        }
-    } else {
-        String::from("Choose an enum...")
-    };
-
     let content = column![
-        row![
+        [ThemePaneEnum::TextInput, ThemePaneEnum::Menu]
+            .into_iter()
+            .any(|kind| !style_options_for_widget_type(custom_styles, kind).is_empty())
+            .then(|| section("Style", column![
             named_style_picker(
                 custom_styles,
                 widget_id,
-                "Input Style",
+                "Field",
                 props.custom_style_name.clone(),
                 ThemePaneEnum::TextInput,
                 PropertyChange::CustomStyle,
@@ -2311,13 +2199,13 @@ pub fn combobox_controls<'a>(
             named_style_picker(
                 custom_styles,
                 widget_id,
-                "Menu Style",
+                "Menu",
                 props.menu_style_name.clone(),
                 ThemePaneEnum::Menu,
                 PropertyChange::MenuStyle,
             ),
         ]
-        .spacing(MAIN_SPACING),
+        .spacing(FIELD_SPACING))),
         section(
             "Combo box",
             field_grid(vec![
@@ -2335,171 +2223,64 @@ pub fn combobox_controls<'a>(
                 }),
             ]),
         ),
-        column![
-            text("Data Source").size(SECTION_SIZE),
-            rule::horizontal(1),
+        section(
+            "Options",
             column![
-                radio(
-                    "Custom Options (strings)",
-                    0,
-                    Some(props.radio_selected_index),
-                    |selected| Message::PropertyChanged(
+                pick_field(
+                    "Options from",
+                    match props.radio_selected_index {
+                        1 => FROM_ENUM,
+                        _ => OWN_OPTIONS,
+                    },
+                    vec![OWN_OPTIONS, FROM_ENUM],
+                    move |from| Message::PropertyChanged(
                         widget_id,
-                        PropertyChange::RadioSelectedIndex(selected)
-                    )
+                        PropertyChange::RadioSelectedIndex(usize::from(from == FROM_ENUM).into())
+                    ),
                 ),
-                radio(
-                    "Use Enum",
-                    1,
-                    Some(props.radio_selected_index),
-                    |selected| Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::RadioSelectedIndex(selected)
-                    )
-                )
-            ]
-            .spacing(LABEL_SPACING)
-        ]
-        .spacing(LABEL_SPACING),
-        if props.radio_selected_index == 1 {
-            column![
-                row![
-                    text("Select Enum").size(LABEL_SIZE).width(100),
-                    if type_system.enums.is_empty() {
-                        column![
-                            text("No enums defined yet")
-                                .size(LABEL_SIZE)
-                                .style(text::warning),
-                            button(text("Create Enum"))
-                                .on_press(Message::OpenEnumEditor)
-                                .style(button::primary)
-                        ]
-                        .spacing(LABEL_SPACING)
-                    } else {
-                        column![
+                if props.radio_selected_index != 1 {
+                    options_list(&props.combobox_options, true, move |options| {
+                        Message::PropertyChanged(widget_id, PropertyChange::ComboBoxState(options))
+                    })
+                } else if type_system.enums.is_empty() {
+                    row![
+                        text("There are no enums yet.").style(text::warning).width(Length::Fill),
+                        button(text("Create an enum"))
+                            .style(button::secondary)
+                            .on_press(Message::OpenEnumEditor),
+                    ]
+                    .align_y(Alignment::Center)
+                    .boxed()
+                } else {
+                    let chosen = props.referenced_enum.and_then(|id| type_system.get_enum(id));
+                    let variants = chosen.map(|def| {
+                        let names: Vec<_> = def.variants.iter().map(|it| it.name.as_str()).collect();
+                        note(names.join(", "))
+                    });
+                    column![
+                        field(
+                            "Enum",
                             pick_list(
-                                Some(selected),
+                                chosen.map(|def| def.name.clone()),
                                 type_system.enum_names(),
                                 ToString::to_string,
                             )
-                            .on_select(move |enum_name| {
-                                let enum_id = type_system
-                                    .get_enum_by_name(&enum_name)
-                                    .expect("MissingEnumDef")
-                                    .id;
-                                Message::PropertyChanged(
-                                    widget_id,
-                                    PropertyChange::ComboBoxEnumId(Some(enum_id)),
-                                )
+                            .on_select(move |name| {
+                                let id = type_system.get_enum_by_name(&name).map(|def| def.id);
+                                Message::PropertyChanged(widget_id, PropertyChange::ComboBoxEnumId(id))
                             })
-                            .placeholder("Choose an enum...")
-                            .width(200)
-                        ]
-                    }
-                ]
-                .spacing(SECTION_SPACING)
-                .align_y(Alignment::Center),
-                if let Some(ref enum_name) = props.referenced_enum {
-                    if let Some(enum_def) = type_system.get_enum(enum_name.clone()) {
-                        column![
-                            text(format!("Variants: {}", enum_def.variants.len()))
-                                .size(LABEL_SIZE)
-                                .style(text::secondary),
-                            scroll_y(
-                                column(
-                                    enum_def
-                                        .variants
-                                        .iter()
-                                        .map(|variant| {
-                                            text(format!("• {}", variant.name))
-                                                .size(LABEL_SIZE)
-                                                .boxed()
-                                        })
-                                        .collect::<Vec<Element<'a, Message>>>()
-                                )
-                                .spacing(LABEL_SPACING)
-                            )
-                            .width(Length::Fill)
-                            .height(Length::Fixed(100.0))
-                        ]
-                        .width(Length::Fill)
-                        .spacing(LABEL_SPACING)
-                    } else {
-                        column![
-                            text(format!("Enum '{}' not found", enum_name))
-                                .size(LABEL_SIZE)
-                                .style(text::danger)
-                        ]
-                    }
-                } else {
-                    column![]
-                }
+                            .placeholder("Choose an enum\u{2026}")
+                            .width(Length::Fill),
+                        ),
+                        variants,
+                    ]
+                    .spacing(LABEL_SPACING)
+                    .boxed()
+                },
             ]
-            .spacing(SECTION_SPACING)
-        } else {
-            column![
-                text("Custom Options").size(SECTION_SIZE),
-                rule::horizontal(1),
-                column(
-                    props
-                        .combobox_options
-                        .iter()
-                        .enumerate()
-                        .map(|(i, option)| {
-                            row![
-                                text_input(format!("Option {}", i + 1), option)
-                                    .on_input({
-                                        let index = i;
-                                        let current = props.combobox_options.clone();
-                                        move |v| {
-                                            let mut new_options = current.clone();
-                                            if index < new_options.len() {
-                                                new_options[index] = v;
-                                            }
-                                            Message::PropertyChanged(
-                                                widget_id,
-                                                PropertyChange::ComboBoxState(new_options),
-                                            )
-                                        }
-                                    })
-                                    .width(200),
-                                button(text("Remove"))
-                                    .on_press({
-                                        let index = i;
-                                        let mut new_options = props.combobox_options.clone();
-                                        if index < new_options.len() && new_options.len() > 1 {
-                                            new_options.remove(index);
-                                        }
-                                        Message::PropertyChanged(
-                                            widget_id,
-                                            PropertyChange::ComboBoxState(new_options),
-                                        )
-                                    })
-                                    .style(button::danger),
-                            ]
-                            .spacing(SECTION_SPACING)
-                            .align_y(Alignment::Center)
-                            .boxed()
-                        })
-                        .collect::<Vec<Element<'a, Message>>>()
-                )
-                .spacing(LABEL_SPACING),
-                button(text("Add Option"))
-                    .on_press({
-                        let mut new_options = props.combobox_options.clone();
-                        new_options.push(format!("Option {}", new_options.len() + 1));
-                        Message::PropertyChanged(
-                            widget_id,
-                            PropertyChange::ComboBoxState(new_options),
-                        )
-                    })
-                    .style(button::success),
-            ]
-            .spacing(SECTION_SPACING)
-        },
-        column![
-            text("Events").size(SECTION_SIZE),
-            rule::horizontal(1),
+            .spacing(SECTION_SPACING),
+        ),
+        section("Events", column![
             column![
                 event_checkbox_row(
                     theme,
@@ -2543,8 +2324,7 @@ pub fn combobox_controls<'a>(
                 ),
             ]
             .spacing(LABEL_SPACING)
-        ]
-        .spacing(SECTION_SPACING),
+        ].spacing(LABEL_SPACING)),
         {
             // ComboBox icon section
             let picker = icon_picker(
@@ -2656,29 +2436,21 @@ pub fn markdown_controls<'a>(
     let props = &widget.properties;
 
     let content = column![
-        column![
-            text("Markdown Content").size(LABEL_SIZE),
-            text_editor(&props.markdown_source)
-                .placeholder("Markdown text here")
-                .on_action(move |act| Message::PropertyChanged(
-                    widget_id,
-                    PropertyChange::MarkdownContent(act)
-                ))
-                .height(Length::Fixed(180.0))
-                .width(350.0),
-        ]
-        .spacing(LABEL_SPACING),
         section(
             "Markdown",
-            field_grid(vec![slider_field(
-                "Text size",
-                8.0..=32.0,
-                props.markdown_text_size,
-                move |v| Message::PropertyChanged(
-                    widget_id,
-                    PropertyChange::MarkdownTextSize(v)
-                ),
-            )]),
+            column![
+                text_editor(&props.markdown_source)
+                    .placeholder("Markdown text here")
+                    .on_action(move |act| Message::PropertyChanged(
+                        widget_id,
+                        PropertyChange::MarkdownContent(act)
+                    ))
+                    .height(Length::Fixed(180.0)),
+                slider_field("Text size", 8.0..=32.0, props.markdown_text_size, move |v| {
+                    Message::PropertyChanged(widget_id, PropertyChange::MarkdownTextSize(v))
+                }),
+            ]
+            .spacing(SECTION_SPACING),
         ),
         size_controls_scrollable_aware(
             props.width,
@@ -2740,7 +2512,7 @@ pub fn stack_controls<'a>(
         section(
             "Stack",
             text(
-                "Stack overlays its children on top of each other: the first \n                 child is at the bottom, the last is on top."
+                "Stack overlays its children on top of each other: the first child is at the bottom, the last is on top."
             )
             .size(LABEL_SIZE)
             .style(text::secondary),
@@ -2882,7 +2654,7 @@ pub fn collapsible_controls<'a>(
                         widget_id,
                         PropertyChange::CustomStyle(Some(selection)),
                     ))
-                    .placeholder("default")
+                    .placeholder("Default")
                     .width(Length::Fill),
                 ),
                 field(
@@ -2896,7 +2668,7 @@ pub fn collapsible_controls<'a>(
                         widget_id,
                         PropertyChange::ActiveStyle(Some(selection)),
                     ))
-                    .placeholder("none")
+                    .placeholder("None")
                     .width(Length::Fill),
                 ),
             ]),
@@ -2933,7 +2705,7 @@ pub fn collapsible_group_controls<'a>(
             "Group",
             column![
                 text(
-                    "An accordion of Collapsible children; it accepts no other \n                     kind of child."
+                    "An accordion of Collapsible children; it accepts no other kind of child."
                 )
                 .size(LABEL_SIZE)
                 .style(text::secondary),
@@ -2990,26 +2762,14 @@ pub fn overlay_controls<'a>(
     let is_anchored = is_popover || is_menu;
     let has_trigger_child = widget.children.first().is_some();
 
-    let (title, blurb) = match kind {
-        WidgetType::Popover => (
-            "Popover",
-            "Child 1 is the trigger, child 2 is the panel it opens.",
-        ),
-        WidgetType::Menu => (
-            "Menu",
-            "Child 1 is the trigger. Every child after it is one row of the panel.",
-        ),
-        WidgetType::Layer => (
-            "Layer",
-            "The single child is the panel content. A layer is positioned against \
+    let blurb = match kind {
+        WidgetType::Popover => "Child 1 is the trigger, child 2 is the panel it opens.",
+        WidgetType::Menu => "Child 1 is the trigger. Every child after it is one row of the panel.",
+        WidgetType::Layer => "The single child is the panel content. A layer is positioned against \
              the window rather than a trigger, so the application decides when it \
              is open.",
-        ),
-        _ => (
-            "Toasts",
-            "Each child is one notification. The stack draws over the window, so \
+        _ => "Each child is one notification. The stack draws over the window, so \
              the application decides when it is showing.",
-        ),
     };
 
     // ── Header, with the preset picker ───────────────────────────────────────
@@ -3019,7 +2779,7 @@ pub fn overlay_controls<'a>(
         nothing()
     } else {
         field(
-            "Start From",
+            "Start from",
             pick_list(None::<OverlayPreset>, presets, ToString::to_string)
                 .on_select(move |preset| {
                     Message::PropertyChanged(
@@ -3027,30 +2787,21 @@ pub fn overlay_controls<'a>(
                         PropertyChange::ApplyOverlayPreset(preset),
                     )
                 })
-                .placeholder("preset…")
+                .placeholder("A preset\u{2026}")
                 .width(Length::Fill),
         )
     };
 
-    let header = column![
-        row![
-            column![
-                text(title).size(TITLE_SIZE),
-                text(blurb)
-                    .size(LABEL_SIZE)
-                    .style(text::secondary),
-            ]
-            .spacing(LABEL_SPACING)
-            .width(Length::Fill),
+    let header = section(
+        "About",
+        field_grid(vec![
+            note(blurb).boxed(),
             preset_picker,
-        ]
-        .spacing(SECTION_SPACING)
-        .align_y(Alignment::Start),
-        // All four take an `id`, and the generated code emits one when it is
-        // set, so the panel has to be able to set it.
-        widget_id_control(widget_id, props.widget_id.clone(), theme),
-    ]
-    .spacing(SECTION_SPACING);
+            // All four take an `id`, and the generated code emits one when it is
+            // set, so the panel has to be able to set it.
+            widget_id_control(widget_id, props.widget_id.clone(), theme),
+        ]),
+    );
 
     // ── Appearance, shared by all four ───────────────────────────────────────
     // A toast's style is per-variant, so the swatch presets cannot apply to
@@ -3065,7 +2816,7 @@ pub fn overlay_controls<'a>(
 
     let mut appearance = vec![
         field(
-            "Panel Style",
+            "Panel style",
             pick_list(
                 props.overlay_style_name.clone(),
                 style_options,
@@ -3074,7 +2825,7 @@ pub fn overlay_controls<'a>(
             .on_select(move |selection| {
                 Message::PropertyChanged(widget_id, PropertyChange::OverlayStyle(Some(selection)))
             })
-            .placeholder("default")
+            .placeholder("Default")
             .width(Length::Fill),
         ),
         field(
@@ -3084,7 +2835,7 @@ pub fn overlay_controls<'a>(
             }),
         ),
         field(
-            "Corner Radius",
+            "Corner radius",
             float_input(props.overlay_radius, move |value| {
                 Message::PropertyChanged(widget_id, PropertyChange::OverlayRadius(value))
             }),
@@ -3098,14 +2849,14 @@ pub fn overlay_controls<'a>(
 
     if is_toast {
         appearance.push(field(
-            "Toast Width",
+            "Toast width",
             float_input(props.toast_width, move |value| {
                 Message::PropertyChanged(widget_id, PropertyChange::ToastWidth(value))
             }),
         ));
     } else {
         size.push(field(
-            "Min Width",
+            "Min width",
             float_input(props.overlay_min_width, move |value| {
                 Message::PropertyChanged(widget_id, PropertyChange::OverlayMinWidth(value))
             }),
@@ -3123,7 +2874,7 @@ pub fn overlay_controls<'a>(
 
         if let Some(max) = props.overlay_max_width {
             size.push(field(
-                "Max Width",
+                "Max width",
                 float_input(max, move |value| {
                     Message::PropertyChanged(widget_id, PropertyChange::OverlayMaxWidth(value))
                 }),
@@ -3132,7 +2883,7 @@ pub fn overlay_controls<'a>(
 
         if is_layer {
             size.push(field(
-                "Min Height",
+                "Min height",
                 float_input(props.layer_min_height, move |value| {
                     Message::PropertyChanged(widget_id, PropertyChange::LayerMinHeight(value))
                 }),
@@ -3276,7 +3027,7 @@ pub fn overlay_controls<'a>(
             }),
         ));
         placement.push(field(
-            "Gap Between",
+            "Gap between",
             float_input(props.toast_spacing, move |value| {
                 Message::PropertyChanged(widget_id, PropertyChange::ToastSpacing(value))
             }),
@@ -3357,7 +3108,7 @@ pub fn overlay_controls<'a>(
         // The alpha only reaches the screen when there is a backdrop for it.
         if props.overlay_opaque {
             dismissal.push(field(
-                "Dim Amount",
+                "Dim amount",
                 slider(0.1..=1.0, props.overlay_opaque_alpha, move |value| {
                     Message::PropertyChanged(widget_id, PropertyChange::OverlayOpaqueAlpha(value))
                 })
@@ -3403,7 +3154,7 @@ pub fn overlay_controls<'a>(
             column![
                 field_grid(vec![
                     field(
-                        "Submenu Gap",
+                        "Submenu gap",
                         float_input(props.menu_submenu_gap, move |value| {
                             Message::PropertyChanged(
                                 widget_id,
@@ -3412,7 +3163,7 @@ pub fn overlay_controls<'a>(
                         }),
                     ),
                     field(
-                        "Gutter Spacing",
+                        "Gutter spacing",
                         float_input(props.menu_gutter_spacing, move |value| {
                             Message::PropertyChanged(
                                 widget_id,
@@ -3421,7 +3172,7 @@ pub fn overlay_controls<'a>(
                         }),
                     ),
                     field(
-                        "Check Side",
+                        "Check side",
                         pick_list(
                             Some(props.menu_check_side),
                             MenuCheckSide::ALL,
@@ -3434,7 +3185,7 @@ pub fn overlay_controls<'a>(
                         .width(Length::Fill),
                     ),
                 ]),
-                padding_field("Row Padding", props.menu_item_padding, move |padding| {
+                padding_field("Row padding", props.menu_item_padding, move |padding| {
                     Message::PropertyChanged(widget_id, PropertyChange::MenuItemPadding(padding))
                 }),
             ]
@@ -3504,7 +3255,7 @@ pub fn overlay_controls<'a>(
 
             if is_menu {
                 rows = rows.push(padding_field(
-                    "Trigger Padding",
+                    "Trigger padding",
                     props.menu_trigger_padding,
                     move |padding| {
                         Message::PropertyChanged(
@@ -3609,7 +3360,7 @@ pub fn overlay_controls<'a>(
         push("Placement", placement);
         push("Size", size);
         push("Appearance", appearance);
-        push("Behaviour", dismissal);
+        push("Behavior", dismissal);
         push("Animation", animation);
     }
 
@@ -3803,7 +3554,7 @@ pub fn split_controls<'a>(
         Orientation::Horizontal => "Child 1 is the top pane and child 2 is the bottom pane.",
     };
     let position_label = match props.split_strategy {
-        SplitStrategy::Relative => "Split Position",
+        SplitStrategy::Relative => "Split position",
         SplitStrategy::Start => "Start Pane Size",
         SplitStrategy::End => "End Pane Size",
     };
@@ -3990,7 +3741,7 @@ pub fn responsive_controls<'a>(
             "Responsive",
             column![
                 text(
-                    "Child 1 is shown at or below the breakpoint width; child 2 \n                     is shown above it."
+                    "Child 1 is shown at or below the breakpoint width; child 2 is shown above it."
                 )
                 .size(LABEL_SIZE)
                 .style(text::secondary),
@@ -4034,12 +3785,8 @@ pub fn sensor_controls<'a>(
     let props = &widget.properties;
 
     let content = column![
-        text("Sensor fires actions when its child appears, resizes while visible, or leaves view.")
-            .size(LABEL_SIZE)
-            .style(text::secondary),
-        column![
-            text("Events").size(SECTION_SIZE),
-            rule::horizontal(1),
+        note("Says when what is inside comes into view, changes size or leaves."),
+        section("Events", column![
             column![
                 event_checkbox_row(
                     theme,
@@ -4064,8 +3811,7 @@ pub fn sensor_controls<'a>(
                 ),
             ]
             .spacing(LABEL_SPACING),
-        ]
-        .spacing(LABEL_SPACING),
+        ].spacing(LABEL_SPACING)),
         section(
             "Sensor",
             field_grid(vec![
@@ -4117,14 +3863,10 @@ pub fn mousearea_controls<'a>(
     let props = &widget.properties;
 
     let content = column![
-        text("Mouse Area captures mouse events over its child widget.")
-            .size(LABEL_SIZE)
-            .style(text::secondary),
-        column![
-            text("Events").size(SECTION_SIZE),
-            rule::horizontal(1),
+        note("Says what the mouse does over what is inside."),
+        section("Events", column![
             column![
-                text("Left Mouse Button:").size(LABEL_SIZE),
+                note("Left button"),
                 event_checkbox_row(
                     theme,
                     props.mousearea_on_press,
@@ -4155,7 +3897,7 @@ pub fn mousearea_controls<'a>(
             ]
             .spacing(LABEL_SPACING),
             column![
-                text("Right Mouse Button:").size(LABEL_SIZE),
+                note("Right button"),
                 event_checkbox_row(
                     theme,
                     props.mousearea_on_right_press,
@@ -4179,7 +3921,7 @@ pub fn mousearea_controls<'a>(
             ]
             .spacing(LABEL_SPACING),
             column![
-                text("Middle Mouse Button:").size(LABEL_SIZE),
+                note("Middle button"),
                 event_checkbox_row(
                     theme,
                     props.mousearea_on_middle_press,
@@ -4203,7 +3945,7 @@ pub fn mousearea_controls<'a>(
             ]
             .spacing(LABEL_SPACING),
             column![
-                text("Other Events:").size(LABEL_SIZE),
+                note("Pointer and wheel"),
                 event_checkbox_row(
                     theme,
                     props.mousearea_on_scroll,
@@ -4234,22 +3976,25 @@ pub fn mousearea_controls<'a>(
                 ),
             ]
             .spacing(LABEL_SPACING),
-            column![
-                text("Mouse Cursor:").size(LABEL_SIZE),
+        ]
+        .spacing(SECTION_SPACING)),
+        section(
+            "Pointer",
+            field(
+                "Shape",
                 pick_list(
                     props.mousearea_interaction,
                     MouseInteraction::ALL,
                     ToString::to_string,
                 )
                 .on_select(move |v| Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::MouseAreaInteraction(Some(v))
-                    ))
-                .placeholder("Default cursor"),
-            ]
-            .spacing(LABEL_SPACING),
-        ]
-        .spacing(SECTION_SPACING),
+                    widget_id,
+                    PropertyChange::MouseAreaInteraction(Some(v))
+                ))
+                .placeholder("Default")
+                .width(Length::Fill),
+            ),
+        ),
         size_controls_scrollable_aware(
             props.width,
             move |l| Message::PropertyChanged(widget_id, PropertyChange::Width(l)),
@@ -4504,14 +4249,13 @@ pub fn data_table_controls<'a>(
 
                     Message::PropertyChanged(widget_id, PropertyChange::DataTableStruct(id))
                 })
-                .placeholder("choose a struct")
+                .placeholder("Choose a struct\u{2026}")
                 .width(Length::Fill),
         )
     };
 
     let mut sections = vec![
-        text("Data Table Properties").size(TITLE_SIZE).boxed(),
-        section("Data Source", column![rows_field(h, widget), source].spacing(FIELD_SPACING)),
+        section("Data source", column![rows_field(h, widget), source].spacing(FIELD_SPACING)),
     ];
 
     // Everything below is per-column, so there is nothing to show until the
@@ -4533,7 +4277,7 @@ pub fn data_table_controls<'a>(
         ));
 
         sections.push(section(
-            "Header Groups",
+            "Header groups",
             column![
                 text(
                     "A group is a header cell spanning the columns assigned to it. \
@@ -4643,7 +4387,7 @@ pub fn data_table_controls<'a>(
         ));
     }
 
-    sections.push(section("Column Fit", field_grid(fit)));
+    sections.push(section("Column fit", field_grid(fit)));
 
     // ── Scrolling ────────────────────────────────────────────────────────────
     sections.push(section(
@@ -5037,92 +4781,50 @@ pub fn table_controls<'a>(
     let w = h.get_widget_by_id(widget_id).unwrap();
     let props = &w.properties;
 
-    let selected_struct_name = if let Some(struct_id) = props.table_referenced_struct {
-        type_system
-            .get_struct(struct_id)
-            .map(|s| s.name.clone())
-            .unwrap_or_else(|| String::from("Choose a struct..."))
-    } else {
-        String::from("Choose a struct...")
-    };
-
-    let struct_names: Vec<String> = type_system
-        .all_structs()
-        .iter()
-        .map(|s| s.name.clone())
-        .collect();
+    let chosen = props.table_referenced_struct.and_then(|id| type_system.get_struct(id));
+    let struct_names: Vec<String> =
+        type_system.all_structs().iter().map(|def| def.name.clone()).collect();
 
     let content = column![
-        column![
-            text("Data Source (Struct)").size(SECTION_SIZE),
-            rule::horizontal(1),
-            rows_field(h, w),
-            if struct_names.is_empty() {
-                column![
-                    text("No structs defined yet")
-                        .size(LABEL_SIZE)
-                        .style(text::warning),
-                ]
-                .spacing(LABEL_SPACING)
-            } else {
-                column![
-                    pick_list(
-                        Some(selected_struct_name),
-                        struct_names,
-                        ToString::to_string,
-                    )
-                    .on_select(move |struct_name| {
-                            let struct_id = type_system
-                                .get_struct_by_name(&struct_name)
-                                .expect("MissingStructDef")
-                                .id;
+        section(
+            "Rows",
+            column![
+                rows_field(h, w),
+                if struct_names.is_empty() {
+                    text("There are no structs yet.").style(text::warning).boxed()
+                } else {
+                    field(
+                        "Struct",
+                        pick_list(
+                            chosen.map(|def| def.name.clone()),
+                            struct_names,
+                            ToString::to_string,
+                        )
+                        .on_select(move |name| {
+                            let id = type_system.get_struct_by_name(&name).map(|def| def.id);
                             Message::PropertyChanged(
                                 widget_id,
-                                PropertyChange::TableReferencedStruct(Some(struct_id)),
+                                PropertyChange::TableReferencedStruct(id),
                             )
                         })
-                    .placeholder("Choose a struct...")
-                    .width(200),
-                ]
-            },
-        ]
-        .spacing(LABEL_SPACING),
-        // Show struct fields if a struct is selected
-        if let Some(struct_id) = props.table_referenced_struct {
-            if let Some(struct_def) = type_system.get_struct(struct_id) {
-                column![
-                    text(format!("Columns ({})", struct_def.fields.len()))
-                        .size(LABEL_SIZE)
-                        .style(text::secondary),
-                    scroll_y(
-                        column(
-                            struct_def
-                                .fields
-                                .iter()
-                                .map(|field| {
-                                    text(format!(
-                                        "  {} : {}",
-                                        field.name,
-                                        field.field_type.label(type_system)
-                                    ))
-                                    .size(LABEL_SIZE)
-                                    .boxed()
-                                })
-                                .collect::<Vec<Element<'a, Message>>>()
-                        )
-                        .spacing(LABEL_SPACING)
+                        .placeholder("Choose a struct\u{2026}")
+                        .width(Length::Fill),
                     )
-                    .width(Length::Fill)
-                    .height(Length::Fixed(120.0))
-                ]
-                .width(Length::Fill)
-                .spacing(LABEL_SPACING)
-            } else {
-                column![]
-            }
-        } else {
-            column![]
-        },
+                },
+                chosen.map(|def| {
+                    let columns = def.fields.iter().map(|field| {
+                        note(format!("{}: {}", field.name, field.field_type.label(type_system)))
+                            .boxed()
+                    });
+                    row![
+                        container(note("Columns")).width(LABEL_COLUMN),
+                        column(columns).spacing(2).width(Length::Fill),
+                    ]
+                    .spacing(LABEL_SPACING)
+                }),
+            ]
+            .spacing(LABEL_SPACING),
+        ),
         section(
             "Table",
             field_grid(vec![
@@ -5141,7 +4843,7 @@ pub fn table_controls<'a>(
                             Message::PropertyChanged(widget_id, PropertyChange::TableSeparatorX(v))
                         })
                         .step(0.5)
-                        .width(FIELD_WIDTH - 45.0),
+                        .width(Length::Fill),
                         text(format!("{:.1}", props.table_separator_x))
                             .size(LABEL_SIZE)
                             .width(40),
@@ -5156,7 +4858,7 @@ pub fn table_controls<'a>(
                             Message::PropertyChanged(widget_id, PropertyChange::TableSeparatorY(v))
                         })
                         .step(0.5)
-                        .width(FIELD_WIDTH - 45.0),
+                        .width(Length::Fill),
                         text(format!("{:.1}", props.table_separator_y))
                             .size(LABEL_SIZE)
                             .width(40),
@@ -5187,7 +4889,7 @@ pub fn table_controls<'a>(
 pub fn view_reference_controls<'a>(
     h: &'a WidgetHierarchy,
     widget_id: WidgetId,
-    theme: &Theme,
+    _theme: &Theme,
     _type_system: &'a TypeSystem,
     views: &'a BTreeMap<Uuid, AppView>,
     _custom_styles: &CustomThemes,
@@ -5209,122 +4911,69 @@ pub fn view_reference_controls<'a>(
         .map(|view| view.name.clone());
 
     let content = column![
-        column![
-            text("Referenced View").size(SECTION_SIZE),
-            rule::horizontal(1),
-            text("Select which view to display here:")
-                .size(LABEL_SIZE)
-                .style(text::secondary),
-            pick_list(
-                selected_view_name,
-                view_options
-                    .iter()
-                    .map(|(_, name)| name.clone())
-                    .collect::<Vec<_>>(),
-                ToString::to_string,
-            )
-            .on_select(move |selected_name| {
-                    // Find the UUID for the selected name
-                    let view_id = view_options
-                        .iter()
-                        .find(|(_, name)| name == &selected_name)
-                        .map(|(id, _)| *id);
-
-                    Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::ViewReferenceId(view_id, selected_name),
+        section(
+            "View",
+            column![
+                field(
+                    "Shows",
+                    pick_list(
+                        selected_view_name,
+                        view_options.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>(),
+                        ToString::to_string,
                     )
-                })
-            .placeholder("Select a view...")
-            .width(300),
-        ]
-        .spacing(LABEL_SPACING),
-        // Show warning if current view is selected (would be circular)
-        if let Some(view_id) = props.referenced_view_id {
-            if let Some(view) = views.get(&view_id) {
-                column![
-                    rule::horizontal(2),
-                    text(format!("Selected: {}", view.name))
-                        .size(LABEL_SIZE)
-                        .color(theme.palette().success.base.color),
-                    text("This view will be embedded here")
-                        .size(LABEL_SIZE - 2.0)
-                        .style(text::secondary),
+                    .on_select(move |name| {
+                        let id = view_options.iter().find(|(_, it)| *it == name).map(|(id, _)| *id);
+                        Message::PropertyChanged(widget_id, PropertyChange::ViewReferenceId(id, name))
+                    })
+                    .placeholder("Choose a view\u{2026}")
+                    .width(Length::Fill),
+                ),
+                props
+                    .referenced_view_id
+                    .filter(|id| !views.contains_key(id))
+                    .map(|_| text("That view no longer exists.").style(text::danger)),
+            ]
+            .spacing(LABEL_SPACING),
+        ),
+        section(
+            "Views to switch to",
+            column(props.extra_view_ids.iter().enumerate().map(|(at, extra)| {
+                let options: Vec<(Uuid, String)> =
+                    views.iter().map(|(id, view)| (*id, view.name.clone())).collect();
+                row![
+                    pick_list(
+                        views.get(extra).map(|view| view.name.clone()),
+                        options.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>(),
+                        ToString::to_string,
+                    )
+                    .on_select(move |name| {
+                        let id = options.iter().find(|(_, it)| *it == name).map(|(id, _)| *id);
+                        Message::PropertyChanged(
+                            widget_id,
+                            PropertyChange::SetExtraViewRef(at, id.unwrap()),
+                        )
+                    })
+                    .placeholder("Choose a view\u{2026}")
+                    .width(Length::Fill),
+                    button(icon::x().size(ui::BODY)).style(button::text).padding(6).on_press(
+                        Message::PropertyChanged(widget_id, PropertyChange::RemoveExtraViewRef(at))
+                    ),
                 ]
                 .spacing(LABEL_SPACING)
-            } else {
-                column![
-                    text("Selected view no longer exists")
-                        .size(LABEL_SIZE)
-                        .color(theme.palette().danger.base.color),
-                ]
-            }
-        } else {
-            column![]
-        },
-        // Extra view selections (generates a {Field}Selection enum when any exist)
-        if !props.extra_view_ids.is_empty() {
-            let extra_rows: Vec<Element<'_, Message>> = props
-                .extra_view_ids
-                .iter()
-                .enumerate()
-                .map(|(i, extra_id)| {
-                    let selected_name = views.get(extra_id).map(|v| v.name.clone());
-                    let view_options2: Vec<(Uuid, String)> =
-                        views.iter().map(|(id, v)| (*id, v.name.clone())).collect();
-                    row![
-                        pick_list(
-                            selected_name,
-                            view_options2
-                                .iter()
-                                .map(|(_, name)| name.clone())
-                                .collect::<Vec<_>>(),
-                            ToString::to_string,
-                        )
-                        .on_select(move |n| {
-                                let vid = view_options2
-                                    .iter()
-                                    .find(|(_, name)| name == &n)
-                                    .map(|(id, _)| *id)
-                                    .unwrap();
-                                Message::PropertyChanged(
-                                    widget_id,
-                                    PropertyChange::SetExtraViewRef(i, vid),
-                                )
-                            })
-                        .placeholder("Select view...")
-                        .width(220),
-                        button(text("×").size(ui::SMALL)).on_press(Message::PropertyChanged(
-                            widget_id,
-                            PropertyChange::RemoveExtraViewRef(i)
-                        )),
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center)
-                    .boxed()
-                })
-                .collect();
-            column(extra_rows).spacing(4)
-        } else {
-            column![]
-        },
-        button(text("+ Add view").size(ui::SMALL)).on_press(Message::PropertyChanged(
-            widget_id,
-            PropertyChange::AddExtraViewRef
-        )),
-        if !props.extra_view_ids.is_empty() {
-            column![
-                text("Generates a {Field}Selection enum.")
-                    .size(LABEL_SIZE - 1.0)
-                    .style(text::secondary),
-                text("Use a SetState action to switch the active view.")
-                    .size(LABEL_SIZE - 1.0)
-                    .style(text::secondary),
-            ]
-            .spacing(2)
-        } else {
-            column![]
-        },
+                .align_y(Alignment::Center)
+                .boxed()
+            }))
+            .push(
+                button(text("Add a view"))
+                    .style(button::secondary)
+                    .on_press(Message::PropertyChanged(widget_id, PropertyChange::AddExtraViewRef))
+                    .boxed(),
+            )
+            .extend((!props.extra_view_ids.is_empty()).then(|| {
+                note("Which one is shown is kept in the state, where a flow can change it.").boxed()
+            }))
+            .spacing(LABEL_SPACING),
+        ),
     ]
     .spacing(MAIN_SPACING)
     .boxed();
@@ -5388,19 +5037,11 @@ fn parse_f32(s: &str, default: f32) -> f32 {
     s.trim().parse::<f32>().unwrap_or(default)
 }
 
-fn color_hex_input<'a, F>(label: &'a str, current: &'a str, on_change: F) -> Element<'a, Message>
+fn color_hex_input<'a, F>(current: &'a str, on_change: F) -> Element<'a, Message>
 where
     F: Fn(String) -> Message + 'a + Copy,
 {
-    //let cur = color_to_hex(current);
-    column![
-        text(label),
-        text_input("#RRGGBB or #RRGGBBAA", current)
-            .on_input(move |s| on_change(s))
-            .width(160)
-    ]
-    .spacing(5)
-    .boxed()
+    text_input("#RRGGBB or #RRGGBBAA", current).on_input(on_change).width(Length::Fill).boxed()
 }
 
 /// Helper for scrollable-aware size controls
@@ -5418,59 +5059,46 @@ pub fn size_controls_scrollable_aware<'a>(
         widget.is_none_or(|widget| shows_own_control(hierarchy.looks(), widget, prop))
     };
 
-    row![
-        if !own(Prop::Width) { nothing() } else { length_picker_with_draft(
-            "Width",
-            width_now,
-            props.map(|p| {
-                match width_now {
-                    Length::Fixed(_) => &p.draft_fixed_width,
-                    Length::FillPortion(_) => &p.draft_fill_portion_width,
-                    _ => &p.draft_fixed_width,
-                }
-            }),
-            on_width,
-            move |text| Message::PropertyChanged(
+    if !own(Prop::Width) && !own(Prop::Height) {
+        return nothing();
+    }
+    let length = |is_height: bool, now: Length| {
+        let (can_fill, was) = scroll_limits(hierarchy, widget_id, is_height);
+        let draft = props.map(|p| match (now, is_height) {
+            (Length::FillPortion(_), false) => p.draft_fill_portion_width.as_str(),
+            (Length::FillPortion(_), true) => p.draft_fill_portion_height.as_str(),
+            (_, false) => p.draft_fixed_width.as_str(),
+            (_, true) => p.draft_fixed_height.as_str(),
+        });
+        let on_draft = move |typed| {
+            Message::PropertyChanged(
                 widget_id,
-                match width_now {
-                    Length::Fixed(_) => PropertyChange::DraftFixedWidth(text),
-                    Length::FillPortion(_) => PropertyChange::DraftFillPortionWidth(text),
+                match (now, is_height) {
+                    (Length::Fixed(_), false) => PropertyChange::DraftFixedWidth(typed),
+                    (Length::Fixed(_), true) => PropertyChange::DraftFixedHeight(typed),
+                    (Length::FillPortion(_), false) => PropertyChange::DraftFillPortionWidth(typed),
+                    (Length::FillPortion(_), true) => PropertyChange::DraftFillPortionHeight(typed),
                     _ => PropertyChange::Noop,
-                }
-            ),
-            hierarchy,
-            widget_id,
-            false,
-        ) },
-        if !own(Prop::Height) { nothing() } else { length_picker_with_draft(
-            "Height",
-            height_now,
-            props.map(|p| {
-                match height_now {
-                    Length::Fixed(_) => &p.draft_fixed_height,
-                    Length::FillPortion(_) => &p.draft_fill_portion_height,
-                    _ => &p.draft_fixed_height,
-                }
-            }),
-            on_height,
-            move |text| Message::PropertyChanged(
-                widget_id,
-                match height_now {
-                    Length::Fixed(_) => PropertyChange::DraftFixedHeight(text),
-                    Length::FillPortion(_) => PropertyChange::DraftFillPortionHeight(text),
-                    _ => PropertyChange::Noop,
-                }
-            ),
-            hierarchy,
-            widget_id,
-            true,
-        ) },
-    ]
-    .spacing(MAIN_SPACING)
-    .boxed()
+                },
+            )
+        };
+        let label = if is_height { "Height" } else { "Width" };
+        let draft = draft.unwrap_or_default();
+        match is_height {
+            true => length_field(label, now, can_fill, was, Some((draft, on_draft)), on_height),
+            false => length_field(label, now, can_fill, was, Some((draft, on_draft)), on_width),
+        }
+    };
+
+    section(
+        "Size",
+        field_grid(vec![
+            if own(Prop::Width) { length(false, width_now) } else { nothing() },
+            if own(Prop::Height) { length(true, height_now) } else { nothing() },
+        ]),
+    )
 }
 
-/// A single labeled Length selector that's aware of scrollable constraints
 /// The pixel value a length picker reaches for when it has none of its own.
 const DEFAULT_LENGTH_PX: f32 = 120.0;
 const DEFAULT_LENGTH_PORTION: u16 = 1;
@@ -5524,8 +5152,7 @@ fn bounded_parts(current: Length) -> (SizingChoice, u16, BoundsChoice, f32, f32)
     )
 }
 
-/// A labelled number field that keeps the current value while it is being
-/// typed into.
+/// A labelled number that keeps its value while it is being typed into.
 ///
 /// These edit a `Length` straight through, so there is nowhere to park a
 /// half-typed string: an unparseable field reads as "unchanged" rather than
@@ -5535,171 +5162,145 @@ fn pixel_field<'a, M: Clone + 'a>(
     value: f32,
     on_change: impl Fn(f32) -> M + 'a,
 ) -> Element<'a, M> {
-    column![
-        text(label),
-        text_input("e.g. 120.0", format!("{value}"))
-            .on_input(move |input| on_change(input.trim().parse::<f32>().unwrap_or(value)))
-            .width(120)
-    ]
-    .spacing(5)
+    text_field(label, "120", format!("{value}"), move |input| {
+        on_change(input.trim().parse::<f32>().unwrap_or(value))
+    })
+}
+
+fn portion_of(typed: &str, now: u16) -> u16 {
+    typed.trim().parse::<u16>().map_or(now, |portion| portion.max(1))
+}
+
+/// A length: its kind, the number that goes with it beside it, and whatever
+/// else that kind takes on the lines below.
+///
+/// `draft` is what has been typed so far, for a caller that keeps it: it lets
+/// the number sit empty on the way to another one.
+pub fn length_field<'a, M: Clone + 'a>(
+    label: &'a str,
+    current: Length,
+    can_fill: bool,
+    was: Option<Length>,
+    draft: Option<(&'a str, impl Fn(String) -> M + 'a)>,
+    on_change: impl Fn(Length) -> M + 'a + Copy,
+) -> Element<'a, M> {
+    let kind = pick_list(
+        Some(LengthChoice::from_length(current)),
+        length_choices(can_fill),
+        ToString::to_string,
+    )
+    .on_select(move |choice| on_change(length_for_choice(choice, current)))
+    .width(Length::Fill);
+
+    let committed = match current {
+        Length::Fixed(pixels) => Some(format!("{pixels}")),
+        Length::FillPortion(portion) if can_fill => Some(portion.to_string()),
+        _ => None,
+    };
+    let number = committed.map(|committed| {
+        match draft {
+            Some((typed, on_draft)) => text_input(committed, typed).on_input(on_draft),
+            None => text_input("", committed).on_input(move |typed| {
+                on_change(match current {
+                    Length::FillPortion(now) => Length::FillPortion(portion_of(&typed, now)),
+                    Length::Fixed(now) => Length::Fixed(typed.trim().parse().unwrap_or(now)),
+                    other => other,
+                })
+            }),
+        }
+        .width(72)
+    });
+    let unit = match current {
+        Length::Fixed(_) => Some(note("px").width(Length::Fit)),
+        _ => None,
+    };
+
+    column![field(
+        label,
+        row![kind, number, unit].spacing(LABEL_SPACING).align_y(Alignment::Center),
+    )]
+    .extend(length_details(current, can_fill, on_change))
+    .extend(was.filter(|_| !can_fill).map(|was| {
+        note(format!(
+            "What scrolls has no end to fill, so this is no longer {}.",
+            length_to_string(was)
+        ))
+        .boxed()
+    }))
+    .spacing(FIELD_SPACING)
     .boxed()
 }
 
-/// The controls that sit beside a length's kind, for whichever kind is chosen.
-///
-/// `Fixed` wants a pixel count, `FillPortion` a portion, and the two lengths
-/// iced master added want rather more than that — so all of it lives here
-/// rather than being written out at each picker.
-fn length_detail_controls<'a, M: Clone + 'a>(
+/// What a bounded or a fluid length takes besides its kind.
+fn length_details<'a, M: Clone + 'a>(
     current: Length,
     can_fill: bool,
     on_change: impl Fn(Length) -> M + 'a + Copy,
-) -> Element<'a, M> {
-    match LengthChoice::from_length(current) {
-        LengthChoice::Fixed => {
-            let pixels = match current {
-                Length::Fixed(pixels) => pixels,
-                _ => DEFAULT_LENGTH_PX,
-            };
-
-            pixel_field("Pixels", pixels, move |pixels| {
-                on_change(Length::Fixed(pixels))
-            })
-        }
-
-        LengthChoice::FillPortion if can_fill => {
-            let portion = match current {
-                Length::FillPortion(portion) => portion,
-                _ => DEFAULT_LENGTH_PORTION,
-            };
-
-            column![
-                text("Portion"),
-                text_input("e.g. 1", portion.to_string())
-                    .on_input(move |input| {
-                        let portion = input
-                            .trim()
-                            .parse::<u16>()
-                            .map(|portion| portion.max(1))
-                            .unwrap_or(portion);
-
-                        on_change(Length::FillPortion(portion))
-                    })
-                    .width(120)
-            ]
-            .spacing(5)
-            .boxed()
-        }
-
-        LengthChoice::Bounded => {
+) -> Vec<Element<'a, M>> {
+    match current {
+        Length::Bounded { .. } => {
             let (sizing, portion, bounds, min, max) = bounded_parts(current);
-
-            let rebuild = move |sizing: SizingChoice, portion: u16, bounds: BoundsChoice, min, max| {
+            let rebuild = move |sizing: SizingChoice, portion, bounds: BoundsChoice, min, max| {
                 on_change(Length::Bounded {
                     bounds: bounds.to_bounds(min, max),
                     sizing: sizing.to_sizing(portion),
                 })
             };
-
             let sizings: Vec<SizingChoice> = SizingChoice::ALL
                 .iter()
                 .copied()
                 .filter(|choice| {
-                    can_fill
-                        || !matches!(choice, SizingChoice::Fill | SizingChoice::FillPortion)
+                    can_fill || !matches!(choice, SizingChoice::Fill | SizingChoice::FillPortion)
                 })
                 .collect();
 
-            let mut controls = column![
-                column![
-                    text("Grows by"),
-                    pick_list(Some(sizing), sizings, ToString::to_string)
-                        .on_select(move |sizing| rebuild(sizing, portion, bounds, min, max))
-                        .width(160),
-                ]
-                .spacing(5),
-                column![
-                    text("Bounded at"),
-                    pick_list(Some(bounds), BoundsChoice::ALL.to_vec(), ToString::to_string)
-                        .on_select(move |bounds| rebuild(sizing, portion, bounds, min, max))
-                        .width(160),
-                ]
-                .spacing(5),
-            ]
-            .spacing(10);
-
+            let mut fields = vec![pick_field("Grows by", sizing, sizings, move |sizing| {
+                rebuild(sizing, portion, bounds, min, max)
+            })];
             if sizing == SizingChoice::FillPortion {
-                controls = controls.push(
-                    column![
-                        text("Portion"),
-                        text_input("e.g. 1", portion.to_string())
-                            .on_input(move |input| {
-                                let portion = input
-                                    .trim()
-                                    .parse::<u16>()
-                                    .map(|portion| portion.max(1))
-                                    .unwrap_or(portion);
-
-                                rebuild(sizing, portion, bounds, min, max)
-                            })
-                            .width(120),
-                    ]
-                    .spacing(5)
-                    .boxed(),
-                );
+                fields.push(text_field("Portion", "1", portion.to_string(), move |typed| {
+                    rebuild(sizing, portion_of(&typed, portion), bounds, min, max)
+                }));
             }
-
+            fields.push(pick_field(
+                "Bounded at",
+                bounds,
+                BoundsChoice::ALL.to_vec(),
+                move |bounds| rebuild(sizing, portion, bounds, min, max),
+            ));
             if bounds != BoundsChoice::Max {
-                controls = controls.push(pixel_field("Minimum px", min, move |min| {
+                fields.push(pixel_field("Minimum", min, move |min| {
                     rebuild(sizing, portion, bounds, min, max)
                 }));
             }
-
             if bounds != BoundsChoice::Min {
-                controls = controls.push(pixel_field("Maximum px", max, move |max| {
+                fields.push(pixel_field("Maximum", max, move |max| {
                     rebuild(sizing, portion, bounds, min, max)
                 }));
             }
-
-            controls.boxed()
+            fields
         }
 
-        LengthChoice::Fluid => {
-            let constraint = match current {
-                Length::Fluid(constraint) => constraint,
-                _ => Constraint::Max,
-            };
-
+        Length::Fluid(constraint) => {
             let min = match constraint {
                 Constraint::Min(min) => min,
                 Constraint::Max => DEFAULT_LENGTH_MIN,
             };
-
-            let mut controls = column![
-                column![
-                    text("Limit"),
-                    pick_list(
-                        Some(ConstraintChoice::from_constraint(constraint)),
-                        ConstraintChoice::ALL.to_vec(),
-                        ToString::to_string,
-                    )
-                    .on_select(move |choice| on_change(Length::Fluid(choice.to_constraint(min))))
-                    .width(200),
-                ]
-                .spacing(5),
-            ]
-            .spacing(10);
-
+            let mut fields = vec![pick_field(
+                "Limit",
+                ConstraintChoice::from_constraint(constraint),
+                ConstraintChoice::ALL.to_vec(),
+                move |choice| on_change(Length::Fluid(choice.to_constraint(min))),
+            )];
             if matches!(constraint, Constraint::Min(_)) {
-                controls = controls.push(pixel_field("Minimum px", min, move |min| {
+                fields.push(pixel_field("Minimum", min, move |min| {
                     on_change(Length::Fluid(Constraint::Min(min)))
                 }));
             }
-
-            controls.boxed()
+            fields
         }
 
-        _ => Space::new().width(0).boxed(),
+        _ => Vec::new(),
     }
 }
 
@@ -5743,408 +5344,90 @@ fn length_choices(can_fill: bool) -> Vec<LengthChoice> {
         .collect()
 }
 
-pub fn length_picker_scrollable_aware<'a, F>(
-    label: &'a str,
-    current: Length,
-    on_change: F,
-    hierarchy: &WidgetHierarchy,
-    widget_id: WidgetId,
-    is_height: bool, // true for height, false for width
-) -> Element<'a, Message>
-where
-    F: Fn(Length) -> Message + 'a + Copy,
-{
-    const DEFAULT_PX: f32 = 120.0;
-    const DEFAULT_PORTION: u16 = 1;
-
-    // Check if under scrollable and what dimensions are constrained
-    let (can_fill, saved_value) =
-        if let Some((_, scroll_dir)) = hierarchy.get_scrollable_ancestor_info(widget_id) {
-            let height_blocked = match scroll_dir {
-                iced::widget::scrollable::Direction::Vertical(_) => true,
-                iced::widget::scrollable::Direction::Both { .. } => true,
-                iced::widget::scrollable::Direction::Horizontal(_) => false,
-            };
-
-            let width_blocked = match scroll_dir {
-                iced::widget::scrollable::Direction::Horizontal(_) => true,
-                iced::widget::scrollable::Direction::Both { .. } => true,
-                iced::widget::scrollable::Direction::Vertical(_) => false,
-            };
-
-            let blocked = if is_height {
-                height_blocked
-            } else {
-                width_blocked
-            };
-
-            if blocked {
-                // Get the saved value if it exists
-                let saved = if let Some(widget) = hierarchy.get_widget_by_id(widget_id) {
-                    if is_height {
-                        widget.properties.saved_height_before_scrollable
-                    } else {
-                        widget.properties.saved_width_before_scrollable
-                    }
-                } else {
-                    None
-                };
-                (!blocked, saved)
-            } else {
-                (true, None)
-            }
-        } else {
-            (true, None)
-        };
-
-    let choice_now = LengthChoice::from_length(current);
-
-    let picker = column![
-        if !can_fill && saved_value.is_some() {
-            column![
-                text(label),
-                text(format!("(was: {})", length_to_string(saved_value.unwrap())))
-                    .size(ui::SMALL)
-                    .style(text::secondary)
-            ]
-        } else {
-            column![text(label)]
-        },
-        pick_list(Some(choice_now), length_choices(can_fill), ToString::to_string)
-            .on_select(move |choice| on_change(length_for_choice(choice, current)))
-            .width(160)
-    ]
-    .spacing(5)
-    .width(Length::Shrink);
-
-    row![picker, length_detail_controls(current, can_fill, on_change)]
-        .spacing(15)
-        .boxed()
-}
-
-pub fn length_picker_with_draft<'a>(
-    label: &'a str,
-    current: Length,
-    draft_text: Option<&'a String>,
-    on_change: impl Fn(Length) -> Message + 'a + Copy,
-    on_draft_change: impl Fn(String) -> Message + 'a + Copy,
+/// Whether a widget may fill along an axis, and what it was before something
+/// that scrolls took that away.
+fn scroll_limits(
     hierarchy: &WidgetHierarchy,
     widget_id: WidgetId,
     is_height: bool,
-) -> Element<'a, Message> {
-    const DEFAULT_PX: f32 = 120.0;
-    const DEFAULT_PORTION: u16 = 1;
+) -> (bool, Option<Length>) {
+    use iced::widget::scrollable::Direction;
 
-    let (can_fill, saved_value) =
-        if let Some((_, scroll_dir)) = hierarchy.get_scrollable_ancestor_info(widget_id) {
-            let height_blocked = matches!(
-                scroll_dir,
-                iced::widget::scrollable::Direction::Vertical(_)
-                    | iced::widget::scrollable::Direction::Both { .. }
-            );
-
-            let width_blocked = matches!(
-                scroll_dir,
-                iced::widget::scrollable::Direction::Horizontal(_)
-                    | iced::widget::scrollable::Direction::Both { .. }
-            );
-
-            let blocked = if is_height {
-                height_blocked
-            } else {
-                width_blocked
-            };
-
-            if blocked {
-                let saved = if let Some(widget) = hierarchy.get_widget_by_id(widget_id) {
-                    if is_height {
-                        widget.properties.saved_height_before_scrollable
-                    } else {
-                        widget.properties.saved_width_before_scrollable
-                    }
-                } else {
-                    None
-                };
-                (!blocked, saved)
-            } else {
-                (true, None)
-            }
-        } else {
-            (true, None)
-        };
-
-    let choice_now = LengthChoice::from_length(current);
-
-    let picker = column![
-        if !can_fill && saved_value.is_some() {
-            column![
-                text(label).size(LABEL_SIZE),
-                text(format!("(was: {})", length_to_string(saved_value.unwrap()))).size(LABEL_SIZE)
-            ]
-        } else {
-            column![text(label).size(LABEL_SIZE)]
-        },
-        pick_list(Some(choice_now), length_choices(can_fill), ToString::to_string)
-            .on_select(move |choice| on_change(length_for_choice(choice, current)))
-            .width(160)
-    ]
-    .spacing(LABEL_SPACING)
-    .width(Length::Shrink);
-
-    // `Fixed` and `FillPortion` are typed into, so they keep the draft string
-    // that lets a field sit empty mid-edit. The lengths iced master added have
-    // no draft of their own, and fall through to the shared editors.
-    let extra: Element<_> = match choice_now {
-        LengthChoice::Fixed => {
-            let committed_value = match current {
-                Length::Fixed(px) => format!("{px}"),
-                _ => format!("{DEFAULT_PX}"),
-            };
-
-            let display_text = draft_text.map(|s| s.as_str()).unwrap_or("");
-
-            column![
-                text("Pixels").size(LABEL_SIZE),
-                text_input(committed_value.clone(), display_text)
-                    .on_input(move |v| { on_draft_change(v) })
-                    .width(75)
-            ]
-            .spacing(LABEL_SPACING)
-            .boxed()
+    let blocked = hierarchy.get_scrollable_ancestor_info(widget_id).is_some_and(|(_, direction)| {
+        match direction {
+            Direction::Vertical(_) => is_height,
+            Direction::Horizontal(_) => !is_height,
+            Direction::Both { .. } => true,
         }
-        LengthChoice::FillPortion if can_fill => {
-            let committed_value = match current {
-                Length::FillPortion(p) => p.to_string(),
-                _ => DEFAULT_PORTION.to_string(),
-            };
-
-            let display_text = draft_text.map(|s| s.as_str()).unwrap_or("");
-
-            column![
-                text("Portion").size(LABEL_SIZE),
-                text_input(committed_value.clone(), display_text)
-                    .on_input(move |v| { on_draft_change(v) })
-                    .width(75)
-            ]
-            .spacing(LABEL_SPACING)
-            .boxed()
+    });
+    let was = hierarchy.get_widget_by_id(widget_id).filter(|_| blocked).and_then(|widget| {
+        match is_height {
+            true => widget.properties.saved_height_before_scrollable,
+            false => widget.properties.saved_width_before_scrollable,
         }
-        LengthChoice::Bounded | LengthChoice::Fluid => {
-            length_detail_controls(current, can_fill, on_change)
-        }
-        _ => space::horizontal().boxed(),
-    };
-
-    row![picker, extra]
-        .width(Length::Fill)
-        .spacing(SECTION_SPACING)
-        .boxed()
+    });
+    (!blocked, was)
 }
 
+pub fn length_picker_scrollable_aware<'a>(
+    label: &'a str,
+    current: Length,
+    on_change: impl Fn(Length) -> Message + 'a + Copy,
+    hierarchy: &WidgetHierarchy,
+    widget_id: WidgetId,
+    is_height: bool, // true for height, false for width
+) -> Element<'a, Message> {
+    let (can_fill, was) = scroll_limits(hierarchy, widget_id, is_height);
+    let draft = None::<(&str, fn(String) -> Message)>;
+    length_field(label, current, can_fill, was, draft, on_change)
+}
 
 pub fn padding_controls<'a>(
-    current_padding: Padding,
+    padding: Padding,
     widget_id: WidgetId,
-    padding_mode: PaddingMode,
-    theme: &Theme,
+    mode: PaddingMode,
+    _theme: &Theme,
 ) -> Element<'a, Message> {
-    column![
-        text("Padding").size(SECTION_SIZE),
-        rule::horizontal(1),
-        // Mode selection
-        column![
-            row![
-                row![
-                    radio(
-                        "Uniform",
-                        PaddingMode::Uniform,
-                        Some(padding_mode),
-                        move |mode| Message::PropertyChanged(
-                            widget_id,
-                            PropertyChange::PaddingMode(mode)
-                        )
-                    ),
-                    information(theme, "Pad all sides equally")
-                ]
-                .spacing(LABEL_SPACING)
-                .align_y(Alignment::End),
-                row![
-                    radio(
-                        "Symmetric",
-                        PaddingMode::Symmetric,
-                        Some(padding_mode),
-                        move |mode| Message::PropertyChanged(
-                            widget_id,
-                            PropertyChange::PaddingMode(mode)
-                        )
-                    ),
-                    information(theme, "Pad vertical and horizontal pairs evenly")
-                ]
-                .spacing(LABEL_SPACING)
-                .align_y(Alignment::End),
-                row![
-                    radio(
-                        "Individual",
-                        PaddingMode::Individual,
-                        Some(padding_mode),
-                        move |mode| Message::PropertyChanged(
-                            widget_id,
-                            PropertyChange::PaddingMode(mode)
-                        )
-                    ),
-                    information(theme, "Pad each size Individually")
-                ]
-                .spacing(LABEL_SPACING)
-                .align_y(Alignment::End),
-            ]
-            .spacing(15.0)
-        ]
-        .spacing(LABEL_SPACING),
-        match padding_mode {
-            PaddingMode::Uniform => {
-                column![
-                    text("All Sides").size(LABEL_SIZE),
-                    row![
-                        slider(0.0..=50.0, current_padding.top, move |v| {
-                            Message::PropertyChanged(widget_id, PropertyChange::PaddingUniform(v))
-                        })
-                        .step(1.0)
-                        .width(250),
-                        text(format!("{:.0}px", current_padding.top))
-                            .size(LABEL_SIZE)
-                            .width(50),
-                    ]
-                    .spacing(SECTION_SPACING)
-                    .align_y(Alignment::Center),
-                ]
-                .spacing(LABEL_SPACING)
-            }
-
-            PaddingMode::Symmetric => {
-                column![row![
-                    row![
-                        column![
-                            text("Vertical (Top/Bottom)").size(LABEL_SIZE),
-                            slider(0.0..=50.0, current_padding.top, move |v| {
-                                Message::PropertyChanged(
-                                    widget_id,
-                                    PropertyChange::PaddingVertical(v),
-                                )
-                            })
-                            .step(1.0)
-                            .width(250),
-                            text(format!("{:.0}px", current_padding.top))
-                                .size(LABEL_SIZE)
-                                .width(50),
-                        ]
-                        .spacing(LABEL_SPACING)
-                        .width(Length::Fill),
-                    ],
-                    row![
-                        column![
-                            text("Horizontal (Left/Right)").size(LABEL_SIZE),
-                            slider(0.0..=50.0, current_padding.left, move |v| {
-                                Message::PropertyChanged(
-                                    widget_id,
-                                    PropertyChange::PaddingHorizontal(v),
-                                )
-                            })
-                            .step(1.0)
-                            .width(250),
-                            text(format!("{:.0}px", current_padding.left))
-                                .size(LABEL_SIZE)
-                                .width(50),
-                        ]
-                        .spacing(LABEL_SPACING)
-                        .width(Length::Fill),
-                    ],
-                ]]
-                .spacing(SECTION_SPACING)
-            }
-
-            PaddingMode::Individual => {
-                column![
-                    row![
-                        column![
-                            text("Top").size(LABEL_SIZE),
-                            slider(0.0..=50.0, current_padding.top, move |v| {
-                                Message::PropertyChanged(widget_id, PropertyChange::PaddingTop(v))
-                            })
-                            .step(1.0)
-                            .width(250),
-                            text(format!("{:.0}px", current_padding.top))
-                                .size(LABEL_SIZE)
-                                .center(),
-                        ]
-                        .spacing(LABEL_SPACING)
-                        .width(Length::Fill),
-                        column![
-                            text("Right").size(LABEL_SIZE),
-                            slider(0.0..=50.0, current_padding.right, move |v| {
-                                Message::PropertyChanged(widget_id, PropertyChange::PaddingRight(v))
-                            })
-                            .step(1.0)
-                            .width(250),
-                            text(format!("{:.0}px", current_padding.right))
-                                .size(LABEL_SIZE)
-                                .center(),
-                        ]
-                        .spacing(LABEL_SPACING)
-                        .width(Length::Fill),
-                    ]
-                    .spacing(MAIN_SPACING),
-                    row![
-                        column![
-                            text("Bottom").size(LABEL_SIZE),
-                            slider(0.0..=50.0, current_padding.bottom, move |v| {
-                                Message::PropertyChanged(
-                                    widget_id,
-                                    PropertyChange::PaddingBottom(v),
-                                )
-                            })
-                            .step(1.0)
-                            .width(250),
-                            text(format!("{:.0}px", current_padding.bottom))
-                                .size(LABEL_SIZE)
-                                .center(),
-                        ]
-                        .spacing(LABEL_SPACING)
-                        .width(Length::Fill),
-                        column![
-                            text("Left").size(LABEL_SIZE),
-                            slider(0.0..=50.0, current_padding.left, move |v| {
-                                Message::PropertyChanged(widget_id, PropertyChange::PaddingLeft(v))
-                            })
-                            .step(1.0)
-                            .width(250),
-                            text(format!("{:.0}px", current_padding.left))
-                                .size(LABEL_SIZE)
-                                .center(),
-                        ]
-                        .spacing(LABEL_SPACING)
-                        .width(Length::Fill),
-                    ]
-                    .spacing(MAIN_SPACING),
-                ]
-                .spacing(SECTION_SPACING)
-            }
-        },
-    ]
-    .spacing(SECTION_SPACING)
-    .boxed()
+    padding_section(padding, mode, move |change| Message::PropertyChanged(widget_id, change))
 }
 
-pub fn information<'a>(theme: &Theme, info: &'a str) -> Element<'a, Message> {
-    let palette = theme.palette();
-    hint(
-        icon::info()
-            .center()
-            .size(ui::BODY)
-            .color(palette.background.stronger.color),
-        info,
-    )
-    .position(tooltip::Position::Top)
-    .boxed()
+/// The room inside a widget: all around, in pairs, or side by side.
+pub fn padding_section<'a, M: Clone + 'a>(
+    padding: Padding,
+    mode: PaddingMode,
+    on_change: impl Fn(PropertyChange) -> M + Copy + 'a,
+) -> Element<'a, M> {
+    use PropertyChange as Change;
+
+    let side = move |label: &'a str, value: f32, change: fn(f32) -> Change| {
+        slider_field(label, 0.0..=50.0, value, move |value| on_change(change(value)))
+    };
+    let mut fields = vec![pick_field(
+        "Sides",
+        mode,
+        vec![PaddingMode::Uniform, PaddingMode::Symmetric, PaddingMode::Individual],
+        move |mode| on_change(Change::PaddingMode(mode)),
+    )];
+    match mode {
+        PaddingMode::Uniform => fields.push(side("All", padding.top, Change::PaddingUniform)),
+        PaddingMode::Symmetric => fields.extend([
+            side("Vertical", padding.top, Change::PaddingVertical),
+            side("Horizontal", padding.left, Change::PaddingHorizontal),
+        ]),
+        PaddingMode::Individual => fields.extend([
+            side("Top", padding.top, Change::PaddingTop),
+            side("Right", padding.right, Change::PaddingRight),
+            side("Bottom", padding.bottom, Change::PaddingBottom),
+            side("Left", padding.left, Change::PaddingLeft),
+        ]),
+    }
+    section("Padding", field_grid(fields))
+}
+
+pub fn information<'a>(_theme: &Theme, info: &'a str) -> Element<'a, Message> {
+    hint(icon::info().center().size(ui::BODY).style(text::secondary), info)
+        .position(tooltip::Position::Top)
+        .boxed()
 }
 
 fn with_event_info<'a>(
@@ -6184,7 +5467,6 @@ pub fn clip_control<'a>(widget_id: WidgetId, clipped: bool, theme: &Theme) -> El
         "Clipping",
         row![
             checkbox(clipped)
-                .label("Clip")
                 .on_toggle(move |v| Message::PropertyChanged(widget_id, PropertyChange::Clip(v))),
             information(theme, "Child content beyond the bounds is cut off"),
         ]
@@ -6222,9 +5504,9 @@ fn bounded_field<'a>(
     let control: Element<'a, Message> = match value {
         Some(value) => text_input("px", format!("{value}"))
             .on_input(move |raw| on_change(Some(raw.trim().parse().unwrap_or(value))))
-            .width(FIELD_WIDTH - 30.0)
+            .width(Length::Fill)
             .boxed(),
-        None => text("off").size(LABEL_SIZE).boxed(),
+        None => note("Off").boxed(),
     };
 
     field(
@@ -6283,7 +5565,7 @@ pub fn widget_id_control<'a>(
             .on_input(move |v| {
                 Message::PropertyChanged(widget_id, PropertyChange::WidgetId(Some(v)))
             })
-            .width(FIELD_WIDTH - 30.0)
+            .width(Length::Fill)
             .boxed(),
         // With no id to edit there is room for the explanation instead.
         None => information(theme, "Use for programmatic access via widget::Id"),
@@ -6320,28 +5602,9 @@ pub fn widget_name<'a>(
         .on_input(move |v| Message::PropertyChanged(widget_id, PropertyChange::WidgetName(v)))
         .size(ui::TITLE)
         .padding(padding::left(4).right(4).top(2).bottom(2))
-        .style(name_field_style)
+        .style(text_input::in_place)
         .width(Length::Fill)
         .boxed()
-}
-
-/// A text field that reads as a title until you touch it.
-fn name_field_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
-    let palette = theme.palette();
-    let base = text_input::default(theme, status);
-
-    match status {
-        text_input::Status::Active => text_input::Style {
-            background: iced::Background::Color(iced::Color::TRANSPARENT),
-            border: Border {
-                color: iced::Color::TRANSPARENT,
-                ..base.border
-            },
-            placeholder: palette.background.strong.color,
-            ..base
-        },
-        _ => base,
-    }
 }
 
 /// Collects state fields available for conditional style: (display_label, field_path, variants).
@@ -6447,7 +5710,7 @@ fn conditional_style_section<'a>(
     type_system: &TypeSystem,
 ) -> Element<'a, Message> {
     if props.active_style_name.is_none() {
-        return Space::new().boxed();
+        return nothing();
     }
 
     let fields = collect_condition_fields(root, view_id, views, type_system);
@@ -6470,116 +5733,67 @@ fn conditional_style_section<'a>(
         .map(|(_, _, v)| v.clone())
         .unwrap_or_default();
 
-    let has_condition = props.style_condition_field.is_some();
-    let condition_value = props.style_condition_value.clone().unwrap_or_default();
-
-    let condition_body: Element<'a, Message> = if !has_condition {
-        Space::new().boxed()
-    } else if !field_options.is_empty() {
-        let value_section: Element<'a, Message> = if !value_variants.is_empty() {
-            column![
-                text("When equals").size(LABEL_SIZE),
+    let chosen = props.style_condition_field.is_some();
+    let on_value = move |value: String| {
+        let value = Some(value).filter(|value| !value.is_empty());
+        Message::PropertyChanged(widget_id, PropertyChange::StyleConditionValue(value))
+    };
+    let mut lines = vec![field(
+        "By state",
+        row![
+            checkbox(chosen).on_toggle(move |on| {
+                Message::PropertyChanged(
+                    widget_id,
+                    PropertyChange::StyleConditionField(on.then(String::new)),
+                )
+            }),
+            information(theme, "Shows the alternate style while something in the state has a value. A flow can change it"),
+        ]
+        .spacing(LABEL_SPACING)
+        .align_y(Alignment::Center),
+    )];
+    if chosen {
+        lines.push(if field_options.is_empty() {
+            let typed = props.style_condition_field.as_deref().unwrap_or_default();
+            text_field("Field", "self.field_name", typed, move |typed| {
+                let typed = Some(typed).filter(|typed| !typed.is_empty());
+                Message::PropertyChanged(widget_id, PropertyChange::StyleConditionField(typed))
+            })
+        } else {
+            field(
+                "Field",
+                pick_list(selected_field_display, field_options, ToString::to_string)
+                    .on_select(move |label: String| {
+                        let path = fields.iter().find(|(it, _, _)| *it == label);
+                        let path = path.map_or(label.clone(), |(_, path, _)| path.clone());
+                        Message::PropertyChanged(
+                            widget_id,
+                            PropertyChange::StyleConditionField(Some(path)),
+                        )
+                    })
+                    .placeholder("Choose a field\u{2026}")
+                    .width(Length::Fill),
+            )
+        });
+        lines.push(if value_variants.is_empty() {
+            let typed = props.style_condition_value.as_deref().unwrap_or_default();
+            text_field("Equals", "value", typed, on_value)
+        } else {
+            field(
+                "Equals",
                 pick_list(
                     props.style_condition_value.clone(),
                     value_variants,
                     ToString::to_string,
                 )
-                .on_select(move |v| Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::StyleConditionValue(Some(v))
-                    ))
-                .placeholder("select value"),
-            ]
-            .spacing(LABEL_SPACING)
-            .boxed()
-        } else {
-            column![
-                text("When equals").size(LABEL_SIZE),
-                text_input("value", condition_value.clone())
-                    .on_input(move |v| {
-                        let val = if v.is_empty() { None } else { Some(v) };
-                        Message::PropertyChanged(
-                            widget_id,
-                            PropertyChange::StyleConditionValue(val),
-                        )
-                    })
-                    .size(LABEL_SIZE),
-            ]
-            .spacing(LABEL_SPACING)
-            .boxed()
-        };
-        let fields_for_closure = fields.clone();
-        column![
-            text("State field").size(LABEL_SIZE),
-            pick_list(
-                selected_field_display,
-                field_options,
-                ToString::to_string,
+                .on_select(on_value)
+                .placeholder("Choose a value\u{2026}")
+                .width(Length::Fill),
             )
-            .on_select(move |d: String| {
-                // Map display label back to field path
-                let path = fields_for_closure
-                    .iter()
-                    .find(|(display, _, _)| display == &d)
-                    .map(|(_, p, _)| p.clone())
-                    .unwrap_or(d);
-                Message::PropertyChanged(widget_id, PropertyChange::StyleConditionField(Some(path)))
-            })
-            .placeholder("select field"),
-            value_section,
-        ]
-        .spacing(LABEL_SPACING)
-        .boxed()
-    } else {
-        column![
-            text("State field").size(LABEL_SIZE),
-            text_input(
-                "self.field_name",
-                props.style_condition_field.clone().unwrap_or_default()
-            )
-            .on_input(move |v| {
-                let val = if v.is_empty() { None } else { Some(v) };
-                Message::PropertyChanged(widget_id, PropertyChange::StyleConditionField(val))
-            })
-            .size(LABEL_SIZE),
-            text("When equals").size(LABEL_SIZE),
-            text_input("value", condition_value.clone())
-                .on_input(move |v| {
-                    let val = if v.is_empty() { None } else { Some(v) };
-                    Message::PropertyChanged(widget_id, PropertyChange::StyleConditionValue(val))
-                })
-                .size(LABEL_SIZE),
-        ]
-        .spacing(LABEL_SPACING)
-        .boxed()
-    };
+        });
+    }
 
-    column![
-        with_event_info(
-            checkbox(has_condition)
-                .label("Use state condition")
-                .on_toggle(move |checked| {
-                    if checked {
-                        Message::PropertyChanged(
-                            widget_id,
-                            PropertyChange::StyleConditionField(Some(String::new())),
-                        )
-                    } else {
-                        Message::PropertyChanged(
-                            widget_id,
-                            PropertyChange::StyleConditionField(None),
-                        )
-                    }
-                })
-                .size(LABEL_SIZE)
-                .boxed(),
-            theme,
-            "Use a view state field here, then update that state from the action system to switch to the alternate style.",
-        ),
-        condition_body,
-    ]
-    .spacing(LABEL_SPACING)
-    .boxed()
+    section("Alternate style", field_grid(lines))
 }
 
 fn custom_style_picker<'a>(
@@ -6605,48 +5819,29 @@ fn custom_style_picker<'a>(
 
     if style_options.len() < 1 {
         // Don't show picker if there are no styles
-        return Space::new().boxed();
+        return nothing();
     }
 
-    let mut content = column![].spacing(LABEL_SPACING);
-
-    if show_base {
-        content = content.push(text("Style").size(LABEL_SIZE).boxed()).push(
-        pick_list(
-            props.custom_style_name.clone(),
-            style_options.clone(),
-            ToString::to_string,
+    let pick = |label, chosen: &Option<String>, none, change: fn(Option<String>) -> PropertyChange| {
+        field(
+            label,
+            pick_list(chosen.clone(), style_options.clone(), ToString::to_string)
+                .on_select(move |name| Message::PropertyChanged(widget_id, change(Some(name))))
+                .placeholder(none)
+                .width(Length::Fill),
         )
-        .on_select(move |selection| {
-                Message::PropertyChanged(
-                    widget_id,
-                    PropertyChange::CustomStyle(Some(selection.to_string())),
-                )
-            })
-        .placeholder("default")
-        .boxed(),
-        );
+    };
+    let mut fields = Vec::new();
+    if show_base {
+        fields.push(pick("Style", &props.custom_style_name, "Default", PropertyChange::CustomStyle));
     }
-
     if supports_active_style {
-        content = content.push(text("Alternate style").size(LABEL_SIZE).boxed()).push(
-            pick_list(
-                props.active_style_name.clone(),
-                style_options,
-                ToString::to_string,
-            )
-            .on_select(move |selection| {
-                    Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::ActiveStyle(Some(selection.to_string())),
-                    )
-                })
-            .placeholder("none")
-            .boxed(),
-        );
+        fields.push(pick("Alternate", &props.active_style_name, "None", PropertyChange::ActiveStyle));
     }
-
-    content.boxed()
+    if fields.is_empty() {
+        return nothing();
+    }
+    section("Style", field_grid(fields))
 }
 
 fn condition_variants_for_custom_field(
@@ -6733,23 +5928,16 @@ fn named_style_picker<'a>(
     let style_options = style_options_for_widget_type(custom_themes, widget_type_enum);
 
     if style_options.is_empty() {
-        return Space::new().boxed();
+        return nothing();
     }
 
-    column![
-        text(label).size(LABEL_SIZE),
-        pick_list(
-            selected_style,
-            style_options,
-            ToString::to_string,
-        )
-        .on_select(move |selection| {
-            Message::PropertyChanged(widget_id, change(Some(selection)))
-        })
-        .placeholder("default"),
-    ]
-    .spacing(LABEL_SPACING)
-    .boxed()
+    field(
+        label,
+        pick_list(selected_style, style_options, ToString::to_string)
+            .on_select(move |selection| Message::PropertyChanged(widget_id, change(Some(selection))))
+            .placeholder("Default")
+            .width(Length::Fill),
+    )
 }
 
 /// The generated code for the selected widget, syntax-highlighted.
@@ -6778,6 +5966,7 @@ pub fn widget_code_view<'a>(
         )
         .on_action(Message::WidgetPreviewEdit)
         .style(text_editor::code)
+        .font(ui::CODE)
         .size(ui::BODY)
         .height(Length::Fill)
         .boxed()
@@ -6894,11 +6083,9 @@ pub fn overlay_child_controls<'a>(
                 .boxed()
             };
 
-            column![
-                text("Menu Row").size(SECTION_SIZE),
-                rule::horizontal(1),
+            section("Menu row", column![
                 column![
-                    text("Row Kind").size(LABEL_SIZE),
+                    text("Row kind").size(LABEL_SIZE),
                     pick_list(Some(kind), MenuItemKind::ALL, ToString::to_string)
                         .on_select(move |value| Message::PropertyChanged(
                             widget_id,
@@ -6916,13 +6103,10 @@ pub fn overlay_child_controls<'a>(
                     )),
                 icon,
                 rule::horizontal(1),
-            ]
-            .spacing(LABEL_SPACING)
+            ].spacing(LABEL_SPACING))
             .boxed()
         }
-        _ => column![
-            text("Toast").size(SECTION_SIZE),
-            rule::horizontal(1),
+        _ => section("Toast", column![
             column![
                 text("Variant").size(LABEL_SIZE),
                 pick_list(
@@ -6952,8 +6136,7 @@ pub fn overlay_child_controls<'a>(
                 ),
             ),
             rule::horizontal(1),
-        ]
-        .spacing(LABEL_SPACING)
+        ].spacing(LABEL_SPACING))
         .boxed(),
     }
 }
@@ -6999,21 +6182,22 @@ pub fn padding_field<'a>(
                 set(&mut next, raw.trim().parse::<f32>().unwrap_or(0.0));
                 on_change(next)
             })
-            .width(56)
+            .width(Length::Fill)
     };
 
-    column![
-        text(format!("{label} (top, right, bottom, left)")).size(LABEL_SIZE),
-        row![
-            side(padding.top, |p, v| p.top = v),
-            side(padding.right, |p, v| p.right = v),
-            side(padding.bottom, |p, v| p.bottom = v),
-            side(padding.left, |p, v| p.left = v),
-        ]
-        .spacing(LABEL_SPACING),
-    ]
-    .spacing(LABEL_SPACING)
-    .boxed()
+    field(
+        label,
+        hint(
+            row![
+                side(padding.top, |p, v| p.top = v),
+                side(padding.right, |p, v| p.right = v),
+                side(padding.bottom, |p, v| p.bottom = v),
+                side(padding.left, |p, v| p.left = v),
+            ]
+            .spacing(LABEL_SPACING),
+            "Top, right, bottom, left",
+        ),
+    )
 }
 
 // ── Property grid ────────────────────────────────────────────────────────────
@@ -7049,6 +6233,11 @@ pub const FIELD_SPACING: f32 = 4.0;
 /// own, which left a wrapped row looking ragged. Boxing each to the same height
 /// keeps the rows level whatever mix of controls lands on them.
 pub const CONTROL_HEIGHT: f32 = 32.0;
+
+/// A line of explanation, under the setting it is about.
+pub fn note<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
+    text(words).size(LABEL_SIZE).style(text::secondary).width(Length::Fill)
+}
 
 /// A labelled control, sized to the property grid.
 pub fn field<'a, M: 'a>(
@@ -7096,7 +6285,7 @@ pub fn section<'a, M: 'a>(
     container(
         column![
             text(title.to_uppercase())
-                .size(SECTION_SIZE - 3.0)
+                .size(LABEL_SIZE - 1.0)
                 .style(text::secondary),
             body.boxed(),
         ]
@@ -7110,7 +6299,7 @@ pub fn section<'a, M: 'a>(
 
 /// Nothing at all, for a section that does not apply to this widget.
 pub fn nothing<'a, M: 'a>() -> Element<'a, M> {
-    Space::new().boxed()
+    None::<Space>.boxed()
 }
 
 /// The room a vertical scrollbar needs beside the content it scrolls.

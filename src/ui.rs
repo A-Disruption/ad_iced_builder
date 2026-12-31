@@ -113,6 +113,14 @@ impl std::fmt::Display for Look {
     }
 }
 
+/// Code is read in columns.
+pub const CODE: iced::Font = iced::Font {
+    family: iced::font::Family::Name("Consolas"),
+    weight: iced::font::Weight::Normal,
+    stretch: iced::font::Stretch::Normal,
+    style: iced::font::Style::Normal,
+};
+
 /// What is remembered on this computer, whatever project is open.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

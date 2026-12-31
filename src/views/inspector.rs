@@ -15,7 +15,7 @@ use iced::Widget as _;
 use std::collections::BTreeMap;
 
 use crate::ui;
-use crate::ui::widget::{button, column, container, row, rule, space, text};
+use crate::ui::widget::{button, column, container, row, rule, text};
 use iced::{Alignment, Element, Length, Theme, padding};
 use iced_split::horizontal_split;
 use uuid::Uuid;
@@ -25,7 +25,7 @@ use crate::data_structures::types::types::{AppView, WidgetType};
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
 use crate::enum_builder::TypeSystem;
 use crate::icon;
-use crate::controls::scroll_y;
+use crate::controls::{scroll_y, section};
 use crate::views::theme_and_stylefn_builder::CustomThemes;
 use crate::design_system::Design;
 use crate::views::{add_widgets, design_controls, template_picker, widget_tree};
@@ -51,13 +51,11 @@ pub enum Message {
     SplitMoved(Divider, f32),
 }
 
-/// The two dividers down the inspector.
+/// What can be dragged in the inspector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Divider {
-    /// Between the properties and everything under them.
+    /// Between the properties and the code under them.
     Body,
-    /// Between the generated code and the wrapping controls.
-    Code,
 }
 
 /// Where the inspector's dividers sit, as fractions of the space they split.
@@ -68,16 +66,13 @@ pub enum Divider {
 #[derive(Debug, Clone, Copy)]
 pub struct Splits {
     pub body: f32,
-    pub code: f32,
 }
 
 impl Default for Splits {
     fn default() -> Self {
         Self {
-            // Properties get most of the panel; the code is a glance, and the
-            // wrap buttons are two rows.
-            body: 0.62,
-            code: 0.74,
+            // Properties get most of the panel; the code is a glance.
+            body: 0.7,
         }
     }
 }
@@ -88,7 +83,6 @@ impl Splits {
 
         match divider {
             Divider::Body => self.body = ratio,
-            Divider::Code => self.code = ratio,
         }
     }
 }
@@ -143,9 +137,9 @@ pub fn view<'a>(
                     widget.widget_type.label(),
                 )
                 .map(Message::Single),
-                text(widget.widget_type.label())
-                    .size(ui::SMALL)
-                    .style(text::secondary),
+                (!widget.properties.widget_name.is_empty()).then(|| {
+                    text(widget.widget_type.label()).size(ui::SMALL).style(text::secondary)
+                }),
                 template_picker::save(template_state).map(Message::Template),
             ]
             .align_y(Alignment::Center)
@@ -164,21 +158,18 @@ pub fn view<'a>(
             )
             .map(Message::Single);
 
-            // Wrapping used to be offered only alongside a multiple selection,
-            // where its `Container` button was gated on exactly one widget being
-            // selected — so that button could never fire. `validate_wrapping`
-            // has always accepted a single widget.
-            let under = horizontal_split(
-                titled("Widget Code", crate::controls::widget_code_view(preview_content)
-                    .map(Message::Single).boxed()),
-                titled("Wrap in", wrap_controls(hierarchy)),
-                splits.code,
-                |ratio| Message::SplitMoved(Divider::Code, ratio),
+            let code = titled(
+                "Code",
+                crate::controls::widget_code_view(preview_content).map(Message::Single).boxed(),
             );
 
             let body = horizontal_split(
-                scroll_y(column![design_section, properties].spacing(15)).height(Length::Fill),
-                under,
+                scroll_y(
+                    column![design_section, properties, section("Wrap in", wrap_controls(hierarchy))]
+                        .spacing(15),
+                )
+                .height(Length::Fill),
+                code,
                 splits.body,
                 |ratio| Message::SplitMoved(Divider::Body, ratio),
             );
@@ -187,24 +178,21 @@ pub fn view<'a>(
         }
 
         count => {
-            let header = row![
-                text(format!("{count} widgets selected")).size(ui::TITLE),
-                space::horizontal(),
-            ]
-            .align_y(Alignment::Center)
-            .spacing(8);
+            let header = text(format!("{count} widgets selected")).size(ui::TITLE);
 
             // `common_properties` is recomputed on every selection change, so
             // it is there whenever anything is selected. Checked rather than
             // unwrapped, because a panic in `view` takes the window with it.
             let body: Element<'a, Message> = if hierarchy.common_properties.is_some() {
-                column![
-                    wrap_controls(hierarchy),
-                    rule::horizontal(1),
-                    design_section,
-                    batch_editor_controls(hierarchy, custom_styles).map(Message::Batch),
-                ]
-                .spacing(10)
+                scroll_y(
+                    column![
+                        design_section,
+                        batch_editor_controls(hierarchy, custom_styles).map(Message::Batch),
+                        section("Wrap in", wrap_controls(hierarchy)),
+                    ]
+                    .spacing(15),
+                )
+                .height(Length::Fill)
                 .boxed()
             } else {
                 text("No properties in common.")
@@ -242,7 +230,6 @@ fn wrap_controls<'a>(hierarchy: &'a WidgetHierarchy) -> Element<'a, Message> {
     };
 
     column![
-        text("Wrap in").size(ui::SMALL).style(text::secondary),
         row![
             wrap_button(WidgetType::Row),
             wrap_button(WidgetType::Column)

@@ -347,7 +347,7 @@ fn role_field<'a>(
         "Role",
         pick_list(selected, options, ToString::to_string)
             .on_select(move |choice: RoleChoice| Message::SetRole(ids.clone(), choice.id))
-            .placeholder("mixed")
+            .placeholder("Mixed")
             .width(Length::Fill),
     )
 }
@@ -428,7 +428,7 @@ fn prop_field<'a>(
     let picked = ids.clone();
     let picker = pick_list(selected, options, ToString::to_string)
         .on_select(move |choice: Choice| Message::Override(picked.clone(), prop, choice.value))
-        .placeholder("mixed")
+        .placeholder("Mixed")
         .width(Length::Fill);
 
     let mut control = row![picker]

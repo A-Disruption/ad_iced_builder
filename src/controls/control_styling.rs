@@ -1,5 +1,3 @@
-pub const TITLE_SIZE: f32 = 16.0;
-pub const SECTION_SIZE: f32 = 14.0;
 pub const LABEL_SIZE: f32 = 12.0;
 
 pub const MAIN_SPACING: f32 = 15.0;
