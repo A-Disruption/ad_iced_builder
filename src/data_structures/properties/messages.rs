@@ -243,6 +243,21 @@ pub enum PropertyChange {
     PaneMinSize(f32),
     PaneTitle(String),
 
+    // Rich text properties
+    Italic(bool),
+    Underline(bool),
+    Strikethrough(bool),
+    Link(String),
+
+    // Image viewer properties
+    ViewerMinScale(f32),
+    ViewerMaxScale(f32),
+    ViewerScaleStep(f32),
+    ViewerPadding(f32),
+
+    // Opaque properties
+    OpaqueCaptureScroll(bool),
+
     // Float properties
     FloatScale(f32),
     FloatTranslateX(f32),
@@ -1087,6 +1102,16 @@ pub fn apply_property_change(
         PropertyChange::PaneDraggable(value) => properties.pane_draggable = value,
         PropertyChange::PaneMinSize(value) => properties.pane_min_size = value,
         PropertyChange::PaneTitle(value) => properties.pane_title = value,
+
+        PropertyChange::Italic(value) => properties.italic = value,
+        PropertyChange::Underline(value) => properties.underline = value,
+        PropertyChange::Strikethrough(value) => properties.strikethrough = value,
+        PropertyChange::Link(value) => properties.link = value,
+        PropertyChange::ViewerMinScale(value) => properties.viewer_min_scale = value,
+        PropertyChange::ViewerMaxScale(value) => properties.viewer_max_scale = value,
+        PropertyChange::ViewerScaleStep(value) => properties.viewer_scale_step = value,
+        PropertyChange::ViewerPadding(value) => properties.viewer_padding = value,
+        PropertyChange::OpaqueCaptureScroll(value) => properties.opaque_capture_scroll = value,
 
         // Float properties
         PropertyChange::FloatScale(value) => properties.float_scale = value.max(0.1),

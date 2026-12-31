@@ -55,6 +55,7 @@ impl WidgetType {
             WidgetType::Column => "Column",
             WidgetType::Button => "Button",
             WidgetType::Text => "Text",
+            WidgetType::RichText => "Rich Text",
             WidgetType::TextEditor => "Text Editor",
             WidgetType::TextInput => "Text Input",
             WidgetType::Checkbox => "Checkbox",
@@ -67,6 +68,7 @@ impl WidgetType {
             WidgetType::Space => "Space",
             WidgetType::Rule => "Rule",
             WidgetType::Image => "Image",
+            WidgetType::ImageViewer => "Image Viewer",
             WidgetType::Svg => "SVG",
             WidgetType::Tooltip => "Tooltip",
             WidgetType::ComboBox => "ComboBox",
@@ -84,6 +86,9 @@ impl WidgetType {
             WidgetType::Split => "Split",
             WidgetType::PaneGrid => "PaneGrid",
             WidgetType::Float => "Float",
+            WidgetType::Hover => "Hover",
+            WidgetType::Sticky => "Sticky",
+            WidgetType::Opaque => "Opaque",
             WidgetType::Responsive => "Responsive",
             WidgetType::Sensor => "Sensor",
             WidgetType::Themer => "Themer",
@@ -124,6 +129,9 @@ impl WidgetType {
             | WidgetType::PaneGrid
             | WidgetType::Responsive
             | WidgetType::Float
+            | WidgetType::Hover
+            | WidgetType::Sticky
+            | WidgetType::Opaque
             | WidgetType::Themer => WidgetCategory::Layout,
 
             _ => WidgetCategory::Widgets,
@@ -156,6 +164,11 @@ impl WidgetType {
             WidgetType::Svg => &["vector"],
             WidgetType::Icon => &["glyph", "lucide"],
             WidgetType::Themer => &["theme"],
+            WidgetType::RichText => &["span", "link", "bold", "italic", "underline"],
+            WidgetType::ImageViewer => &["zoom", "pan", "picture"],
+            WidgetType::Hover => &["reveal", "overlay"],
+            WidgetType::Sticky => &["scroll", "header", "pinned"],
+            WidgetType::Opaque => &["block", "click", "overlay"],
             WidgetType::Split => &["pane", "resizable"],
             WidgetType::PaneGrid => &["panel", "resizable", "dock", "split"],
             _ => &[],

@@ -67,12 +67,13 @@ mod tests {
     }
 
     /// Where a widget can be that makes a difference to its settings.
-    const PLACES: [(WidgetType, bool, &str); 5] = [
+    const PLACES: [(WidgetType, bool, &str); 6] = [
         (WidgetType::Column, true, ""),
         (WidgetType::Column, false, "without children"),
         (WidgetType::Menu, true, "in a menu"),
         (WidgetType::Toast, true, "in a toast"),
         (WidgetType::PaneGrid, true, "in a pane grid"),
+        (WidgetType::RichText, true, "in a rich text"),
     ];
 
     fn column(name: &str) -> Json {
@@ -114,6 +115,9 @@ mod tests {
                 let _ = kinds.into_iter().find(|kind| add(widget, *kind).is_ok());
             }
             let found = tree.get_widget_by_id_mut(widget)?;
+            if kind == WidgetType::RichText && let Some(first) = found.children.first_mut() {
+                first.properties.link = "more".to_string();
+            }
             if kind == WidgetType::PaneGrid && let Some(first) = found.children.first_mut() {
                 first.properties.pane_title = "Title".to_string();
             }

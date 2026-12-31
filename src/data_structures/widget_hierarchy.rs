@@ -226,6 +226,7 @@ impl WidgetHierarchy {
                     ]),
                 ),
                 WidgetType::CollapsibleGroup => (None, Some(&[WidgetType::Collapsible])),
+                WidgetType::RichText => (None, Some(&[WidgetType::Text])),
 
                 // One child: the thing being wrapped.
                 WidgetType::Container
@@ -233,6 +234,8 @@ impl WidgetHierarchy {
                 | WidgetType::Collapsible
                 | WidgetType::Layer
                 | WidgetType::Float
+                | WidgetType::Sticky
+                | WidgetType::Opaque
                 | WidgetType::Sensor
                 | WidgetType::MouseArea
                 | WidgetType::Pin => (Some(1), None),
@@ -240,6 +243,7 @@ impl WidgetHierarchy {
                 // Two: a trigger and its content, two panes, or the hovered
                 // element and the tip.
                 WidgetType::Popover
+                | WidgetType::Hover
                 | WidgetType::Split
                 | WidgetType::Responsive
                 | WidgetType::Tooltip => (Some(2), None),
@@ -1059,6 +1063,10 @@ fn can_have_children(widget_type: &WidgetType) -> bool {
             | WidgetType::Themer
             | WidgetType::Grid
             | WidgetType::Float
+            | WidgetType::Hover
+            | WidgetType::Sticky
+            | WidgetType::Opaque
+            | WidgetType::RichText
             | WidgetType::Sensor
             | WidgetType::MouseArea
             | WidgetType::Pin

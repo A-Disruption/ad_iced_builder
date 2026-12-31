@@ -726,6 +726,9 @@ pub fn events(
             }
             events
         }
+        WidgetType::RichText if widget.children.iter().any(|piece| !piece.properties.link.is_empty()) => {
+            vec![event("on_link", other("LinkClicked")).with("link", "String")]
+        }
         WidgetType::Markdown => {
             vec![event("on_link", other("LinkClicked")).with("url", "markdown::Uri")]
         }

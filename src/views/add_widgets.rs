@@ -42,484 +42,60 @@ pub fn update<'a>(
     Task::none()
 }
 
-/// Whether one of the overlay widgets can take another child.
-///
-/// `Popover` holds a trigger and its content and no more; `Layer` is the
-/// content on its own; `Menu` holds a trigger and then one child per row, so
-/// it never fills up.
-fn overlay_accepts_more_children(parent: &crate::data_structures::types::types::Widget) -> bool {
-    match parent.widget_type {
-        WidgetType::Popover => parent.children.len() < 2,
-        WidgetType::Layer => parent.children.is_empty(),
-        _ => true,
-    }
+/// Every kind of widget, in the order they are offered.
+pub const KINDS: [WidgetType; 49] = [
+    WidgetType::Container,
+    WidgetType::Scrollable,
+    WidgetType::Collapsible,
+    WidgetType::CollapsibleGroup,
+    WidgetType::Popover,
+    WidgetType::Menu,
+    WidgetType::Layer,
+    WidgetType::Toast,
+    WidgetType::Row,
+    WidgetType::Column,
+    WidgetType::Stack,
+    WidgetType::Split,
+    WidgetType::PaneGrid,
+    WidgetType::Responsive,
+    WidgetType::Float,
+    WidgetType::Hover,
+    WidgetType::Sticky,
+    WidgetType::Opaque,
+    WidgetType::Sensor,
+    WidgetType::Themer,
+    WidgetType::Grid,
+    WidgetType::Button,
+    WidgetType::Text,
+    WidgetType::RichText,
+    WidgetType::TextEditor,
+    WidgetType::TextInput,
+    WidgetType::Checkbox,
+    WidgetType::Radio,
+    WidgetType::Slider,
+    WidgetType::VerticalSlider,
+    WidgetType::ProgressBar,
+    WidgetType::Toggler,
+    WidgetType::PickList,
+    WidgetType::DatePicker,
+    WidgetType::Space,
+    WidgetType::Rule,
+    WidgetType::Image,
+    WidgetType::ImageViewer,
+    WidgetType::Svg,
+    WidgetType::Tooltip,
+    WidgetType::ComboBox,
+    WidgetType::Markdown,
+    WidgetType::MouseArea,
+    WidgetType::Pin,
+    WidgetType::Table,
+    WidgetType::DataTable,
+    WidgetType::QRCode,
+    WidgetType::Icon,
+    WidgetType::ViewReference,
+];
+
+/// The kinds that can be put into the selected widget.
+pub fn get_available_types(hierarchy: &WidgetHierarchy, parent_id: &WidgetId) -> Vec<WidgetType> {
+    KINDS.into_iter().filter(|kind| hierarchy.can_add_child(*parent_id, *kind)).collect()
 }
-
-/// Returns list of widget's that can be added to the currently selected widget
-pub fn get_available_types<'a>(
-    hierarchy: &'a WidgetHierarchy,
-    parent_id: &'a WidgetId,
-) -> Vec<WidgetType> {
-    let parent = hierarchy.get_widget_by_id(*parent_id);
-    if parent.is_none() {
-        return Vec::new();
-    }
-    let parent = parent.unwrap();
-
-    let available_types = if *parent_id == hierarchy.root().id {
-        if hierarchy.root().children.is_empty() {
-            vec![
-                WidgetType::Column,
-                WidgetType::Row,
-                WidgetType::Stack,
-                WidgetType::Split,
-                WidgetType::PaneGrid,
-                WidgetType::Responsive,
-            ]
-        } else {
-            vec![]
-        }
-    } else if parent.widget_type == WidgetType::Scrollable {
-        if parent.children.is_empty() {
-            vec![
-                WidgetType::Container,
-                WidgetType::Collapsible,
-                WidgetType::CollapsibleGroup,
-                WidgetType::Popover,
-                WidgetType::Menu,
-                WidgetType::Layer,
-                WidgetType::Toast,
-                WidgetType::Column,
-                WidgetType::Row,
-                WidgetType::Stack,
-                WidgetType::Split,
-                WidgetType::PaneGrid,
-                WidgetType::Responsive,
-                WidgetType::Float,
-                WidgetType::Sensor,
-                WidgetType::Themer,
-                WidgetType::Grid,
-                WidgetType::ViewReference,
-            ]
-        } else {
-            vec![]
-        }
-    } else if parent.widget_type == WidgetType::Container
-        || parent.widget_type == WidgetType::Pin
-        || parent.widget_type == WidgetType::Button
-        || parent.widget_type == WidgetType::Collapsible
-    {
-        if parent.children.is_empty() {
-            vec![
-                WidgetType::Container,
-                WidgetType::Scrollable,
-                WidgetType::Collapsible,
-                WidgetType::CollapsibleGroup,
-                WidgetType::Popover,
-                WidgetType::Menu,
-                WidgetType::Layer,
-                WidgetType::Toast,
-                WidgetType::Row,
-                WidgetType::Column,
-                WidgetType::Stack,
-                WidgetType::Split,
-                WidgetType::PaneGrid,
-                WidgetType::Responsive,
-                WidgetType::Float,
-                WidgetType::Sensor,
-                WidgetType::Themer,
-                WidgetType::Grid,
-                WidgetType::Button,
-                WidgetType::Text,
-                WidgetType::TextEditor,
-                WidgetType::TextInput,
-                WidgetType::Checkbox,
-                WidgetType::Radio,
-                WidgetType::Slider,
-                WidgetType::VerticalSlider,
-                WidgetType::ProgressBar,
-                WidgetType::Toggler,
-                WidgetType::PickList,
-                WidgetType::DatePicker,
-                WidgetType::Space,
-                WidgetType::Rule,
-                WidgetType::Image,
-                WidgetType::Svg,
-                WidgetType::Tooltip,
-                WidgetType::ComboBox,
-                WidgetType::Markdown,
-                WidgetType::MouseArea,
-                WidgetType::Pin,
-                WidgetType::Table,
-                WidgetType::DataTable,
-                WidgetType::QRCode,
-                WidgetType::Icon,
-                WidgetType::ViewReference,
-            ]
-        } else {
-            vec![]
-        }
-    } else if parent.widget_type == WidgetType::MouseArea {
-        if parent.children.len() < 1 {
-            vec![
-                WidgetType::Container,
-                WidgetType::Scrollable,
-                WidgetType::Collapsible,
-                WidgetType::CollapsibleGroup,
-                WidgetType::Popover,
-                WidgetType::Menu,
-                WidgetType::Layer,
-                WidgetType::Toast,
-                WidgetType::Row,
-                WidgetType::Column,
-                WidgetType::Stack,
-                WidgetType::Split,
-                WidgetType::PaneGrid,
-                WidgetType::Responsive,
-                WidgetType::Float,
-                WidgetType::Sensor,
-                WidgetType::Themer,
-                WidgetType::Grid,
-                WidgetType::Button,
-                WidgetType::Text,
-                WidgetType::TextEditor,
-                WidgetType::TextInput,
-                WidgetType::Checkbox,
-                WidgetType::Radio,
-                WidgetType::Slider,
-                WidgetType::VerticalSlider,
-                WidgetType::ProgressBar,
-                WidgetType::Toggler,
-                WidgetType::PickList,
-                WidgetType::DatePicker,
-                WidgetType::Space,
-                WidgetType::Rule,
-                WidgetType::Image,
-                WidgetType::Svg,
-                WidgetType::Tooltip,
-                WidgetType::ComboBox,
-                WidgetType::Markdown,
-                WidgetType::Pin,
-                WidgetType::Table,
-                WidgetType::DataTable,
-                WidgetType::QRCode,
-                WidgetType::Icon,
-            ]
-        } else {
-            vec![]
-        }
-    } else if parent.widget_type == WidgetType::Tooltip {
-        if parent.children.len() < 2 {
-            vec![
-                WidgetType::Container,
-                WidgetType::Scrollable,
-                WidgetType::Collapsible,
-                WidgetType::CollapsibleGroup,
-                WidgetType::Popover,
-                WidgetType::Menu,
-                WidgetType::Layer,
-                WidgetType::Toast,
-                WidgetType::Row,
-                WidgetType::Column,
-                WidgetType::Stack,
-                WidgetType::Split,
-                WidgetType::PaneGrid,
-                WidgetType::Responsive,
-                WidgetType::Float,
-                WidgetType::Sensor,
-                WidgetType::Themer,
-                WidgetType::Grid,
-                WidgetType::Button,
-                WidgetType::Text,
-                WidgetType::TextEditor,
-                WidgetType::TextInput,
-                WidgetType::Checkbox,
-                WidgetType::Radio,
-                WidgetType::Slider,
-                WidgetType::VerticalSlider,
-                WidgetType::ProgressBar,
-                WidgetType::Toggler,
-                WidgetType::PickList,
-                WidgetType::DatePicker,
-                WidgetType::Image,
-                WidgetType::Svg,
-                WidgetType::ComboBox,
-                WidgetType::Markdown,
-                WidgetType::MouseArea,
-                WidgetType::Pin,
-                WidgetType::Table,
-                WidgetType::DataTable,
-                WidgetType::QRCode,
-                WidgetType::Icon,
-            ]
-        } else {
-            vec![]
-        }
-    } else if parent.widget_type == WidgetType::CollapsibleGroup {
-        vec![WidgetType::Collapsible]
-    } else if matches!(
-        parent.widget_type,
-        WidgetType::Popover | WidgetType::Menu | WidgetType::Layer | WidgetType::Toast
-    ) {
-        if overlay_accepts_more_children(parent) {
-            vec![
-                WidgetType::Container,
-                WidgetType::Scrollable,
-                WidgetType::Collapsible,
-                WidgetType::CollapsibleGroup,
-                WidgetType::Popover,
-                WidgetType::Menu,
-                WidgetType::Layer,
-                WidgetType::Toast,
-                WidgetType::Row,
-                WidgetType::Column,
-                WidgetType::Stack,
-                WidgetType::Split,
-                WidgetType::PaneGrid,
-                WidgetType::Responsive,
-                WidgetType::Float,
-                WidgetType::Sensor,
-                WidgetType::Themer,
-                WidgetType::Grid,
-                WidgetType::Button,
-                WidgetType::Text,
-                WidgetType::TextEditor,
-                WidgetType::TextInput,
-                WidgetType::Checkbox,
-                WidgetType::Radio,
-                WidgetType::Slider,
-                WidgetType::VerticalSlider,
-                WidgetType::ProgressBar,
-                WidgetType::Toggler,
-                WidgetType::PickList,
-                WidgetType::DatePicker,
-                WidgetType::Space,
-                WidgetType::Rule,
-                WidgetType::Image,
-                WidgetType::Svg,
-                WidgetType::Tooltip,
-                WidgetType::ComboBox,
-                WidgetType::Markdown,
-                WidgetType::MouseArea,
-                WidgetType::Pin,
-                WidgetType::Table,
-                WidgetType::DataTable,
-                WidgetType::QRCode,
-                WidgetType::Icon,
-                WidgetType::ViewReference,
-            ]
-        } else {
-            vec![]
-        }
-    } else if parent.widget_type == WidgetType::Split {
-        if parent.children.len() < 2 {
-            vec![
-                WidgetType::Container,
-                WidgetType::Scrollable,
-                WidgetType::Collapsible,
-                WidgetType::CollapsibleGroup,
-                WidgetType::Popover,
-                WidgetType::Menu,
-                WidgetType::Layer,
-                WidgetType::Toast,
-                WidgetType::Row,
-                WidgetType::Column,
-                WidgetType::Stack,
-                WidgetType::Split,
-                WidgetType::PaneGrid,
-                WidgetType::Responsive,
-                WidgetType::Float,
-                WidgetType::Sensor,
-                WidgetType::Themer,
-                WidgetType::Grid,
-                WidgetType::Button,
-                WidgetType::Text,
-                WidgetType::TextEditor,
-                WidgetType::TextInput,
-                WidgetType::Checkbox,
-                WidgetType::Radio,
-                WidgetType::Slider,
-                WidgetType::VerticalSlider,
-                WidgetType::ProgressBar,
-                WidgetType::Toggler,
-                WidgetType::PickList,
-                WidgetType::DatePicker,
-                WidgetType::Space,
-                WidgetType::Rule,
-                WidgetType::Image,
-                WidgetType::Svg,
-                WidgetType::Tooltip,
-                WidgetType::ComboBox,
-                WidgetType::Markdown,
-                WidgetType::MouseArea,
-                WidgetType::Pin,
-                WidgetType::Table,
-                WidgetType::DataTable,
-                WidgetType::QRCode,
-                WidgetType::Icon,
-                WidgetType::ViewReference,
-            ]
-        } else {
-            vec![]
-        }
-    } else if parent.widget_type == WidgetType::Responsive {
-        if parent.children.len() < 2 {
-            vec![
-                WidgetType::Container,
-                WidgetType::Scrollable,
-                WidgetType::Collapsible,
-                WidgetType::CollapsibleGroup,
-                WidgetType::Popover,
-                WidgetType::Menu,
-                WidgetType::Layer,
-                WidgetType::Toast,
-                WidgetType::Row,
-                WidgetType::Column,
-                WidgetType::Stack,
-                WidgetType::Split,
-                WidgetType::PaneGrid,
-                WidgetType::Responsive,
-                WidgetType::Float,
-                WidgetType::Sensor,
-                WidgetType::Themer,
-                WidgetType::Grid,
-                WidgetType::Button,
-                WidgetType::Text,
-                WidgetType::TextEditor,
-                WidgetType::TextInput,
-                WidgetType::Checkbox,
-                WidgetType::Radio,
-                WidgetType::Slider,
-                WidgetType::VerticalSlider,
-                WidgetType::ProgressBar,
-                WidgetType::Toggler,
-                WidgetType::PickList,
-                WidgetType::DatePicker,
-                WidgetType::Space,
-                WidgetType::Rule,
-                WidgetType::Image,
-                WidgetType::Svg,
-                WidgetType::Tooltip,
-                WidgetType::ComboBox,
-                WidgetType::Markdown,
-                WidgetType::MouseArea,
-                WidgetType::Pin,
-                WidgetType::Table,
-                WidgetType::DataTable,
-                WidgetType::QRCode,
-                WidgetType::Icon,
-                WidgetType::ViewReference,
-            ]
-        } else {
-            vec![]
-        }
-    } else if parent.widget_type == WidgetType::Float || parent.widget_type == WidgetType::Sensor {
-        if parent.children.is_empty() {
-            vec![
-                WidgetType::Container,
-                WidgetType::Scrollable,
-                WidgetType::Collapsible,
-                WidgetType::CollapsibleGroup,
-                WidgetType::Popover,
-                WidgetType::Menu,
-                WidgetType::Layer,
-                WidgetType::Toast,
-                WidgetType::Row,
-                WidgetType::Column,
-                WidgetType::Stack,
-                WidgetType::Split,
-                WidgetType::PaneGrid,
-                WidgetType::Responsive,
-                WidgetType::Float,
-                WidgetType::Sensor,
-                WidgetType::Themer,
-                WidgetType::Grid,
-                WidgetType::Button,
-                WidgetType::Text,
-                WidgetType::TextEditor,
-                WidgetType::TextInput,
-                WidgetType::Checkbox,
-                WidgetType::Radio,
-                WidgetType::Slider,
-                WidgetType::VerticalSlider,
-                WidgetType::ProgressBar,
-                WidgetType::Toggler,
-                WidgetType::PickList,
-                WidgetType::DatePicker,
-                WidgetType::Space,
-                WidgetType::Rule,
-                WidgetType::Image,
-                WidgetType::Svg,
-                WidgetType::Tooltip,
-                WidgetType::ComboBox,
-                WidgetType::Markdown,
-                WidgetType::MouseArea,
-                WidgetType::Pin,
-                WidgetType::Table,
-                WidgetType::DataTable,
-                WidgetType::QRCode,
-                WidgetType::Icon,
-                WidgetType::ViewReference,
-            ]
-        } else {
-            vec![]
-        }
-    } else if parent.widget_type == WidgetType::Row
-        || parent.widget_type == WidgetType::Column
-        || parent.widget_type == WidgetType::Stack
-        || parent.widget_type == WidgetType::Themer
-        || parent.widget_type == WidgetType::Grid
-    {
-        vec![
-            WidgetType::Container,
-            WidgetType::Scrollable,
-            WidgetType::Collapsible,
-            WidgetType::CollapsibleGroup,
-            WidgetType::Popover,
-            WidgetType::Menu,
-            WidgetType::Layer,
-            WidgetType::Toast,
-            WidgetType::Row,
-            WidgetType::Column,
-            WidgetType::Stack,
-            WidgetType::Split,
-            WidgetType::PaneGrid,
-            WidgetType::Responsive,
-            WidgetType::Float,
-            WidgetType::Sensor,
-            WidgetType::Themer,
-            WidgetType::Grid,
-            WidgetType::Button,
-            WidgetType::Text,
-            WidgetType::TextEditor,
-            WidgetType::TextInput,
-            WidgetType::Checkbox,
-            WidgetType::Radio,
-            WidgetType::Slider,
-            WidgetType::VerticalSlider,
-            WidgetType::ProgressBar,
-            WidgetType::Toggler,
-            WidgetType::PickList,
-            WidgetType::DatePicker,
-            WidgetType::Space,
-            WidgetType::Rule,
-            WidgetType::Image,
-            WidgetType::Svg,
-            WidgetType::Tooltip,
-            WidgetType::ComboBox,
-            WidgetType::Markdown,
-            WidgetType::MouseArea,
-            WidgetType::Pin,
-            WidgetType::Table,
-            WidgetType::DataTable,
-            WidgetType::QRCode,
-            WidgetType::Icon,
-            WidgetType::ViewReference,
-        ]
-    } else {
-        vec![]
-    };
-
-    available_types
-}
-

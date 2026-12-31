@@ -246,6 +246,16 @@ grid
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
+hover
+  menu_item_enabled in a menu
+  menu_item_icon_enabled
+  menu_item_icon_family menu_item_icon_enabled: true
+  menu_item_icon_name menu_item_icon_enabled: true
+  menu_item_kind in a menu
+  pane_title in a pane grid
+  toast_timeout_secs in a toast
+  toast_variant in a toast
+  toast_without_icon in a toast
 icon
   height
   icon_family
@@ -274,6 +284,24 @@ image
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
+  width
+image_viewer
+  height
+  image_fit
+  image_path
+  menu_item_enabled in a menu
+  menu_item_icon_enabled
+  menu_item_icon_family menu_item_icon_enabled: true
+  menu_item_icon_name menu_item_icon_enabled: true
+  menu_item_kind in a menu
+  pane_title in a pane grid
+  toast_timeout_secs in a toast
+  toast_variant in a toast
+  toast_without_icon in a toast
+  viewer_max_scale
+  viewer_min_scale
+  viewer_padding
+  viewer_scale_step
   width
 layer
   custom_style_name without children
@@ -381,6 +409,17 @@ mouse_area
   toast_variant in a toast
   toast_without_icon in a toast
   widget_name on_scroll: true
+opaque
+  menu_item_enabled in a menu
+  menu_item_icon_enabled
+  menu_item_icon_family menu_item_icon_enabled: true
+  menu_item_icon_name menu_item_icon_enabled: true
+  menu_item_kind in a menu
+  opaque_capture_scroll
+  pane_title in a pane grid
+  toast_timeout_secs in a toast
+  toast_variant in a toast
+  toast_without_icon in a toast
 pane_grid
   custom_style_name
   height
@@ -539,6 +578,22 @@ responsive
   toast_variant in a toast
   toast_without_icon in a toast
   width
+rich_text
+  height
+  line_height
+  menu_item_enabled in a menu
+  menu_item_icon_enabled
+  menu_item_icon_family menu_item_icon_enabled: true
+  menu_item_icon_name menu_item_icon_enabled: true
+  menu_item_kind in a menu
+  pane_title in a pane grid
+  text_align_x
+  toast_timeout_secs in a toast
+  toast_variant in a toast
+  toast_without_icon in a toast
+  widget_name
+  width
+  wrap
 row
   align_items
   clip
@@ -674,6 +729,16 @@ stack
   toast_variant in a toast
   toast_without_icon in a toast
   width
+sticky
+  menu_item_enabled in a menu
+  menu_item_icon_enabled
+  menu_item_icon_family menu_item_icon_enabled: true
+  menu_item_icon_name menu_item_icon_enabled: true
+  menu_item_kind in a menu
+  pane_title in a pane grid
+  toast_timeout_secs in a toast
+  toast_variant in a toast
+  toast_without_icon in a toast
 svg
   height
   menu_item_enabled in a menu
@@ -711,7 +776,9 @@ table
 text
   font
   height
+  italic in a rich text
   line_height
+  link in a rich text
   menu_item_enabled in a menu
   menu_item_icon_enabled
   menu_item_icon_family menu_item_icon_enabled: true
@@ -719,6 +786,7 @@ text
   menu_item_kind in a menu
   pane_title in a pane grid
   shaping
+  strikethrough in a rich text
   text_align_x
   text_align_y
   text_color
@@ -727,6 +795,7 @@ text
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
+  underline in a rich text
   width
   wrap
 text_editor

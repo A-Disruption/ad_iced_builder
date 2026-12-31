@@ -47,6 +47,9 @@ pub fn generate_widget_code(
         | WidgetType::Checkbox
         | WidgetType::Rule
         | WidgetType::Space
+        | WidgetType::Hover
+        | WidgetType::Sticky
+        | WidgetType::Opaque
         | WidgetType::ViewReference => false,
         // The icon beside one is colored from iced's theme.
         WidgetType::TextInput => widget.properties.text_input_icon_enabled,
@@ -224,6 +227,17 @@ fn generate_bare_widget_code(
             view_refs,
         ),
         WidgetType::Image => generate_image(b, widget),
+        WidgetType::ImageViewer => generate_image_viewer(b, widget),
+        WidgetType::RichText => generate_rich_text(b, widget, names, use_self),
+        WidgetType::Hover | WidgetType::Sticky | WidgetType::Opaque => generate_plain_wrapper(
+            b,
+            widget,
+            names,
+            custom_styles,
+            use_self,
+            type_system,
+            view_refs,
+        ),
         WidgetType::Markdown => generate_markdown(b, widget, names, use_self),
         WidgetType::MouseArea => generate_mousearea(
             b,
@@ -894,6 +908,191 @@ fn generate_image(b: &mut CodeBuilder, widget: &Widget) {
     if !matches!(props.height, Length::Shrink) {
         b.add_height(props.height);
     }
+}
+
+fn generate_image_viewer(b: &mut CodeBuilder, widget: &Widget) {
+    let props = &widget.properties;
+    let path = match props.image_path.is_empty() {
+        true => "path/to/image.png",
+        false => &props.image_path,
+    };
+
+    b.indent();
+    b.push(&format!("image::viewer(image::Handle::from_path(r\"{path}\"))"));
+    b.increase_indent();
+    if !matches!(props.image_fit, ContentFitChoice::Contain) {
+        b.add_content_fit(&props.image_fit);
+    }
+    for (method, value, default) in [
+        ("min_scale", props.viewer_min_scale, 0.25),
+        ("max_scale", props.viewer_max_scale, 10.0),
+        ("scale_step", props.viewer_scale_step, 0.1),
+        ("padding", props.viewer_padding, 0.0),
+    ] {
+        if value != default {
+            b.dot_method(method, &format!("{value:?}"));
+        }
+    }
+    if !matches!(props.width, Length::Shrink) {
+        b.add_width(props.width);
+    }
+    if !matches!(props.height, Length::Shrink) {
+        b.add_height(props.height);
+    }
+    b.decrease_indent();
+}
+
+/// Widgets that go around others and have next to nothing to set.
+fn generate_plain_wrapper(
+    b: &mut CodeBuilder,
+    widget: &Widget,
+    names: &HashMap<WidgetId, String>,
+    custom_styles: &CustomThemes,
+    use_self: bool,
+    type_system: &TypeSystem,
+    view_refs: &[ViewRefInfo],
+) {
+    let (name, placeholders): (_, &[&str]) = match widget.widget_type {
+        WidgetType::Hover => ("hover", &HOVER_PLACEHOLDERS),
+        WidgetType::Sticky => ("sticky", &["Sticky content"]),
+        _ => ("opaque", &["Opaque content"]),
+    };
+
+    b.indent();
+    b.push(&format!("{name}("));
+    b.newline();
+    b.increase_indent();
+    for (at, placeholder) in placeholders.iter().enumerate() {
+        match widget.children.get(at) {
+            Some(child) => {
+                generate_widget_code(b, child, names, use_self, custom_styles, type_system, view_refs)
+            }
+            None => {
+                b.indent();
+                b.push(&format!("text(\"{placeholder}\")"));
+            }
+        }
+        b.push(",");
+        b.newline();
+    }
+    b.decrease_indent();
+    b.indent();
+    b.push(")");
+    if widget.widget_type == WidgetType::Opaque && widget.properties.opaque_capture_scroll {
+        b.push(".capture_scroll(true)");
+    }
+}
+
+/// What is shown while a hover widget lacks one of its two children.
+pub const HOVER_PLACEHOLDERS: [&str; 2] = ["Hover over this", "Shown on hover"];
+
+/// Its children are the pieces, each a text.
+fn generate_rich_text(
+    b: &mut CodeBuilder,
+    widget: &Widget,
+    names: &HashMap<WidgetId, String>,
+    use_self: bool,
+) {
+    let props = &widget.properties;
+
+    b.indent();
+    b.push("rich_text([");
+    b.newline();
+    b.increase_indent();
+    if widget.children.is_empty() {
+        b.line("span(\"Rich text\"),");
+    }
+    for piece in &widget.children {
+        generate_span(b, piece);
+        b.push(",");
+        b.newline();
+    }
+    b.decrease_indent();
+    b.indent();
+    b.push("])");
+    b.increase_indent();
+
+    let has_links = widget.children.iter().any(|piece| !piece.properties.link.is_empty());
+    match names.get(&widget.id) {
+        Some(name) if has_links && use_self => {
+            b.dot_method("on_link_click", &format!("Message::{}LinkClicked", to_pascal_case(name)));
+        }
+        _ => b.dot_method("on_link_click", "iced::never"),
+    }
+    if props.line_height != LineHeight::default() {
+        b.add_lineheight(&props.line_height);
+    }
+    if props.wrap != iced::widget::text::Wrapping::default() {
+        b.dot_method("wrapping", wrapping_code(props.wrap));
+    }
+    if props.text_align_x != iced::widget::text::Alignment::default() {
+        b.dot_method(
+            "align_x",
+            &format!("iced::widget::text::Alignment::{:?}", props.text_align_x),
+        );
+    }
+    if !matches!(props.width, Length::Shrink) {
+        b.add_width(props.width);
+    }
+    if !matches!(props.height, Length::Shrink) {
+        b.add_height(props.height);
+    }
+    b.decrease_indent();
+}
+
+fn generate_span(b: &mut CodeBuilder, piece: &Widget) {
+    let props = &piece.properties;
+    let look = b.looks.look(piece);
+
+    b.indent();
+    b.push(&format!("span({})", text_argument(b, &props.text_content)));
+    b.increase_indent();
+    if look.text_size != 16.0 {
+        b.add_size(look.text_size);
+    }
+    if look.weight != Weight::Normal || props.italic || props.font != FontType::Default {
+        let family = match props.font {
+            FontType::Monospace => "MONOSPACE",
+            FontType::Default => "DEFAULT",
+        };
+        let mut set = String::new();
+        if look.weight != Weight::Normal {
+            set += &format!("weight: iced::font::Weight::{:?}, ", look.weight);
+        }
+        if props.italic {
+            set += "style: iced::font::Style::Italic, ";
+        }
+        b.dot_method("font", &match set.is_empty() {
+            true => format!("iced::Font::{family}"),
+            false => format!("iced::Font {{ {set}..iced::Font::{family} }}"),
+        });
+    }
+
+    let style = match b.looks.moon() {
+        Some(_) => moonveil::class_code(piece.widget_type, look.style.as_deref()).map(|class| {
+            format!("moonveil::widget::text::appearance(&crate::moonveil_theme::theme(), {class})")
+        }),
+        None => look
+            .style
+            .as_deref()
+            .and_then(resolve_text_style_fn)
+            .map(|style| format!("iced::widget::{style}(&{})", b.theme_code)),
+    };
+    if look.text_color.a > 0.0 {
+        let color = super::helpers::format_color_with_source(look.text_color, &None);
+        b.dot_method("color", &format!("iced::{color}"));
+    } else if let Some(style) = style {
+        b.dot_method("color_maybe", &format!("{style}.color"));
+    }
+    for (method, on) in [("underline", props.underline), ("strikethrough", props.strikethrough)] {
+        if on {
+            b.dot_method(method, "true");
+        }
+    }
+    if !props.link.is_empty() {
+        b.dot_method("link", &format!("\"{}\".to_string()", escape_string_literal(&props.link)));
+    }
+    b.decrease_indent();
 }
 
 fn generate_svg(b: &mut CodeBuilder, widget: &Widget) {

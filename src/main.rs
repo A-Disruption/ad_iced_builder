@@ -761,6 +761,7 @@ impl AdUiBuilder {
                             msg,
                             widget_tree::Message::TreeMove(_)
                                 | widget_tree::Message::DeleteWidget(_)
+                                | widget_tree::Message::AddPiece(_)
                                 | widget_tree::Message::PropertyChanged(_, _)
                                 | widget_tree::Message::SwapKind(_)
                         );
@@ -902,6 +903,7 @@ impl AdUiBuilder {
                                 | add_views::Message::TreeMessage(
                                     widget_tree::Message::TreeMove(_)
                                         | widget_tree::Message::DeleteWidget(_)
+                                        | widget_tree::Message::AddPiece(_)
                                         | widget_tree::Message::PropertyChanged(_, _)
                                         | widget_tree::Message::SwapKind(_)
                                 )
@@ -3545,8 +3547,13 @@ mod tests {
         let folder = code_gen_version_two::build_dir().join("pictures");
         let _ = std::fs::remove_file(folder.join(format!("{name}-wgpu.png")));
 
-        iced_test::Simulator::with_size(settings, size, element)
-            .snapshot(theme)
+        let mut ui = iced_test::Simulator::with_size(settings, size, element);
+        // Images are read from the first time they are drawn on.
+        if name == "mixed" {
+            ui.snapshot(theme).expect("drawn");
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        ui.snapshot(theme)
             .expect("drawn")
             .matches_image(folder.join(name))
             .expect("saved");
@@ -4972,6 +4979,95 @@ flows:
         (app, grid)
     }
 
+    /// A page with the widgets that go around others or show more than one look.
+    fn mixed_app(picture: &std::path::Path) -> (AdUiBuilder, WidgetId) {
+        let (mut app, _) = AdUiBuilder::new();
+        let tree = &mut app.views.get_mut(&app.selected_view_id).unwrap().hierarchy;
+        let mut add = |parent, kind, change: &dyn Fn(&mut data_structures::properties::properties::Properties)| {
+            let id = tree.add_child(parent, kind).unwrap();
+            change(&mut tree.get_widget_by_id_mut(id).unwrap().properties);
+            id
+        };
+        let column = add(WidgetId(0), WidgetType::Column, &|props| {
+            props.spacing = 16.0;
+            props.width = iced::Length::Fill;
+        });
+        let text = add(column, WidgetType::RichText, &|_| {});
+        for at in 0..5 {
+            add(text, WidgetType::Text, &|props| {
+                props.text_content = ["Read the ", "guide", " first, it is ", "short", "."][at].to_string();
+                props.italic = at == 3;
+                props.underline = at == 1;
+                props.strikethrough = at == 2;
+                if at == 1 {
+                    props.link = "guide".to_string();
+                    props.text_color = iced::Color::from_rgb(0.4, 0.6, 1.0);
+                }
+            });
+        }
+        let list = add(column, WidgetType::Scrollable, &|props| {
+            props.width = iced::Length::Fill;
+            props.height = iced::Length::Fixed(120.0);
+        });
+        let rows = add(list, WidgetType::Column, &|_| {});
+        let head = add(rows, WidgetType::Sticky, &|_| {});
+        add(head, WidgetType::Button, &|props| props.text_content = "Head of the list".to_string());
+        for at in 1..12 {
+            add(rows, WidgetType::Text, &|props| props.text_content = format!("Row {at}"));
+        }
+        let hover = add(column, WidgetType::Hover, &|_| {});
+        add(hover, WidgetType::Text, &|props| props.text_content = "Hover me".to_string());
+        add(hover, WidgetType::Button, &|props| props.text_content = "Hidden button".to_string());
+        let stack = add(column, WidgetType::Stack, &|_| {});
+        add(stack, WidgetType::Button, &|props| props.text_content = "Under the cover".to_string());
+        let cover = add(stack, WidgetType::Opaque, &|_| {});
+        add(cover, WidgetType::Text, &|props| props.text_content = "Cover text".to_string());
+        add(column, WidgetType::ImageViewer, &|props| {
+            props.image_path = picture.display().to_string();
+        });
+        tree.set_selected_ids([text].into_iter().collect());
+        app.regenerate_code();
+        (app, text)
+    }
+
+    #[test]
+    fn what_goes_around_others_works() {
+        use iced_test::simulator;
+
+        let (app, text) = mixed_app(std::path::Path::new(""));
+        let page = app.selected_view_id;
+        let reported = |target: &str| -> Vec<(WidgetId, &'static str)> {
+            let window = app.project_window(page);
+            let mut ui = simulator(window);
+            let _ = ui.click(target);
+            ui.into_messages()
+                .filter_map(|message| match message {
+                    Message::ViewMessages(ViewMessage::Preview(preview::Message::Event(event))) => {
+                        Some((event.widget, event.name))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(reported("Cover text"), [], "a press went through the opaque widget");
+        let hidden = reported("Hidden button");
+        assert!(matches!(&hidden[..], [(_, "on_press")]), "{hidden:?}");
+
+        let code = &app.views[&page].hierarchy.get_widget_by_id(text).unwrap().children;
+        assert_eq!(code.len(), 5);
+    }
+
+    #[test]
+    fn only_what_fits_is_offered() {
+        let (app, text) = mixed_app(std::path::Path::new(""));
+        let tree = &app.views[&app.selected_view_id].hierarchy;
+        assert_eq!(add_widgets::get_available_types(tree, &text), [WidgetType::Text]);
+        // The list of the picker has every kind there is.
+        for (word, kind) in project_file::widgets::KINDS.iter() {
+            assert!(add_widgets::KINDS.contains(kind), "{word} cannot be added");
+        }
+    }
+
     #[test]
     fn panes_can_be_moved_in_the_preview() {
         use iced::widget::pane_grid::{DragEvent, Edge, ResizeEvent, Target};
@@ -5075,6 +5171,12 @@ flows:
         let (mut shell, _) = AdUiBuilder::new();
         add_template(&mut shell, "App shell");
         shoot("template_shell", [1400.0, 900.0], shell.main_panes(), &shell);
+
+        // One of the pictures drawn above.
+        let sample = code_gen_version_two::build_dir().join("pictures/template_shell-wgpu.png");
+        let (mixed, _) = mixed_app(&sample);
+        shoot("mixed_editor", [1400.0, 900.0], mixed.main_panes(), &mixed);
+        shoot_project("mixed", [900.0, 700.0], mixed.project_window(mixed.selected_view_id), &mixed);
 
         let (panes, _) = panes_app();
         shoot("panes_editor", [1400.0, 900.0], panes.main_panes(), &panes);
@@ -5230,7 +5332,8 @@ flows:
             Radio, Slider, VerticalSlider, ProgressBar, Toggler, PickList, Space, Rule, Image, Svg,
             Tooltip, ComboBox, Markdown, MouseArea, QRCode, Stack, Collapsible, CollapsibleGroup,
             Popover, Menu, Layer, Toast, DatePicker, Split, PaneGrid, Float, Responsive, Sensor, Themer,
-            Grid, Pin, Table, DataTable, ViewReference, Icon,
+            Grid, Pin, Table, DataTable, ViewReference, Icon, RichText, ImageViewer, Hover, Sticky,
+            Opaque,
         ];
         let app = orders_app();
         let trees = kinds.map(data_structures::widget_hierarchy::WidgetHierarchy::new);

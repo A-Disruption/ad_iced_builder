@@ -216,6 +216,11 @@ fn meaning(kind: WidgetType) -> &'static str {
         W::Grid => "its children in a grid",
         W::Responsive => "its first child in a wide window, the second in a narrow one",
         W::Float => "its child, moved or scaled",
+        W::Hover => "its first child, with the second over it while the mouse is there",
+        W::Sticky => "its child, which stays in sight when what it is in scrolls",
+        W::Opaque => "its child, which lets no press through to what is below, as in a stack",
+        W::RichText => "one text of several pieces, which are its children and can each have a look of their own; mind the spaces, as in `text: \"Read \"`. A press on a piece with a `link` is `name.on_link`, and brings =event.link (String)",
+        W::ImageViewer => "a picture from a file, to zoom and to move around in",
         W::Pin => "its child at a certain point",
         W::Sensor => "reports when its child comes into sight",
         W::Themer => "its child in another theme",
@@ -260,7 +265,7 @@ pub fn widget(kind: WidgetType) -> String {
             continue;
         }
         // What an entry of a menu or a notification has is the same for all.
-        let is_of_the_parent = ["in a menu", "in a toast", "in a pane grid"].contains(&when.as_str());
+        let is_of_the_parent = ["in a menu", "in a toast", "in a pane grid", "in a rich text"].contains(&when.as_str());
         if is_of_the_parent || key.starts_with("menu_item_icon") {
             continue;
         }
@@ -286,8 +291,13 @@ pub fn widget(kind: WidgetType) -> String {
         for (word, (key, _)) in used::of("text").iter().filter(|(word, _)| word.starts_with(mine)) {
             writeln!(out, "  {word}: {}  # {}", value(&settings.start[key]), takes(kind, key)).unwrap();
         }
+    } else if kind == WidgetType::RichText {
+        writeln!(out, "\nWhat is in it also takes:").unwrap();
+        for (word, (key, _)) in used::of("text").iter().filter(|(_, (_, when))| when == "in a rich text") {
+            writeln!(out, "  {word}: {}  # {}", value(&settings.start[key]), takes(kind, key)).unwrap();
+        }
     } else {
-        writeln!(out, "\nIn a menu, toast or pane grid it takes more: see `describe menu`, `describe toast` and `describe pane_grid`.").unwrap();
+        writeln!(out, "\nIn a menu, toast, pane grid or rich text it takes more: see `describe menu toast pane_grid rich_text`.").unwrap();
     }
 
     let mut governed: Vec<Prop> = Vec::new();

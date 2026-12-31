@@ -27,6 +27,8 @@ pub enum Message {
     // Widget Operations
     SelectWidgets(HashSet<usize>),
     DeleteWidget(WidgetId),
+    /// Adds a piece to a rich text.
+    AddPiece(WidgetId),
     PropertyChanged(WidgetId, PropertyChange),
     SwapKind(WidgetId),
 
@@ -139,6 +141,9 @@ pub fn update(
             hierarchy.set_selected_ids(widget_ids);
         }
 
+        Message::AddPiece(id) => {
+            let _ = hierarchy.add_child(id, WidgetType::Text);
+        }
         Message::DeleteWidget(id) => {
             let _ = hierarchy.delete_widget(id);
         }
@@ -433,6 +438,10 @@ fn build_tree_item<'a>(
             | WidgetType::Responsive
             | WidgetType::Tooltip
             | WidgetType::Float
+            | WidgetType::Hover
+            | WidgetType::Sticky
+            | WidgetType::Opaque
+            | WidgetType::RichText
             | WidgetType::Sensor
             | WidgetType::MouseArea
             | WidgetType::Pin
@@ -689,6 +698,15 @@ pub fn controls_for_widget<'a>(
             views,
             view_id,
         ),
+        WidgetType::RichText => rich_text_controls(&hierarchy, widget_id),
+        WidgetType::ImageViewer => image_viewer_controls(&hierarchy, widget_id),
+        WidgetType::Hover => wrapper_note(
+            "Shows its second child over the first, only while the mouse is there. The first child gives it its size.",
+        ),
+        WidgetType::Sticky => wrapper_note(
+            "Keeps its child in sight when the scrollable around it moves, as for the head of a list.",
+        ),
+        WidgetType::Opaque => opaque_controls(&hierarchy, widget_id),
         WidgetType::Image => image_controls(
             &hierarchy,
             widget_id,

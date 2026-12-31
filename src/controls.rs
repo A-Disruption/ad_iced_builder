@@ -692,6 +692,10 @@ pub fn text_controls<'a>(
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
     let own = |prop| shows_own_control(h.looks(), widget, prop);
+    let around = h.find_parent_id(widget_id).and_then(|id| h.get_widget_by_id(id));
+    if around.is_some_and(|around| around.widget_type == WidgetType::RichText) {
+        return piece_controls(widget, own(Prop::TextSize), own(Prop::Style));
+    }
 
     let content = column![
         section(
@@ -2076,6 +2080,203 @@ pub fn progress_controls<'a>(
     .boxed();
 
     content
+}
+
+/// A text that is one piece of a rich text.
+fn piece_controls<'a>(widget: &'a Widget, sized: bool, colored: bool) -> Element<'a, Message> {
+    let id = widget.id;
+    let props = &widget.properties;
+    let change = move |change| Message::PropertyChanged(id, change);
+
+    let mut fields = vec![text_field("Content", "Total: {self.total}", &props.text_content, move |v| {
+        change(PropertyChange::TextContent(v))
+    })];
+    if sized {
+        fields.push(slider_field("Font size", 8.0..=72.0, props.text_size, move |v| {
+            change(PropertyChange::TextSize(v))
+        }));
+    }
+    fields.push(pick_field(
+        "Font",
+        props.font,
+        vec![FontType::Default, FontType::Monospace],
+        move |v| change(PropertyChange::Font(v)),
+    ));
+    if colored {
+        fields.push(field(
+            "Color",
+            color_hex_input(&props.draft_text_color, move |c| change(PropertyChange::DraftTextColor(c))),
+        ));
+    }
+    fields.extend([
+        toggle_field("Italic", props.italic, move |on| change(PropertyChange::Italic(on))),
+        toggle_field("Underline", props.underline, move |on| change(PropertyChange::Underline(on))),
+        toggle_field("Strikethrough", props.strikethrough, move |on| {
+            change(PropertyChange::Strikethrough(on))
+        }),
+        text_field("Link", "None", &props.link, move |link| change(PropertyChange::Link(link))),
+    ]);
+
+    section(
+        "Piece of a rich text",
+        column![field_grid(fields), note("A press on a link starts the flow for on_link of the rich text.")]
+            .spacing(LABEL_SPACING),
+    )
+}
+
+pub fn rich_text_controls<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId) -> Element<'a, Message> {
+    let widget = h.get_widget_by_id(widget_id).expect("widget exists");
+    let props = &widget.properties;
+
+    let pieces = widget.children.iter().enumerate().map(|(at, piece)| {
+        let id = piece.id;
+        let mark = |name: &str, on: bool, change: fn(bool) -> PropertyChange| {
+            button(icon::by_name("lucide", name).size(ui::BODY))
+                .style(if on { button::primary } else { button::text })
+                .padding(6)
+                .on_press(Message::PropertyChanged(id, change(!on)))
+        };
+        let own = &piece.properties;
+        row![
+            text_input(format!("Piece {}", at + 1), &own.text_content)
+                .on_input(move |typed| {
+                    Message::PropertyChanged(id, PropertyChange::TextContent(typed))
+                })
+                .width(Length::Fill),
+            mark("italic", own.italic, PropertyChange::Italic),
+            mark("underline", own.underline, PropertyChange::Underline),
+            button(icon::x().size(ui::BODY))
+                .style(button::text)
+                .padding(6)
+                .on_press(Message::DeleteWidget(id)),
+        ]
+        .spacing(LABEL_SPACING)
+        .align_y(Alignment::Center)
+        .boxed()
+    });
+
+    column![
+        section(
+            "Pieces",
+            column(pieces)
+                .push(
+                    button(text("Add a piece"))
+                        .style(button::secondary)
+                        .on_press(Message::AddPiece(widget_id))
+                        .boxed(),
+                )
+                .push(note("Select a piece in the tree for its size, color, weight and link.").boxed())
+                .spacing(FIELD_SPACING),
+        ),
+        section(
+            "Text",
+            field_grid(vec![
+                pick_field(
+                    "Wrapping",
+                    TextWrapping::from(props.wrap),
+                    vec![
+                        TextWrapping::None,
+                        TextWrapping::Word,
+                        TextWrapping::Glyph,
+                        TextWrapping::WordOrGlyph,
+                    ],
+                    move |w| Message::PropertyChanged(widget_id, PropertyChange::TextWrap(w)),
+                ),
+                pick_field(
+                    "Align X",
+                    AlignText::from(props.text_align_x),
+                    vec![
+                        AlignText::Default,
+                        AlignText::Left,
+                        AlignText::Center,
+                        AlignText::Right,
+                        AlignText::Justified,
+                    ],
+                    move |a| Message::PropertyChanged(widget_id, PropertyChange::TextAlignX(a)),
+                ),
+            ]),
+        ),
+        size_controls_scrollable_aware(
+            props.width,
+            move |l| Message::PropertyChanged(widget_id, PropertyChange::Width(l)),
+            props.height,
+            move |l| Message::PropertyChanged(widget_id, PropertyChange::Height(l)),
+            h,
+            widget_id,
+        ),
+    ]
+    .spacing(MAIN_SPACING)
+    .boxed()
+}
+
+pub fn image_viewer_controls<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId) -> Element<'a, Message> {
+    let props = &h.get_widget_by_id(widget_id).expect("widget exists").properties;
+    let change = move |change| Message::PropertyChanged(widget_id, change);
+    let percent = |scale: f32| (scale * 100.0).round();
+
+    column![
+        section(
+            "Image",
+            field_grid(vec![
+                text_field("Path", "assets/pic.png", &props.image_path, move |s| {
+                    change(PropertyChange::ImagePath(s))
+                }),
+                pick_field("Fit", props.image_fit, ContentFitChoice::ALL, move |v| {
+                    change(PropertyChange::ImageFit(v))
+                }),
+            ]),
+        ),
+        section(
+            "Zoom",
+            column![
+                field_grid(vec![
+                    slider_field("Smallest, %", 5.0..=100.0, percent(props.viewer_min_scale), move |v| {
+                        change(PropertyChange::ViewerMinScale(v / 100.0))
+                    }),
+                    slider_field("Largest, %", 100.0..=2000.0, percent(props.viewer_max_scale), move |v| {
+                        change(PropertyChange::ViewerMaxScale(v / 100.0))
+                    }),
+                    slider_field("Step, %", 1.0..=100.0, percent(props.viewer_scale_step), move |v| {
+                        change(PropertyChange::ViewerScaleStep(v / 100.0))
+                    }),
+                    slider_field("Padding", 0.0..=100.0, props.viewer_padding, move |v| {
+                        change(PropertyChange::ViewerPadding(v))
+                    }),
+                ]),
+                note("The mouse wheel zooms, and dragging moves the picture."),
+            ]
+            .spacing(LABEL_SPACING),
+        ),
+        size_controls_scrollable_aware(
+            props.width,
+            move |l| change(PropertyChange::Width(l)),
+            props.height,
+            move |l| change(PropertyChange::Height(l)),
+            h,
+            widget_id,
+        ),
+    ]
+    .spacing(MAIN_SPACING)
+    .boxed()
+}
+
+pub fn opaque_controls<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId) -> Element<'a, Message> {
+    let props = &h.get_widget_by_id(widget_id).expect("widget exists").properties;
+    section(
+        "Opaque",
+        column![
+            field_grid(vec![toggle_field("Stops scrolling", props.opaque_capture_scroll, move |on| {
+                Message::PropertyChanged(widget_id, PropertyChange::OpaqueCaptureScroll(on))
+            })]),
+            note("Presses on its child do not reach what is below it, as in a stack."),
+        ]
+        .spacing(LABEL_SPACING),
+    )
+}
+
+/// For a widget with nothing to set.
+pub fn wrapper_note<'a>(words: &'a str) -> Element<'a, Message> {
+    note(words).boxed()
 }
 
 pub fn image_controls<'a>(

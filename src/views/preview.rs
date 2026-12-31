@@ -3,7 +3,7 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{
     Pin, button, checkbox, column, combo_box, container, float, grid, image, markdown, mouse_area,
     pick_list, progress_bar, radio, responsive, row, rule, scrollable, sensor, slider, space,
-    pane_grid, stack, svg, table, text, text_editor, text_input, themer, toggler, tooltip, vertical_slider,
+    hover, opaque, pane_grid, rich_text, span, stack, sticky, svg, table, text, text_editor, text_input, themer, toggler, tooltip, vertical_slider,
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Task, Theme, font};
 use iced_split::{horizontal_split, vertical_split};
@@ -879,6 +879,33 @@ fn build_widget_preview<'a>(
             current_view_id,
             type_system,
         ),
+        WidgetType::ImageViewer => build_image_viewer_preview(widget),
+        WidgetType::RichText => build_rich_text_preview(hierarchy, widget, theme, current_view_id),
+        WidgetType::Hover | WidgetType::Sticky | WidgetType::Opaque => {
+            let child = |at: usize, placeholder: &'static str| match widget.children.get(at) {
+                Some(child) => build_widget_preview(
+                    hierarchy,
+                    child,
+                    theme,
+                    custom_themes,
+                    highlight_selected,
+                    all_views,
+                    current_view_id,
+                    type_system,
+                ),
+                None => text(placeholder).boxed(),
+            };
+            match widget.widget_type {
+                WidgetType::Hover => {
+                    let [base, top] = crate::code_gen_version_two::widgets::HOVER_PLACEHOLDERS;
+                    hover(child(0, base), child(1, top)).boxed()
+                }
+                WidgetType::Sticky => sticky(child(0, "Sticky content")).boxed(),
+                _ => opaque(child(0, "Opaque content"))
+                    .capture_scroll(widget.properties.opaque_capture_scroll)
+                    .boxed(),
+            }
+        }
         WidgetType::Image => build_image_preview(
             hierarchy,
             widget,
@@ -2039,6 +2066,85 @@ fn build_rule_preview<'a>(
     }
 
     r.boxed()
+}
+
+fn build_image_viewer_preview(widget: &Widget) -> Element<'_, Message> {
+    let props = &widget.properties;
+    if props.image_path.trim().is_empty() {
+        return container(text("Image viewer (no path)"))
+            .center(Length::Fill)
+            .width(props.width)
+            .height(props.height)
+            .style(container::bordered_box)
+            .boxed();
+    }
+    image::viewer(image::Handle::from_path(&props.image_path))
+        .content_fit(props.image_fit.into())
+        .min_scale(props.viewer_min_scale)
+        .max_scale(props.viewer_max_scale)
+        .scale_step(props.viewer_scale_step)
+        .padding(props.viewer_padding)
+        .width(props.width)
+        .height(props.height)
+        .boxed()
+}
+
+fn build_rich_text_preview<'a>(
+    hierarchy: &'a WidgetHierarchy,
+    widget: &'a Widget,
+    theme: &'a Theme,
+    current_view_id: Option<Uuid>,
+) -> Element<'a, Message> {
+    let props = &widget.properties;
+    let moon = hierarchy.looks().moon();
+    let mut pieces: Vec<text::Span<'a, String>> = widget
+        .children
+        .iter()
+        .map(|piece| {
+            let props = &piece.properties;
+            let look = hierarchy.look(piece);
+            let color = match (moon, look.style.as_deref()) {
+                _ if look.text_color.a > 0.0 => Some(look.text_color),
+                (_, None) => None,
+                (Some(moon), style) => moonveil::text_style(moon, style).color,
+                (None, Some("Primary")) => text::primary(theme).color,
+                (None, Some("Secondary")) => text::secondary(theme).color,
+                (None, Some("Success")) => text::success(theme).color,
+                (None, Some("Warning")) => text::warning(theme).color,
+                (None, Some("Danger")) => text::danger(theme).color,
+                _ => None,
+            };
+            span(&props.text_content)
+                .size(look.text_size)
+                .font(Font {
+                    weight: look.weight.into(),
+                    style: match props.italic {
+                        true => font::Style::Italic,
+                        false => font::Style::Normal,
+                    },
+                    ..match props.font {
+                        FontType::Default => Font::default(),
+                        FontType::Monospace => Font::MONOSPACE,
+                    }
+                })
+                .color_maybe(color)
+                .underline(props.underline)
+                .strikethrough(props.strikethrough)
+                .link_maybe((!props.link.is_empty()).then(|| props.link.clone()))
+        })
+        .collect();
+    if pieces.is_empty() {
+        pieces.push(span("Rich text"));
+    }
+
+    rich_text(pieces)
+        .on_link_click(move |link| event(widget.id, current_view_id, "on_link", [Arg::Text(link)]))
+        .line_height(props.line_height)
+        .wrapping(props.wrap)
+        .align_x(props.text_align_x)
+        .width(props.width)
+        .height(props.height)
+        .boxed()
 }
 
 fn build_image_preview<'a>(

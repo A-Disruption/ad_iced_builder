@@ -472,6 +472,31 @@ pub struct Properties {
     #[serde(skip)]
     pub panes: Option<crate::panes::Panes>,
 
+    // Rich text properties, on each piece of one
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub underline: bool,
+    #[serde(default)]
+    pub strikethrough: bool,
+    /// What a press on it reports. Nothing if it is empty.
+    #[serde(default)]
+    pub link: String,
+
+    // Image viewer properties
+    #[serde(default = "default_viewer_min_scale")]
+    pub viewer_min_scale: f32,
+    #[serde(default = "default_viewer_max_scale")]
+    pub viewer_max_scale: f32,
+    #[serde(default = "default_viewer_scale_step")]
+    pub viewer_scale_step: f32,
+    #[serde(default)]
+    pub viewer_padding: f32,
+
+    // Opaque properties
+    #[serde(default)]
+    pub opaque_capture_scroll: bool,
+
     // Float properties
     #[serde(default = "default_float_scale")]
     pub float_scale: f32,
@@ -772,6 +797,18 @@ fn default_split_at() -> f32 {
     0.5
 }
 
+fn default_viewer_min_scale() -> f32 {
+    0.25
+}
+
+fn default_viewer_max_scale() -> f32 {
+    10.0
+}
+
+fn default_viewer_scale_step() -> f32 {
+    0.1
+}
+
 /// iced's own.
 fn default_pane_min_size() -> f32 {
     50.0
@@ -1055,6 +1092,15 @@ impl Default for Properties {
             pane_draggable: true,
             pane_min_size: default_pane_min_size(),
             pane_title: String::new(),
+            italic: false,
+            underline: false,
+            strikethrough: false,
+            link: String::new(),
+            viewer_min_scale: default_viewer_min_scale(),
+            viewer_max_scale: default_viewer_max_scale(),
+            viewer_scale_step: default_viewer_scale_step(),
+            viewer_padding: 0.0,
+            opaque_capture_scroll: false,
             panes: None,
 
             // Float defaults
@@ -1604,6 +1650,14 @@ impl Properties {
                 props.split_at = default_split_at();
                 props.split_strategy = SplitStrategy::default();
                 props.split_handle_width = default_split_handle_width();
+            }
+            WidgetType::RichText | WidgetType::Hover | WidgetType::Sticky | WidgetType::Opaque => {
+                props.width = Length::Shrink;
+                props.height = Length::Shrink;
+            }
+            WidgetType::ImageViewer => {
+                props.width = Length::Fill;
+                props.height = Length::Fixed(300.0);
             }
             WidgetType::PaneGrid => {
                 props.width = Length::Fill;

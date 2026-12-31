@@ -537,7 +537,7 @@ pub fn finish() {{
         widget_features: &mut BTreeSet<&'static str>,
     ) {
         match widget.widget_type {
-            WidgetType::Image => *needs_image = true,
+            WidgetType::Image | WidgetType::ImageViewer => *needs_image = true,
             WidgetType::Svg => *needs_svg = true,
             WidgetType::Markdown => *needs_markdown = true,
             WidgetType::QRCode => *needs_qr_code = true,

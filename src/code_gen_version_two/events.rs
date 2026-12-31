@@ -332,6 +332,25 @@ impl ImportTracker {
                     self.used_widgets.insert("text");
                 }
             }
+            WidgetType::Hover => {
+                self.used_widgets.insert("hover");
+                if widget.children.len() < 2 {
+                    self.used_widgets.insert("text");
+                }
+            }
+            WidgetType::Sticky | WidgetType::Opaque => {
+                let name = match widget.widget_type {
+                    WidgetType::Sticky => "sticky",
+                    _ => "opaque",
+                };
+                self.used_widgets.insert(name);
+                if widget.children.is_empty() {
+                    self.used_widgets.insert("text");
+                }
+            }
+            WidgetType::RichText => {
+                self.used_widgets.extend(["rich_text", "span"]);
+            }
             WidgetType::Float => {
                 self.used_widgets.insert("container");
                 self.used_widgets.insert("float");
@@ -383,7 +402,7 @@ impl ImportTracker {
             WidgetType::Rule => {
                 self.used_widgets.insert("rule");
             }
-            WidgetType::Image => {
+            WidgetType::Image | WidgetType::ImageViewer => {
                 self.used_widgets.insert("image");
             }
             WidgetType::Svg => {

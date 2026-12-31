@@ -140,6 +140,7 @@ pub(crate) fn events_view(types: &TypeSystem, order: &FieldType, status: &FieldT
             WidgetType::VerticalSlider,
             WidgetType::Split,
             WidgetType::PaneGrid,
+            WidgetType::RichText,
             WidgetType::Toggler,
             WidgetType::PickList,
             WidgetType::ComboBox,
@@ -183,6 +184,10 @@ pub(crate) fn events_view(types: &TypeSystem, order: &FieldType, status: &FieldT
             props.mousearea_on_enter = true;
             props.mousearea_on_move = true;
             props.mousearea_on_exit = true;
+            if kind == WidgetType::RichText {
+                linked_pieces(&mut view, id);
+                continue;
+            }
             if kind == WidgetType::DataTable {
                 props.data_table_referenced_struct = Some(*order);
                 props.data_table_columns = types.structs[order]
@@ -200,6 +205,7 @@ pub(crate) fn events_view(types: &TypeSystem, order: &FieldType, status: &FieldT
             }
         }
     }
+    view.hierarchy.refresh_looks(&Design::default());
     view
 }
 
@@ -265,6 +271,11 @@ fn gallery_views() -> Vec<AppView> {
         WidgetType::Split,
         WidgetType::PaneGrid,
         WidgetType::Float,
+        WidgetType::RichText,
+        WidgetType::ImageViewer,
+        WidgetType::Hover,
+        WidgetType::Sticky,
+        WidgetType::Opaque,
         WidgetType::Responsive,
         WidgetType::Sensor,
         WidgetType::Themer,
@@ -381,6 +392,31 @@ fn every_widget_wears_its_style() {
         "toast::my_brand",
     ] {
         assert!(code.contains(&format!("styles::{style}")), "{style}\n{code}");
+    }
+}
+
+/// Pieces with every look, and a link.
+fn linked_pieces(view: &mut AppView, text: WidgetId) {
+    for at in 0..5 {
+        let piece = add(view, text, WidgetType::Text);
+        let props = &mut view.hierarchy.get_widget_by_id_mut(piece).expect("just added").properties;
+        props.text_content = ["Read ", "the \"guide\"", " or ", "code", " again"][at].to_string();
+        props.italic = at == 0;
+        props.underline = at == 1;
+        props.strikethrough = at == 2;
+        if at == 1 {
+            props.link = "guide".to_string();
+            props.text_color = Color::from_rgb(0.2, 0.6, 0.9);
+        }
+        if at == 3 {
+            props.font = FontType::Monospace;
+        }
+        if at == 4 {
+            let design = &mut view.hierarchy.get_widget_by_id_mut(piece).expect("just added").design;
+            for prop in [Prop::Style, Prop::MoonStyle] {
+                design.overrides.insert(prop, Value::style("Danger"));
+            }
+        }
     }
 }
 
@@ -715,6 +751,15 @@ pub(crate) fn roles_view(design: &Design) -> AppView {
     add(&mut view, plain, WidgetType::Text);
     add(&mut view, plain, WidgetType::Rule);
     let own = add(&mut view, row, WidgetType::PaneGrid);
+    let text = add(&mut view, row, WidgetType::RichText);
+    linked_pieces(&mut view, text);
+    for kind in [WidgetType::Hover, WidgetType::Sticky, WidgetType::Opaque] {
+        let around = add(&mut view, row, kind);
+        add(&mut view, around, WidgetType::Button);
+        if kind == WidgetType::Hover {
+            add(&mut view, around, WidgetType::Text);
+        }
+    }
     let (prop, style) = match design.system {
         DesignSystem::Iced => (Prop::Style, "Background"),
         DesignSystem::Moonveil => (Prop::MoonStyle, "Raised, floating"),
