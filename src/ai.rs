@@ -5,11 +5,11 @@
 //! asks them what kind it is, and keeps API keys away from them so that
 //! nothing is paid for by accident.
 
+use crate::tools::SERVER;
 use iced::futures::channel::mpsc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use std::collections::VecDeque;
-use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -222,51 +222,51 @@ fn without_keys(command: &mut Command) {
 /// One message to an AI.
 pub struct Ask {
     pub program: Program,
-    /// The folder with the project, which is all it may change.
+    /// The folder with the project, where it may read.
     pub folder: PathBuf,
     /// The conversation it belongs to.
     pub session: Option<String>,
     pub text: String,
+    /// The file that says how to reach the window.
+    pub window: PathBuf,
 }
 
-/// The name this program goes by for the AI, and the folder it is in.
-fn this_program() -> (String, Option<PathBuf>) {
+/// What this program is called in a terminal.
+fn this_program() -> String {
     let path = std::env::current_exe().ok();
     let name = path.as_deref().and_then(Path::file_stem).map(|name| name.to_string_lossy().into_owned());
-    (
-        name.unwrap_or_else(|| "ad_iced_builder".to_string()),
-        path.as_deref().and_then(Path::parent).map(Path::to_path_buf),
-    )
+    name.unwrap_or_else(|| "ad_iced_builder".to_string())
 }
 
-/// What the first message of a conversation begins with. `file` is the
-/// project's.
-pub fn introduction(file: &str) -> String {
-    let (name, _) = this_program();
+/// What the first message of a conversation begins with.
+pub fn introduction(program: Program) -> String {
+    let guide = match program {
+        // Its messages go along as an argument, which must not be long.
+        Program::OpenCode => "Before anything else, read what the tool `guide` says, and follow it.\n\n".to_string(),
+        _ => format!("Follow this guide. You need not read it again.\n\n{}\n\n---\n\n", crate::command::guide::for_tools()),
+    };
     format!(
-        "You build a desktop application with {name}, together with a person who watches it in the builder's \
-         window while you work. The project is the file \"{file}\" in the folder you are in. Work in that file.\n\
-         Before your first change, read all of what the command `{name} guide` prints, and follow it. Above all: \
-         small steps that each leave a working project, with `{name} check \"{file}\"` after each.\n\
-         You may read and change files in this folder and run the command `{name}` with guide, check, describe, \
-         press or picture. Everything else is refused, so do not try it. Run one command at a time, by that name \
-         and without a path. Keep pictures in the folder ai-pictures.\n\
-         The person may change the project between your messages, so read the file again before you go on. \
-         Answer in a few plain sentences, without code, and say what you could not do.\n\n"
+        "You build a desktop application together with a person, who watches it in the window of the builder while \
+         you work. The project is open there, and you work on it with the tools of `{SERVER}`, such as \
+         change_project, add_template and try_out. You cannot run commands or change files, so do not try. If a \
+         file in this folder, such as AGENTS.md, says how to work in the project's file, that is for other occasions.\n\
+         The person can change the project as well, between your messages and while you work. A tool tells you if so.\n\
+         When you are done, answer in a few plain sentences, without code, and say what you could not do.\n\n{guide}"
     )
 }
 
 impl Ask {
     fn command(&self, program: &Path) -> Command {
-        let (name, beside) = this_program();
         let mut command = Command::new(program);
         let words = |command: &mut Command, words: &[&str]| {
             command.args(words);
         };
+        // This program again, as the one that has the tools.
+        let me = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(this_program()));
+        let (me, window) = (me.to_string_lossy().into_owned(), self.window.to_string_lossy().into_owned());
         match self.program {
             Program::Claude => {
-                // Reading in the folder needs no leave.
-                let may = format!("Edit(./**),Bash({name} *),PowerShell({name} *)");
+                let servers = json!({ "mcpServers": { SERVER: { "command": me, "args": ["tools", window] } } });
                 words(
                     &mut command,
                     &[
@@ -274,23 +274,39 @@ impl Ask {
                         "--verbose",
                         "--include-partial-messages",
                         "--strict-mcp-config",
+                        "--mcp-config",
+                        &servers.to_string(),
                         "--output-format",
                         "stream-json",
                         "--permission-mode",
                         "dontAsk",
                         "--setting-sources",
                         "project",
+                        // Of its own ones only those that read.
+                        "--tools",
+                        "Read,Glob,Grep",
                         "--allowedTools",
-                        &may,
+                        &format!("mcp__{SERVER}"),
                     ],
                 );
+                // They are few, and all needed at once.
+                command.env("ENABLE_TOOL_SEARCH", "false");
                 if let Some(session) = &self.session {
                     words(&mut command, &["--resume", session]);
                 }
             }
             Program::Codex => {
-                words(&mut command, &["exec", "--json", "--skip-git-repo-check", "--sandbox", "workspace-write", "-C"]);
+                words(&mut command, &["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-C"]);
                 command.arg(&self.folder);
+                // TOML writes a text and a list as JSON does.
+                for (key, value) in [
+                    ("command", json!(me)),
+                    ("args", json!(["tools", window])),
+                    ("tool_timeout_sec", json!(600)),
+                    ("default_tools_approval_mode", json!("approve")),
+                ] {
+                    words(&mut command, &["-c", &format!("mcp_servers.{SERVER}.{key}={value}")]);
+                }
                 if let Some(session) = &self.session {
                     words(&mut command, &["resume", session]);
                 }
@@ -303,19 +319,17 @@ impl Ask {
                 }
                 command.arg(&self.text);
                 // The last rule that fits counts.
-                let rule = |action: &str, on: &str, effect: &str| json!({ "action": action, "resource": on, "effect": effect });
-                let mut rules = vec![rule("*", "*", "deny")];
-                rules.extend(["read", "edit", "glob", "grep", "list"].map(|action| rule(action, "*", "allow")));
-                rules.push(rule("external_directory", "*", "deny"));
-                rules.push(rule("shell", &format!("{name} *"), "allow"));
-                command.env("OPENCODE_CONFIG_CONTENT", json!({ "permissions": rules }).to_string());
+                let rule = |action: &str, effect: &str| json!({ "action": action, "resource": "*", "effect": effect });
+                let mut rules = vec![rule("*", "deny")];
+                rules.extend(["read", "glob", "grep", "list"].map(|action| rule(action, "allow")));
+                rules.push(rule("external_directory", "deny"));
+                rules.push(rule(&format!("{SERVER}_*"), "allow"));
+                let server = json!({ "type": "local", "command": [me, "tools", window], "codemode": false });
+                let config = json!({ "permissions": rules, "mcp": { "servers": { SERVER: server } } });
+                command.env("OPENCODE_CONFIG_CONTENT", config.to_string());
             }
         }
         without_keys(&mut command);
-        command.env(crate::command::guide::BY_NAME, &name);
-        if let Some(path) = beside.and_then(|folder| with_folder(folder, std::env::var_os("PATH"))) {
-            command.env("PATH", path);
-        }
         command.current_dir(&self.folder);
         command
     }
@@ -330,11 +344,6 @@ impl Ask {
         let input = (self.program != Program::OpenCode).then(|| self.text.clone());
         Ok(run(self.command(&program), input, self.program))
     }
-}
-
-fn with_folder(folder: PathBuf, path: Option<OsString>) -> Option<OsString> {
-    let rest = path.unwrap_or_default();
-    std::env::join_paths(std::iter::once(folder).chain(std::env::split_paths(&rest))).ok()
 }
 
 /// A program at work. It is stopped when this is dropped.
@@ -573,6 +582,12 @@ impl Reader {
                 Some("command_execution") if item["status"] == "declined" => {
                     all.push(Said::Refused(item["command"].as_str().unwrap_or_default().to_string()));
                 }
+                Some("mcp_tool_call") => {
+                    let input = &item["arguments"];
+                    // It may be JSON in a text.
+                    let inside = input.as_str().and_then(|text| serde_json::from_str(text).ok());
+                    all.extend(tool(item["tool"].as_str().unwrap_or_default(), &inside.unwrap_or(input.clone())).map(Said::Did));
+                }
                 Some("file_change") => {
                     let files = item["changes"].as_array().map(Vec::as_slice).unwrap_or_default();
                     all.extend(files.iter().filter_map(|file| changed(file["path"].as_str()?)).map(Said::Did));
@@ -663,7 +678,34 @@ fn changed(path: &str) -> Option<String> {
 /// What a tool does, in words, if that is worth saying.
 fn tool(name: &str, input: &Json) -> Option<String> {
     let path = ["file_path", "filePath", "path"].iter().find_map(|key| input[*key].as_str());
-    match name.to_lowercase().as_str() {
+    let name = name.to_lowercase();
+    let mine = name.trim_start_matches("mcp__").strip_prefix(SERVER).map_or(&*name, |name| name.trim_start_matches('_'));
+    let word = |key: &str| input[key].as_str().unwrap_or_default();
+    let words = |of: &Json, key: Option<&str>| {
+        let all = of.as_array().map(Vec::as_slice).unwrap_or_default().iter();
+        let mut all: Vec<_> = all.filter_map(|it| key.map_or(it, |key| &it[key]).as_str()).collect();
+        all.dedup();
+        short(&all.join(", "))
+    };
+    match mine {
+        "guide" => Some("Read the guide".to_string()),
+        "look_up" => Some(format!("Looked up {}", words(&input["words"], None))),
+        "read_project" => Some(format!("Read {}", if word("at").is_empty() { "the project" } else { word("at") })),
+        "change_project" => Some(match words(&input["changes"], Some("at")) {
+            parts if parts.is_empty() => "Changed the project".to_string(),
+            parts => format!("Changed {parts}"),
+        }),
+        "set_design" => Some(format!("Chose the design {} {}", word("system"), word("theme")).replace("  ", " ").trim_end().to_string()),
+        "list_templates" => Some("Looked at the templates".to_string()),
+        "add_template" => Some(match word("type") {
+            "" => format!("Added the template {}", word("template")),
+            of => format!("Added the template {} for {of}", word("template")),
+        }),
+        "save_template" => Some(format!("Saved the template {}", word("name"))),
+        "try_out" => Some(match words(&input["do"], None) {
+            what if what.is_empty() => "Looked at a picture of it".to_string(),
+            what => format!("Tried out {what}"),
+        }),
         "bash" | "powershell" | "shell" => input["command"].as_str().map(command),
         "edit" | "write" | "multiedit" | "patch" => changed(path?),
         "read" => Some(format!("Read {}", file_name(path?))),
@@ -691,7 +733,7 @@ fn short(text: &str) -> String {
 
 /// What a command does, in words, if it is one of the builder's.
 fn command(line: &str) -> String {
-    let (name, _) = this_program();
+    let name = this_program();
     let after = line.split_once(&name).map(|(_, rest)| rest.strip_prefix(".exe").unwrap_or(rest));
     let mut words = after.unwrap_or_default().split(|c: char| c.is_whitespace() || "\"'".contains(c)).filter(|it| !it.is_empty());
     match (words.next(), words.next()) {
@@ -720,7 +762,7 @@ mod tests {
 
     #[test]
     fn claude_is_understood() {
-        let (name, _) = this_program();
+        let name = this_program();
         let said = read(
             Program::Claude,
             &[
@@ -731,6 +773,7 @@ mod tests {
                 json!({"type":"assistant","message":{"content":[{"type":"text","text":"First the frame."}]}}),
                 json!({"type":"assistant","message":{"content":[
                     {"type":"tool_use","name":"Edit","input":{"file_path":"C:\\x\\shop.adui"}},
+                    {"type":"tool_use","name":"mcp__builder__change_project","input":{"changes":[{"at":"design"},{"at":"pages/Help"}]}},
                     {"type":"tool_use","name":"Bash","input":{"command":format!("{name} check shop.adui")}},
                 ]}}),
                 json!({"type":"result","subtype":"success","is_error":false,"result":"Done",
@@ -744,6 +787,7 @@ mod tests {
                 Said::Reply,
                 text("First the "),
                 text("frame."),
+                Said::Did("Changed design, pages/Help".into()),
                 Said::Did("Checked the project".into()),
                 Said::Refused("WebFetch: https://a.b".into()),
             ]
@@ -754,12 +798,13 @@ mod tests {
 
     #[test]
     fn codex_is_understood() {
-        let (name, _) = this_program();
+        let name = this_program();
         let run = format!("\"C:\\\\Windows\\\\powershell.exe\" -Command '{name} picture shop.adui ai-pictures/a.png'");
         let said = read(
             Program::Codex,
             &[
                 json!({"type":"thread.started","thread_id":"t1"}),
+                json!({"type":"item.completed","item":{"id":"0","type":"mcp_tool_call","server":"builder","tool":"look_up","arguments":{"words":["slider","radio"]}}}),
                 json!({"type":"item.started","item":{"id":"1","type":"command_execution","command":run,"status":"in_progress"}}),
                 json!({"type":"item.completed","item":{"id":"2","type":"file_change","changes":[{"path":"notes.txt","kind":"add"},{"path":"shop.adui","kind":"update"}]}}),
                 json!({"type":"item.completed","item":{"id":"3","type":"agent_message","text":"It is there."}}),
@@ -771,6 +816,7 @@ mod tests {
             said,
             [
                 Said::Session("t1".into()),
+                Said::Did("Looked up slider, radio".into()),
                 Said::Did("Looked at a picture of it".into()),
                 Said::Did("Changed notes.txt".into()),
                 Said::Reply,
@@ -787,6 +833,7 @@ mod tests {
             &[
                 json!({"type":"step_start","sessionID":"o1","part":{}}),
                 json!({"type":"tool_use","sessionID":"o1","part":{"tool":"shell","state":{"status":"error","input":{"command":"rm x"},"error":"Permission denied"}}}),
+                json!({"type":"tool_use","sessionID":"o1","part":{"tool":"builder_try_out","state":{"status":"completed","input":{}}}}),
                 json!({"type":"text","sessionID":"o1","part":{"text":"Hello"}}),
                 json!({"type":"error","sessionID":"o1","error":{"message":"No model"}}),
             ],
@@ -796,6 +843,7 @@ mod tests {
             [
                 Said::Session("o1".into()),
                 Said::Refused("shell: rm x".into()),
+                Said::Did("Looked at a picture of it".into()),
                 Said::Reply,
                 text("Hello"),
                 Said::Failed("No model".into()),
@@ -822,7 +870,7 @@ mod tests {
     #[test]
     fn no_key_and_no_free_hand_goes_along() {
         for program in Program::ALL {
-            let ask = Ask { program, folder: std::env::temp_dir(), session: Some("s".into()), text: "Hi".into() };
+            let ask = Ask { program, folder: std::env::temp_dir(), session: Some("s".into()), text: "Hi".into(), window: "w.json".into() };
             let command = ask.command(Path::new("x"));
             let env: Vec<_> = command.get_envs().collect();
             for key in KEYS {

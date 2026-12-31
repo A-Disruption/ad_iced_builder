@@ -114,8 +114,8 @@ impl<Before> Live<Before> {
     pub fn view<'a>(&'a self, busy: bool) -> Option<Element<'a, Message>> {
         let build = self.build.as_ref().filter(|build| !build.hidden)?;
         let steps = match build.steps {
-            1 => "1 change to the file".to_string(),
-            steps => format!("{steps} changes to the file"),
+            1 => "1 change".to_string(),
+            steps => format!("{steps} changes"),
         };
         let line = row![
             icon::bot().size(ui::TITLE),

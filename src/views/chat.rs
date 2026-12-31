@@ -1,7 +1,7 @@
 //! The conversation with an AI that works on the open project.
 
 use crate::ai::{Program, Running, Said, SignIn};
-use crate::follow::Files;
+use crate::tools::{Door, window::Seen};
 use crate::ui::widget::{button, column, container, hint, pick_list, row, rule, scrollable, space, text, text_editor, tooltip};
 use crate::{icon, ui};
 use iced::widget::markdown;
@@ -28,11 +28,10 @@ pub struct Chat {
     /// from the answer to this one.
     turn: usize,
     stopped: bool,
-    /// The person changed the project while the AI is at work, and has to say
-    /// what is to become of that.
-    pub question: bool,
-    /// What the AI wrote in the meantime.
-    pub held: Option<Files>,
+    /// The way into the window, while the AI is at work.
+    door: Option<Door>,
+    /// The project as the AI last saw it.
+    pub seen: Option<Seen>,
 }
 
 enum Line {
@@ -64,10 +63,6 @@ pub enum Message {
     SaveProject,
     /// Leaves word in the project's folder for an AI in a terminal.
     Terminal,
-    /// Ends the AI's work, for the person's own change.
-    KeepMine,
-    /// Takes the person's own change back, for the AI's work.
-    LetItWork,
     TakeBack,
     SaveTemplate,
     Link(String),
@@ -76,6 +71,11 @@ pub enum Message {
 impl Chat {
     pub fn is_busy(&self) -> bool {
         self.running.is_some()
+    }
+
+    /// Whether the AI still works on this message.
+    pub fn is_at(&self, turn: usize) -> bool {
+        self.is_busy() && !self.stopped && self.turn == turn
     }
 
     /// What was typed, if it can be sent now.
@@ -127,10 +127,11 @@ impl Chat {
     }
 
     /// A message goes out. Returns its number.
-    pub fn sent(&mut self, text: String, running: Running) -> usize {
+    pub fn sent(&mut self, text: String, running: Running, door: Door) -> usize {
         self.input = text_editor::Content::new();
         self.lines.push(Line::Person(text));
         self.running = Some(running);
+        self.door = Some(door);
         self.stopped = false;
         self.turn += 1;
         self.turn
@@ -139,6 +140,7 @@ impl Chat {
     pub fn stop(&mut self) {
         if let Some(running) = &self.running {
             self.stopped = true;
+            self.door = None;
             running.stop();
         }
     }
@@ -172,6 +174,7 @@ impl Chat {
             Said::Failed(problem) => self.failed(problem),
             Said::Ended => {
                 self.running = None;
+                self.door = None;
                 if self.stopped {
                     self.note("Stopped".to_string());
                 }
@@ -309,8 +312,8 @@ impl Chat {
             text("Say what you want, and watch it being built.").size(ui::BODY),
             text(
                 "This starts the AI program that is installed on this computer, with your own sign-in. \
-                 It works in the project's file, and every message can be undone as a whole. \
-                 Pictures it takes go into ai-pictures beside the project."
+                 It works in this window with templates, pages and flows as you do, and cannot change \
+                 anything else. You can go on by hand meanwhile. Every message can be undone as a whole."
             )
             .size(ui::SMALL)
             .style(text::secondary),
@@ -334,7 +337,7 @@ impl Chat {
         let again = || act("Check again", Message::Check);
         let (words, buttons) = match &self.sign_in {
             _ if !saved => (
-                "Save the project first: the AI works in its file.".to_string(),
+                "Save the project first: that tells the AI what to work on.".to_string(),
                 row![act("Save as…", Message::SaveProject)],
             ),
             None => (format!("Asking {program} whether you are signed in…"), row![]),
@@ -377,25 +380,5 @@ impl Chat {
                 .spacing(6)
                 .boxed(),
         )
-    }
-
-    /// Asks what is to become of a change the person made meanwhile.
-    pub fn question<'a>(&self) -> Option<Element<'a, Message>> {
-        let act = |label: &'static str, message| button(text(label).size(ui::BODY)).padding([4, 10]).on_press(message);
-        self.question.then(|| {
-            let line = row![
-                icon::bot().size(ui::TITLE),
-                text("The AI is still working on this project, and you just changed it.").size(ui::BODY).width(Fill),
-                act("Stop the AI, keep my change", Message::KeepMine),
-                act("Undo my change", Message::LetItWork).style(button::secondary),
-            ];
-            container(line.spacing(12).align_y(Center))
-                .padding([8, 16])
-                .width(Fill)
-                .style(|theme: &Theme| {
-                    container::Style::default().background(theme.palette().warning.base.color.scale_alpha(0.14))
-                })
-                .boxed()
-        })
     }
 }

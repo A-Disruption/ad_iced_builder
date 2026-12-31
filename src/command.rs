@@ -4,6 +4,7 @@
 pub mod guide;
 pub mod press;
 mod record;
+pub mod tools;
 
 use crate::code_gen_version_two::CodeGeneratorV2;
 use crate::database::test_db::TestDatabase;
@@ -63,6 +64,14 @@ pub fn run() -> Option<ExitCode> {
         "press" => press::press(rest),
         "picture" => press::picture(rest),
         "record" => record::record(rest),
+        // For the program of an AI, and not for people.
+        "tools" => match rest {
+            [window] => {
+                tools::serve(Path::new(window));
+                Ok((String::new(), true))
+            }
+            _ => Err("This is started by the builder".to_string()),
+        },
         "help" | "--help" | "-h" => Ok((format!("{HELP}{HOW_TO_PRESS}"), true)),
         other => Err(format!("There is no command `{other}`.\n\n{HELP}{HOW_TO_PRESS}")),
     };

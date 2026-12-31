@@ -5,6 +5,7 @@
 //! rows, are at the end under `builder`, with the rest of what only the
 //! editor needs. A name without one there gets an ID that follows from it.
 
+pub mod change;
 pub mod describe;
 pub mod flows;
 pub mod tree;
