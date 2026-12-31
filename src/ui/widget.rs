@@ -199,6 +199,8 @@ pub fn text_editor<'a, Message: Clone>(
     iced::widget::text_editor(content).size(BODY).style(text_editor::default)
 }
 
+mod outlined;
+pub use outlined::outlined;
 mod graph_canvas;
 pub use graph_canvas::{graph_canvas, graph_keys};
 mod wide_list;

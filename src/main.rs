@@ -17,6 +17,7 @@ mod export;
 mod follow;
 mod icon;
 mod icon_lucide;
+mod live;
 mod logic;
 mod command;
 mod persistence;
@@ -60,6 +61,9 @@ const UNDO_DEPTH: usize = 100;
 /// logic again.
 const REFRESH_AFTER: std::time::Duration = std::time::Duration::from_millis(400);
 
+/// A whole project, with its starting rows.
+type Whole = (Arc<str>, Option<database::test_db::Starting>);
+
 /// The project as it stood before an edit.
 ///
 /// Views are serialized, because `WidgetHierarchy` is no more `Clone` than the
@@ -81,7 +85,7 @@ struct UndoStep {
     changed: Vec<action_system::flow::AppFlow>,
     /// The whole project, for a step that came from its file and may have
     /// changed anything.
-    whole: Option<(Arc<str>, Option<database::test_db::Starting>)>,
+    whole: Option<Whole>,
 }
 
 struct AdUiBuilder {
@@ -197,6 +201,8 @@ struct AdUiBuilder {
     pending_new_project: bool,
     /// What is known of the project's file, which others may change.
     file: follow::State,
+    /// What somebody else builds in it.
+    live: live::Live<Whole>,
 }
 
 #[derive(Clone, Debug)]
@@ -215,6 +221,8 @@ enum Message {
     RefreshRun,
     /// About the project's file, and what others do to it.
     File(follow::Message),
+    /// About what somebody else builds.
+    Live(live::Message),
     /// The thread with the test database has done something.
     Database(DatabaseAnswer),
 
@@ -360,6 +368,7 @@ impl AdUiBuilder {
             unsaved_changes: false,
             pending_new_project: false,
             file: Default::default(),
+            live: Default::default(),
         };
 
         editor.regenerate_code();
@@ -428,7 +437,14 @@ impl AdUiBuilder {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         let selected = self.selected_view_id;
+        let by_itself = matches!(
+            message,
+            Message::File(_) | Message::Live(_) | Message::Undo | Message::Redo | Message::ProjectLoaded(..)
+        );
         let task = self.handle(message);
+        if !by_itself && self.selected_view_id != selected {
+            self.live.went_away();
+        }
         if self.run.page.is_none() || self.selected_view_id != selected {
             self.run.page = Some(self.selected_view_id);
         }
@@ -1551,6 +1567,11 @@ impl AdUiBuilder {
             },
 
             Message::File(message) => return self.update_file(message),
+            Message::Live(live::Message::TakeBack) => return self.take_back(),
+            Message::Live(message) => {
+                self.live.update(message);
+                self.mark_fresh();
+            }
 
             Message::PersistenceError(msg) => {
                 if !msg.ends_with("cancelled") {
@@ -1659,6 +1680,7 @@ impl AdUiBuilder {
                 .extend(self.file.news.as_ref().map(|news| {
                     follow::view(news, self.save_path.as_deref()).map(Message::File).boxed()
                 }))
+                .extend(self.live.view(false).map(|line| line.map(Message::Live).boxed()))
                 .push(content.boxed());
 
                 row![around(navigation_bar::pages(&self.selected_view)), rule::vertical(1), page]
@@ -1763,6 +1785,12 @@ impl AdUiBuilder {
                 Some(path) => follow::watch(path).map(Message::File),
                 None => Subscription::none(),
             },
+            match self.live.build.as_ref().filter(|build| !build.fresh.is_empty()) {
+                Some(build) => iced::time::every(live::OUTLINED)
+                    .with(build.steps)
+                    .map(|(steps, _)| Message::Live(live::Message::Faded(steps))),
+                None => Subscription::none(),
+            },
             match self.run.is_stale() {
                 true => iced::time::every(REFRESH_AFTER).map(|_| Message::RefreshRun),
                 false => Subscription::none(),
@@ -1865,6 +1893,7 @@ impl AdUiBuilder {
     /// Shows the project as it is now in the preview.
     fn follow(&mut self) {
         self.run.follow(&self.views);
+        self.mark_fresh();
         for view in self.run.views.values_mut() {
             view.hierarchy.refresh_looks(&self.design);
         }
@@ -2457,7 +2486,7 @@ impl AdUiBuilder {
     }
 
     /// The whole project, for Undo.
-    fn whole(&self) -> Option<(Arc<str>, Option<database::test_db::Starting>)> {
+    fn whole(&self) -> Option<Whole> {
         let mut data = self.project_data();
         let starting = data.starting.take();
         Some((serde_json::to_string(&data).ok()?.into(), starting))
@@ -2775,15 +2804,45 @@ impl AdUiBuilder {
         };
         self.push_undo();
         let whole = self.whole();
+        let start = whole.clone();
         self.undo_stack.last_mut().expect("just pushed").whole = whole;
         let before = self.as_files();
+        let then = live::Snapshot::of(&self.views, &before.text);
         let task = self.become_project(data);
-        if self.as_files() == before {
+        let after = self.as_files();
+        if after == before {
             // Only written in another way.
             self.undo_stack.pop();
+        } else if let Some(start) = start {
+            let changes = live::Snapshot::of(&self.views, &after.text).since(&then);
+            if let Some(page) = self.live.changed(start, changes, false) {
+                self.select_view(page);
+            }
+            self.mark_fresh();
         }
         self.is_as_in(files);
         task
+    }
+
+    /// Has the preview outline what somebody else just changed.
+    fn mark_fresh(&mut self) {
+        let fresh = self.live.build.as_ref().map(|build| &build.fresh);
+        for (id, view) in &mut self.run.views {
+            let on_page = fresh.and_then(|fresh| fresh.get(id));
+            view.hierarchy.fresh = on_page.cloned().unwrap_or_default();
+        }
+    }
+
+    /// Puts the project back to before somebody else began to build. This can
+    /// be undone as well.
+    fn take_back(&mut self) -> Task<Message> {
+        let Some(build) = self.live.build.take() else {
+            return Task::none();
+        };
+        self.push_undo();
+        let whole = self.whole();
+        self.undo_stack.last_mut().expect("just pushed").whole = whole;
+        self.restore_whole(&build.before)
     }
 
     fn restore_whole(
@@ -2989,6 +3048,7 @@ impl AdUiBuilder {
             unsaved_changes: false,
             pending_new_project: false,
             file: Default::default(),
+            live: Default::default(),
         };
         builder.regenerate_code();
         builder
@@ -4460,6 +4520,47 @@ flows:
         from_outside(&mut app, &file, "\n        color: [", "");
         assert!(app.file.news.is_none());
         assert_eq!(app.undo_stack.len(), 1);
+        drop(app);
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// The window goes where an AI is at work, unless the person went
+    /// elsewhere, and all of it can be taken back at once.
+    #[test]
+    fn a_build_is_followed_and_taken_back() {
+        let (mut app, file) = order_screen("build");
+        heard(&mut app, &file);
+        let first = app.selected_view_id;
+        let project = |app: &AdUiBuilder| serde_json::to_string(&app.project_data()).unwrap();
+        let before = project(&app);
+
+        let text = std::fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
+        let page = |name: &str| format!("  {name}:\n    layout: {{ column: , children: [ {{ text: Hello from {name} }} ] }}\n");
+        assert!(text.contains("\nflows:\n"));
+        let write = |app: &mut AdUiBuilder, more: &str| {
+            std::fs::write(&file, text.replacen("\nflows:\n", &format!("\n{more}\nflows:\n"), 1)).unwrap();
+            heard(app, &file);
+        };
+        write(&mut app, &page("Help"));
+        assert_eq!(app.views[&app.selected_view_id].name, "Help");
+        assert_eq!(app.live.build.as_ref().unwrap().words, "New page Help");
+        assert!(shows_text(&app, "Hello from Help"));
+        let lit = |app: &AdUiBuilder| app.run.views.values().any(|view| !view.hierarchy.fresh.is_empty());
+        assert!(lit(&app));
+        settle(&mut app, Message::Live(live::Message::Faded(1)));
+        assert!(!lit(&app));
+
+        let _ = app.update(Message::ViewMessages(ViewMessage::AddViews(add_views::Message::ViewSelected(first))));
+        assert!(!app.live.follows());
+        write(&mut app, &format!("{}{}", page("Help"), page("About")));
+        assert_eq!(app.selected_view_id, first);
+        assert_eq!((app.views.len(), app.live.build.as_ref().unwrap().steps), (3, 2));
+
+        settle(&mut app, Message::Live(live::Message::TakeBack));
+        assert_eq!(project(&app), before);
+        assert!(app.live.build.is_none() && app.unsaved_changes);
+        settle(&mut app, Message::Undo);
+        assert_eq!(app.views.len(), 3);
         drop(app);
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }

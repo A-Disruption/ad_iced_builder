@@ -31,6 +31,9 @@ pub struct WidgetHierarchy {
     /// Transient — not persisted; always reset to {root_id} on load.
     #[serde(skip, default)]
     selected_ids: HashSet<WidgetId>,
+    /// What somebody else just put here, for the preview to outline. Transient.
+    #[serde(skip, default)]
+    pub fresh: HashSet<WidgetId>,
     /// Transient — recomputed from the widget tree via recompute_next_id() on load.
     #[serde(skip, default)]
     next_id: usize,
@@ -53,6 +56,7 @@ impl WidgetHierarchy {
         Self {
             root: Widget::new(root_type, WidgetId(0)),
             selected_ids,
+            fresh: HashSet::new(),
             next_id: 1,
             common_properties: None,
             looks: Looks::default(),

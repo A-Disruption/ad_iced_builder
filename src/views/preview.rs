@@ -1051,7 +1051,9 @@ fn build_widget_preview<'a>(
         ),
     };
 
-    if is_selected && highlight_selected {
+    if hierarchy.fresh.contains(&widget.id) {
+        crate::ui::widget::outlined(content, theme.palette().primary.strong.color)
+    } else if is_selected && highlight_selected {
         content
             .explain(theme.palette().success.strong.color)
             .boxed()
