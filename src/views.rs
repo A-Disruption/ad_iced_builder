@@ -1,4 +1,3 @@
-pub mod chat;
 pub mod add_views;
 pub mod add_widgets;
 pub mod design_controls;

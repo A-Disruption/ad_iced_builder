@@ -19,16 +19,6 @@ pub fn text() -> String {
         .replace("{widgets}", &describe::widgets())
 }
 
-/// The same for an AI that works in the open window, and not on a file.
-pub fn for_tools() -> String {
-    let text = text();
-    let rest = text.find("## An example\n").expect("the guide has examples");
-    let mine = include_str!("guide_tools.md").replace("\r\n", "\n");
-    // What the builder keeps for itself is not shown there.
-    let rest = text[rest..].replace("- Comments you write are lost when the person saves in the builder.\n", "- Comments are not kept.\n");
-    mine + rest.as_str()
-}
-
 /// This program, the way it is started in a terminal.
 fn program() -> String {
     let path = std::env::current_exe().map(|path| path.to_string_lossy().replace('\\', "/"));
@@ -98,8 +88,6 @@ mod tests {
         }
         assert!(text.contains("Build in small steps"));
         assert!(text.contains("pick_list: one of several") && text.contains("- for each: tickets"));
-        let tools = for_tools();
-        assert!(tools.contains("set_design") && tools.contains("## Flows") && !tools.contains("PROGRAM"), "{tools}");
         // The example in it is one that works.
         let example = text.split("```yaml\n").nth(1).unwrap().split("```").next().unwrap();
         let read = crate::project_file::read(example).unwrap();

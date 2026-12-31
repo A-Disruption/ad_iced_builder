@@ -7,7 +7,6 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 mod action_system;
-mod ai;
 mod code_gen_version_two;
 mod controls;
 mod data_structures;
@@ -26,7 +25,6 @@ mod project_file;
 mod schema;
 mod styles;
 mod templates;
-mod tools;
 mod ui;
 mod views;
 
@@ -205,7 +203,6 @@ struct AdUiBuilder {
     file: follow::State,
     /// What somebody else builds in it.
     live: live::Live<Whole>,
-    chat: views::chat::Chat,
 }
 
 #[derive(Clone, Debug)]
@@ -224,10 +221,6 @@ enum Message {
     RefreshRun,
     /// About the project's file, and what others do to it.
     File(follow::Message),
-    /// About the conversation with an AI.
-    Chat(views::chat::Message),
-    /// The AI that works on this message wants something done.
-    Tool(usize, tools::Request),
     /// About what somebody else builds.
     Live(live::Message),
     /// The thread with the test database has done something.
@@ -376,7 +369,6 @@ impl AdUiBuilder {
             pending_new_project: false,
             file: Default::default(),
             live: Default::default(),
-            chat: Default::default(),
         };
 
         editor.regenerate_code();
@@ -447,19 +439,9 @@ impl AdUiBuilder {
         let selected = self.selected_view_id;
         let by_itself = matches!(
             message,
-            Message::File(_) | Message::Live(_) | Message::Chat(_) | Message::Tool(..) | Message::Undo | Message::Redo | Message::ProjectLoaded(..)
+            Message::File(_) | Message::Live(_) | Message::Undo | Message::Redo | Message::ProjectLoaded(..)
         );
-        // The panel stays open, whatever project comes.
-        let another = matches!(message, Message::ProjectLoaded(..) | Message::NewProject | Message::NewProjectDiscard);
-        let panel = another && self.chat.open;
         let task = self.handle(message);
-        let task = match panel && !self.chat.open {
-            true => Task::batch([task, self.update_chat(views::chat::Message::Toggle)]),
-            false => task,
-        };
-        if self.chat.is_busy() && self.save_path != self.chat.project {
-            self.chat.stop();
-        }
         if !by_itself && self.selected_view_id != selected {
             self.live.went_away();
         }
@@ -713,8 +695,15 @@ impl AdUiBuilder {
                         navigation_bar::Message::SaveProjectAs => {
                             return Task::done(Message::SaveProjectAs);
                         }
-                        navigation_bar::Message::Ai => {
-                            return self.update_chat(views::chat::Message::Toggle);
+                        navigation_bar::Message::ForAnAi => {
+                            let said = match &self.save_path {
+                                Some(path) => command::guide::write_beside(path),
+                                None => Err("Save the project first, so that an AI can find it.".to_string()),
+                            };
+                            self.file.news = Some(match said {
+                                Ok(said) => follow::News::Done(said),
+                                Err(problem) => follow::News::Problem(problem),
+                            });
                         }
                     },
                     ViewMessage::WidgetTree(msg) => {
@@ -1088,10 +1077,6 @@ impl AdUiBuilder {
                         .update(FrameAction::WindowClosed(window_id), Message::Frame),
                 ]);
 
-                // Nobody could see any more what it does.
-                if !self.windows.values().any(|window| window.windowtype == WindowEnum::Editor) {
-                    self.chat.stop();
-                }
                 if self.windows.is_empty() {
                     return released.chain(iced::exit());
                 }
@@ -1582,9 +1567,6 @@ impl AdUiBuilder {
             },
 
             Message::File(message) => return self.update_file(message),
-            Message::Chat(message) => return self.update_chat(message),
-
-            Message::Tool(turn, request) => return self.use_tool(turn, &request),
             Message::Live(live::Message::TakeBack) => return self.take_back(),
             Message::Live(message) => {
                 self.live.update(message);
@@ -1698,18 +1680,11 @@ impl AdUiBuilder {
                 .extend(self.file.news.as_ref().map(|news| {
                     follow::view(news, self.save_path.as_deref()).map(Message::File).boxed()
                 }))
-                .extend(self.live.view(self.chat.is_busy()).map(|line| line.map(Message::Live).boxed()))
+                .extend(self.live.view().map(|line| line.map(Message::Live).boxed()))
                 .push(content.boxed());
 
-                let mut all =
-                    row![around(navigation_bar::pages(&self.selected_view)), rule::vertical(1), page];
-                if self.chat.open {
-                    let theme = self.settings.look.theme();
-                    let sees = self.what_is_seen().0;
-                    let chat = self.chat.view(self.settings.ai, sees, self.save_path.is_some(), theme);
-                    all = all.push(rule::vertical(1).boxed()).push(chat.map(Message::Chat).boxed());
-                }
-                all.boxed()
+                row![around(navigation_bar::pages(&self.selected_view)), rule::vertical(1), page]
+                    .boxed()
             }
             WindowEnum::Visualizer => {
                 self.project_window(window.view_to_display(self.selected_view_id))
@@ -2184,14 +2159,14 @@ impl AdUiBuilder {
     }
 
     /// A widget of the selected view with what makes it work.
-    fn template_of(&self, page: Uuid, widget: WidgetId, others: bool) -> Result<templates::whole::Whole, String> {
+    fn template_of(&self, widget: WidgetId, others: bool) -> Result<templates::whole::Whole, String> {
         let from = templates::whole::From {
             views: &self.views,
             types: &self.type_system,
             flows: &self.flows,
             design: &self.design,
         };
-        templates::whole::Whole::take(from, page, widget, others)
+        templates::whole::Whole::take(from, self.selected_view_id, widget, others)
     }
 
     /// What to suggest calling a template made from a widget.
@@ -2209,8 +2184,8 @@ impl AdUiBuilder {
             return;
         };
         let is_page = self.views[&self.selected_view_id].hierarchy.root().id == id;
-        let all = self.template_of(self.selected_view_id, id, is_page).map(|whole| whole.brings()).unwrap_or_default();
-        let alone = self.template_of(self.selected_view_id, id, false).map(|whole| whole.brings()).unwrap_or_default();
+        let all = self.template_of(id, is_page).map(|whole| whole.brings()).unwrap_or_default();
+        let alone = self.template_of(id, false).map(|whole| whole.brings()).unwrap_or_default();
         self.template_state.leads_to = all.pages.clone();
         self.template_state.brings = if self.template_state.alone { alone } else { all };
     }
@@ -2224,30 +2199,28 @@ impl AdUiBuilder {
             return;
         };
 
-        let whole = match self.template_of(self.selected_view_id, widget.id, !self.template_state.alone) {
+        let whole = match self.template_of(widget.id, !self.template_state.alone) {
             Ok(whole) => whole,
             Err(problem) => {
                 self.template_state.problem = Some(problem);
                 return;
             }
         };
-        let saved = templates::own::from_widget(&name, widget, Some(whole));
-        match saved.and_then(|template| self.add_own_template(template)) {
-            Ok(()) => {
+        let saved = templates::own::from_widget(&name, widget, Some(whole)).and_then(|template| {
+            if let Some(path) = templates::own::path() {
+                templates::own::add(&path, &template)?;
+            }
+            Ok(template)
+        });
+        match saved {
+            Ok(template) => {
+                self.templates.push(template);
+                self.widget_picker.offer(&self.templates);
                 self.template_state.saving = None;
                 self.template_state.problem = None;
             }
             Err(problem) => self.template_state.problem = Some(problem),
         }
-    }
-
-    fn add_own_template(&mut self, template: templates::Template) -> Result<(), String> {
-        if let Some(path) = templates::own::path() {
-            templates::own::add(&path, &template)?;
-        }
-        self.templates.push(template);
-        self.widget_picker.offer(&self.templates);
-        Ok(())
     }
 
     /// Makes a page from a struct and shows it.
@@ -2829,217 +2802,26 @@ impl AdUiBuilder {
                 return Task::none();
             }
         };
-        let done = self.built(|app| {
-            let before = app.as_files();
-            app.push_whole_undo();
-            let task = app.become_project(data);
-            if app.as_files() == before {
-                // Only written in another way.
-                app.undo_stack.pop();
+        self.push_undo();
+        let whole = self.whole();
+        let start = whole.clone();
+        self.undo_stack.last_mut().expect("just pushed").whole = whole;
+        let before = self.as_files();
+        let then = live::Snapshot::of(&self.views, &before.text);
+        let task = self.become_project(data);
+        let after = self.as_files();
+        if after == before {
+            // Only written in another way.
+            self.undo_stack.pop();
+        } else if let Some(start) = start {
+            let changes = live::Snapshot::of(&self.views, &after.text).since(&then);
+            if let Some(page) = self.live.changed(start, changes, false) {
+                self.select_view(page);
             }
-            Ok(task)
-        });
+            self.mark_fresh();
+        }
         self.is_as_in(files);
-        done.unwrap_or_else(|_| Task::none())
-    }
-
-    /// What the AI is told of what is on screen: in short, and for the AI.
-    fn what_is_seen(&self) -> (String, String) {
-        let page = self.views.get(&self.selected_view_id).map_or("", |page| &page.name);
-        let mut short = page.to_string();
-        let mut long = format!("The person has the page \"{page}\" open");
-        if let Some(widget) = self.selected_widget() {
-            let kind = widget.widget_type.label();
-            // Every kind has some text to begin with; only these show it.
-            use data_structures::types::types::WidgetType::{Button, Text};
-            let said = match (&widget.properties.widget_name, widget.widget_type) {
-                (name, _) if !name.trim().is_empty() => name.as_str(),
-                (_, Button | Text) => widget.properties.text_content.lines().next().unwrap_or_default(),
-                _ => "",
-            };
-            let said = match said.trim() {
-                "" => String::new(),
-                said => format!(" \"{}\"", said.chars().take(40).collect::<String>()),
-            };
-            short += &format!(" · {kind}{said}");
-            long += &format!(" and this widget selected: {kind}{said}");
-        }
-        (short, long)
-    }
-
-    /// The selected widget as the project's file has it, or how that begins.
-    fn text_of_selected(&self) -> Option<String> {
-        const MOST: usize = 15;
-        let line = self.line_of_selected()?;
-        let deep = |line: &str| line.len() - line.trim_start().len();
-        let mut lines = self.file.known.text.lines().skip(line.checked_sub(1)?);
-        let first = lines.next()?;
-        // The name of its kind stands two after a `-`.
-        let own = deep(first) + if first.trim_start().starts_with("- ") { 2 } else { 0 };
-        let rest = lines.take_while(|line| deep(line) >= own && !line.trim().is_empty());
-        let all: Vec<_> = std::iter::once(first).chain(rest).collect();
-        let more = if all.len() > MOST { "\n…" } else { "" };
-        Some(all[..all.len().min(MOST)].join("\n") + more)
-    }
-
-    /// The line of the project's file that the selected widget is on.
-    fn line_of_selected(&self) -> Option<usize> {
-        fn in_order(widget: &data_structures::types::types::Widget, all: &mut Vec<WidgetId>) {
-            all.push(widget.id);
-            widget.children.iter().for_each(|child| in_order(child, all));
-        }
-        let order = |view: &AppView| {
-            let mut all = Vec::new();
-            in_order(view.hierarchy.root(), &mut all);
-            all
-        };
-        let selected = self.selected_widget()?.id;
-        let page = self.views.get(&self.selected_view_id)?;
-        let here = order(page);
-        let at = here.iter().position(|id| *id == selected)?;
-        // Widgets have other numbers in the file, but the same order.
-        let read = project_file::read(&self.file.known.text).ok()?;
-        let view = read.data.views.values().find(|view| view.name == page.name)?;
-        let there = order(view);
-        let id = there.get(at).filter(|_| there.len() == here.len())?;
-        read.lines.widgets.get(&(view.id, *id)).copied()
-    }
-
-    /// Sends what was typed to the AI, once the project is in its file.
-    fn send_to_ai(&mut self) -> Task<Message> {
-        let (Some(text), Some(path)) = (self.chat.to_send(), self.save_path.clone()) else {
-            return Task::none();
-        };
-        let mut saving = Task::none();
-        if self.unsaved_changes {
-            saving = self.handle(Message::SaveProject);
-            if self.unsaved_changes {
-                // The line above says why, or asks which version to keep.
-                self.chat.failed("Not sent, because the project could not be saved.".to_string());
-                return saving;
-            }
-        }
-        if self.chat.project.as_ref() != Some(&path) {
-            self.chat.session = None;
-            self.chat.project = Some(path.clone());
-        }
-        let mut whole = match self.chat.session {
-            Some(_) => String::new(),
-            None => ai::introduction(self.settings.ai),
-        };
-        let selected = self.text_of_selected().map(|text| format!(". In the project it is written like this:\n{text}\n"));
-        whole += &format!("[{}{}]\n\n{text}", self.what_is_seen().1, selected.unwrap_or_default());
-        let folder = path.parent().map(PathBuf::from).unwrap_or_default();
-        let sent = tools::open(&path).and_then(|(door, wishes)| {
-            let window = door.file.clone();
-            let ask = ai::Ask { program: self.settings.ai, folder, session: self.chat.session.clone(), text: whole, window };
-            let (running, said) = ask.send()?;
-            Ok((door, wishes, running, said))
-        });
-        match sent {
-            Ok((door, wishes, running, said)) => {
-                // Each message is a build of its own, to be undone at once.
-                self.live.build = None;
-                self.mark_fresh();
-                self.has_seen();
-                let turn = self.chat.sent(text, running, door);
-                let said = Task::run(said, move |said| Message::Chat(views::chat::Message::Said(turn, said)));
-                // Tests ask for things themselves.
-                let wishes = match cfg!(test) {
-                    true => Task::none(),
-                    false => Task::run(wishes, move |wish| Message::Tool(turn, wish)),
-                };
-                Task::batch([saving, said, wishes])
-            }
-            Err(problem) => {
-                self.chat.failed(problem);
-                saving
-            }
-        }
-    }
-
-    /// Asks the program how it is signed in, away from the window.
-    fn check_sign_in(&mut self) -> Task<Message> {
-        self.chat.check_again();
-        let program = self.settings.ai;
-        let (send, answer) = iced::futures::channel::oneshot::channel();
-        std::thread::spawn(move || {
-            let _ = send.send(program.sign_in());
-        });
-        Task::future(async move {
-            let sign_in = answer.await.unwrap_or(ai::SignIn::Unknown);
-            Message::Chat(views::chat::Message::Checked(program, sign_in))
-        })
-    }
-
-    fn update_chat(&mut self, message: views::chat::Message) -> Task<Message> {
-        use views::chat::Message as Chat;
-
-        match message {
-            Chat::Toggle => {
-                self.chat.open = !self.chat.open;
-                if self.chat.open && !self.chat.is_checked() {
-                    return self.check_sign_in();
-                }
-            }
-            Chat::Pick(program) if program != self.settings.ai && !self.chat.is_busy() => {
-                self.settings.ai = program;
-                self.chat.with_another(program);
-                let saved = match self.settings.save() {
-                    Ok(()) => Task::none(),
-                    Err(error) => Task::done(Message::PersistenceError(error)),
-                };
-                return Task::batch([saved, self.check_sign_in()]);
-            }
-            Chat::Pick(_) => {}
-            Chat::Check => return self.check_sign_in(),
-            Chat::Checked(program, sign_in) => {
-                if program == self.settings.ai {
-                    self.chat.checked(sign_in);
-                }
-            }
-            Chat::SignIn => {
-                if let Err(problem) = self.settings.ai.open_sign_in() {
-                    self.chat.failed(problem);
-                }
-            }
-            Chat::MayCost => self.chat.may_cost(),
-            Chat::Typed(action) => self.chat.input.perform(action),
-            Chat::Send => return self.send_to_ai(),
-            Chat::Said(turn, said) => {
-                let built = self.live.build.is_some();
-                self.chat.said(turn, said, built);
-            }
-            Chat::Stop => self.chat.stop(),
-            Chat::New => self.chat.start_over(),
-            Chat::SaveProject => return Task::done(Message::SaveProject),
-            Chat::Terminal => {
-                let said = match &self.save_path {
-                    Some(path) => command::guide::write_beside(path),
-                    None => Err("Save the project first, so that an AI can find it.".to_string()),
-                };
-                self.file.news = Some(match said {
-                    Ok(said) => follow::News::Done(said),
-                    Err(problem) => follow::News::Problem(problem),
-                });
-            }
-            Chat::TakeBack => return self.take_back(),
-            Chat::SaveTemplate => {
-                self.selected_view = navigation_bar::ViewSelection::Main;
-                if self.selected_widget().is_none()
-                    && let Some(view) = self.views.get_mut(&self.selected_view_id)
-                {
-                    let root = view.hierarchy.root().id;
-                    view.hierarchy.set_selected_ids([root].into());
-                    self.focused_row = Some(root);
-                    self.update_widget_preview_content_for(root);
-                }
-                return self.add_view_from(views::template_picker::Message::SaveToggled(true));
-            }
-            // An address is something to look at first, not to open.
-            Chat::Link(link) => return iced::clipboard::write(link).discard(),
-        }
-        Task::none()
+        task
     }
 
     /// Has the preview outline what somebody else just changed.
@@ -3057,7 +2839,9 @@ impl AdUiBuilder {
         let Some(build) = self.live.build.take() else {
             return Task::none();
         };
-        self.push_whole_undo();
+        self.push_undo();
+        let whole = self.whole();
+        self.undo_stack.last_mut().expect("just pushed").whole = whole;
         self.restore_whole(&build.before)
     }
 
@@ -3265,7 +3049,6 @@ impl AdUiBuilder {
             pending_new_project: false,
             file: Default::default(),
             live: Default::default(),
-            chat: Default::default(),
         };
         builder.regenerate_code();
         builder
@@ -4754,250 +4537,6 @@ flows:
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
-    fn chat(app: &mut AdUiBuilder, message: views::chat::Message) {
-        settle(app, Message::Chat(message));
-    }
-
-    /// Types a message to the AI and sends it. Nothing is started in tests.
-    fn ask(app: &mut AdUiBuilder, what: &str) {
-        use iced::widget::text_editor::{Action, Edit};
-        chat(app, views::chat::Message::Typed(Action::Edit(Edit::Paste(Arc::new(what.to_string())))));
-        chat(app, views::chat::Message::Send);
-        assert!(app.chat.is_busy(), "{what}");
-    }
-
-    /// The first number is the message it answers.
-    fn ai_says(app: &mut AdUiBuilder, turn: usize, all: &[ai::Said]) {
-        for said in all {
-            chat(app, views::chat::Message::Said(turn, said.clone()));
-        }
-    }
-
-    fn with_text(file: &std::path::Path, from: &str, to: &str) {
-        let text = std::fs::read_to_string(file).unwrap().replace("\r\n", "\n");
-        assert!(text.contains(from), "{from}");
-        std::fs::write(file, text.replacen(from, to, 1)).unwrap();
-    }
-
-    const HELP: &str = "\n  Help:\n    layout: { column: , children: [ { text: Hello from Help } ] }\nflows:\n";
-
-    /// A window for the pictures, as the app opens it.
-    fn editor_window(app: &mut AdUiBuilder) -> window::Id {
-        let id = window::Id::unique();
-        let _ = app.update(Message::WindowOpened(id, WindowEnum::Editor));
-        id
-    }
-
-    #[test]
-    fn a_message_to_the_ai_is_one_build() {
-        use ai::Said;
-        let (mut app, file) = order_screen("chat");
-        chat(&mut app, views::chat::Message::Toggle);
-        let button = app.views[&app.selected_view_id].hierarchy.root().id;
-        app.views.get_mut(&app.selected_view_id).unwrap().hierarchy.set_selected_ids([button].into());
-        assert!(app.text_of_selected().unwrap().starts_with("      container:"), "{:?}", app.text_of_selected());
-        assert!(app.what_is_seen().1.contains("Order screen"), "{:?}", app.what_is_seen());
-
-        // What is not in the file yet goes there first.
-        app.app_name = "Renamed".to_string();
-        app.regenerate_code();
-        ask(&mut app, "Add a help page");
-        assert!(!app.unsaved_changes);
-        assert!(std::fs::read_to_string(&file).unwrap().contains("Renamed"));
-
-        ai_says(&mut app, 1, &[Said::Session("s".into()), Said::Reply, Said::Text("On it.".into())]);
-        with_text(&file, "\nflows:\n", HELP);
-        heard(&mut app, &file);
-        assert_eq!(app.views[&app.selected_view_id].name, "Help");
-        ai_says(&mut app, 1, &[Said::Ended]);
-        assert!(!app.chat.is_busy() && app.chat.session.as_deref() == Some("s"));
-        assert_eq!(app.live.build.as_ref().unwrap().steps, 1);
-
-        // The next one is undone without the one before.
-        ask(&mut app, "And say more");
-        with_text(&file, "Hello from Help", "Ask us");
-        heard(&mut app, &file);
-        // Something the first one still says does not count.
-        ai_says(&mut app, 1, &[Said::Ended]);
-        assert!(app.chat.is_busy());
-        ai_says(&mut app, 2, &[Said::Ended]);
-        chat(&mut app, views::chat::Message::TakeBack);
-        assert_eq!(app.views.len(), 2);
-        app.selected_view_id = app.views.values().find(|view| view.name == "Help").unwrap().id;
-        assert!(shows_text(&app, "Hello from Help"));
-
-        chat(&mut app, views::chat::Message::SaveTemplate);
-        assert!(app.template_state.saving.is_some());
-        drop(app);
-        let _ = std::fs::remove_dir_all(file.parent().unwrap());
-    }
-
-    /// Asks for things the way an AI's program does, over all there is in
-    /// between, and returns what it hears. The first is whether it went well.
-    fn wishes(app: &mut AdUiBuilder, turn: usize, all: &[(&str, serde_json::Value)]) -> Vec<(bool, String)> {
-        use iced::futures::StreamExt;
-        let (door, mut requests) = tools::open(app.save_path.as_ref().unwrap()).unwrap();
-        let all: Vec<_> = all.iter().map(|(tool, input)| (tool.to_string(), input.clone())).collect();
-        let asking = std::thread::spawn(move || {
-            let said = all.iter().map(|(tool, input)| {
-                let line = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                    "params": { "name": tool, "arguments": input } });
-                let said = command::tools::answer(&line.to_string(), &door.file).unwrap();
-                let text = said["result"]["content"][0]["text"].as_str().unwrap().to_string();
-                (said["result"]["isError"] == false, text)
-            });
-            said.collect::<Vec<_>>()
-        });
-        // It ends once the way in is closed.
-        while let Some(request) = iced::futures::executor::block_on(requests.next()) {
-            settle(app, Message::Tool(turn, request));
-        }
-        asking.join().unwrap()
-    }
-
-    #[test]
-    fn an_ai_works_in_the_window() {
-        use serde_json::json;
-        let (mut app, file) = order_screen("tools");
-        chat(&mut app, views::chat::Message::Toggle);
-        ask(&mut app, "Make it nice");
-        let project = |app: &AdUiBuilder| app.as_files().text;
-        let start = project(&app);
-        let said = wishes(&mut app, 1, &[
-            ("set_design", json!({ "system": "moonveil", "theme": "high contrast" })),
-            ("set_design", json!({ "theme": "Dracula" })),
-            ("list_templates", json!({})),
-            ("add_template", json!({ "template": "List", "type": "Order", "name": "All orders" })),
-            ("add_template", json!({ "template": "Dialog", "at": "pages/All orders" })),
-            ("add_template", json!({ "template": "Dilog" })),
-            ("change_project", json!({ "changes": [
-                { "at": "pages/Help", "yaml": "layout: { column: , children: [ { text: Hello from Help } ] }" },
-                { "at": "app", "yaml": "Shop" },
-            ] })),
-            ("add_template", json!({ "template": "App shell" })),
-        ]);
-        for (at, (well, says)) in [
-            (true, "Moonveil, with the theme High contrast"),
-            (false, "no theme `Dracula`"),
-            (true, "App shell"),
-            (true, "# pages/All orders"),
-            (true, "pages/All orders"),
-            (false, "no template `Dilog`"),
-            (true, "pages/Help"),
-            (true, "Done: "),
-        ].iter().enumerate() {
-            assert!(said[at].0 == *well && said[at].1.contains(says), "{at}: {:?}", said[at]);
-            if *well && ![2].contains(&at) {
-                assert!(said[at].1.contains("No problems."), "{}", said[at].1);
-            }
-        }
-        if std::env::var_os("SHOW").is_some() {
-            said.iter().for_each(|(well, said)| println!("--- {well}\n{said}"));
-        }
-        assert!(std::fs::read_to_string(&file).unwrap().contains("Hello from Help") && !app.unsaved_changes);
-        assert_eq!(app.app_name, "Shop");
-        assert_eq!(app.live.build.as_ref().unwrap().steps, 5);
-
-        // One that does not work does nothing at all.
-        let now = project(&app);
-        let steps = app.undo_stack.len();
-        let said = wishes(&mut app, 1, &[("change_project", json!({ "changes": [
-            { "at": "app", "yaml": "Other" },
-            { "at": "pages/Help/layout", "yaml": "buton: Go" },
-        ] }))]);
-        assert!(!said[0].0 && said[0].1.contains("Nothing was changed") && said[0].1.contains("in pages/Help"), "{said:?}");
-        assert_eq!((project(&app), app.undo_stack.len()), (now, steps));
-
-        // The person does something as well. That stays, and the AI hears of it.
-        let page = app.views.values().find(|view| view.name == "Help").unwrap().id;
-        let msg = add_views::Message::RenameView(page, "About".to_string());
-        settle(&mut app, Message::ViewMessages(ViewMessage::AddViews(msg)));
-        let change = ("change_project", json!({ "changes": [{ "find": "Hello from Help", "replace": "Ask us" }] }));
-        let said = wishes(&mut app, 1, &[change.clone(), ("read_project", json!({ "at": "pages/About" })), change]);
-        assert!(!said[0].0 && said[0].1.contains("the person changed"), "{said:?}");
-        assert!(said[1].1.contains("Hello from Help") && said[2].0, "{said:?}");
-        assert!(project(&app).contains("Ask us") && project(&app).contains("About"));
-
-        let said = wishes(&mut app, 1, &[
-            ("save_template", json!({ "at": "pages/About", "name": "My about" })),
-            ("save_template", json!({ "at": "pages/About", "name": "my about" })),
-            ("list_templates", json!({})),
-            ("try_out", json!({ "page": "About", "size": "400x300" })),
-            ("look_up", json!({ "words": ["design"] })),
-        ]);
-        assert!(said[0].0 && !said[1].0 && said[2].1.contains("- My about"), "{said:?}");
-        assert!(said[3].0 && said[4].1.contains("Moonveil"), "{said:?}");
-
-        // What comes too late is not done, and all of it goes at once.
-        ai_says(&mut app, 1, &[ai::Said::Ended]);
-        let said = wishes(&mut app, 1, &[("set_design", json!({ "system": "Iced" }))]);
-        assert!(!said[0].0 && said[0].1.contains("stopped"), "{said:?}");
-        chat(&mut app, views::chat::Message::TakeBack);
-        assert_eq!(project(&app), start);
-        drop(app);
-        let _ = std::fs::remove_dir_all(file.parent().unwrap());
-    }
-
-    #[test]
-    fn keys_belong_to_the_field_they_are_typed_in() {
-        let press = |key: keyboard::Key, modifiers, status| {
-            let event = event::Event::Keyboard(keyboard::Event::KeyPressed {
-                modified_key: key.clone(),
-                physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
-                location: keyboard::Location::Standard,
-                text: None,
-                repeat: false,
-                key,
-                modifiers,
-            });
-            handle_event(event, status, window::Id::unique())
-        };
-        let delete = keyboard::Key::Named(keyboard::key::Named::Delete);
-        let undo = keyboard::Key::Character("z".into());
-        let (none, ctrl) = (keyboard::Modifiers::empty(), keyboard::Modifiers::CTRL);
-        assert!(press(delete.clone(), none, event::Status::Captured).is_none());
-        assert!(press(undo.clone(), ctrl, event::Status::Captured).is_none());
-        assert!(matches!(press(delete, none, event::Status::Ignored), Some(Message::DeleteFocusedRow)));
-        assert!(matches!(press(undo, ctrl, event::Status::Ignored), Some(Message::Undo)));
-        let save = keyboard::Key::Character("s".into());
-        assert!(matches!(press(save, ctrl, event::Status::Captured), Some(Message::SaveProject)));
-    }
-
-    /// Pictures of the conversation, to look at.
-    #[test]
-    #[ignore]
-    fn chat_pictures() {
-        use ai::{Program, Said, SignIn};
-        use views::chat::Message as Chat;
-        let (mut app, file) = order_screen("chat-pictures");
-        let id = editor_window(&mut app);
-        chat(&mut app, Chat::Toggle);
-        chat(&mut app, Chat::Checked(Program::Claude, SignIn::None));
-        shoot("chat-signed-out", [1500.0, 900.0], app.view(id), &app);
-        chat(&mut app, Chat::Checked(Program::Claude, SignIn::Plan("Claude max".into())));
-        ask(&mut app, "Add a page that explains how orders work, with a menu to get there.");
-        ai_says(
-            &mut app,
-            1,
-            &[
-                Said::Session("s".into()),
-                Said::Did("Read the guide".into()),
-                Said::Reply,
-                Said::Text("First the page with its **title**, then the sections:\n\n- how to order\n- how to pay".into()),
-                Said::Did("Chose the design Moonveil".into()),
-                Said::Did("Changed types/Order, pages/Orders".into()),
-                Said::Refused("WebFetch: https://example.com".into()),
-            ],
-        );
-        with_text(&file, "\nflows:\n", HELP);
-        heard(&mut app, &file);
-        shoot("chat-working", [1500.0, 900.0], app.view(id), &app);
-        ai_says(&mut app, 1, &[Said::Reply, Said::Text("The page is there.".into()), Said::Ended]);
-        shoot("chat-done", [1500.0, 900.0], app.view(id), &app);
-        drop(app);
-        let _ = std::fs::remove_dir_all(file.parent().unwrap());
-    }
-
     /// The window goes where an AI is at work, unless the person went
     /// elsewhere, and all of it can be taken back at once.
     #[test]
@@ -5037,6 +4576,32 @@ flows:
         assert_eq!(app.views.len(), 3);
         drop(app);
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// What a text field did with a key is not done to the project as well.
+    #[test]
+    fn keys_belong_to_the_field_they_are_typed_in() {
+        let press = |key: keyboard::Key, modifiers, status| {
+            let event = event::Event::Keyboard(keyboard::Event::KeyPressed {
+                modified_key: key.clone(),
+                physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+                location: keyboard::Location::Standard,
+                text: None,
+                repeat: false,
+                key,
+                modifiers,
+            });
+            handle_event(event, status, window::Id::unique())
+        };
+        let delete = keyboard::Key::Named(keyboard::key::Named::Delete);
+        let undo = keyboard::Key::Character("z".into());
+        let (none, ctrl) = (keyboard::Modifiers::empty(), keyboard::Modifiers::CTRL);
+        assert!(press(delete.clone(), none, event::Status::Captured).is_none());
+        assert!(press(undo.clone(), ctrl, event::Status::Captured).is_none());
+        assert!(matches!(press(delete, none, event::Status::Ignored), Some(Message::DeleteFocusedRow)));
+        assert!(matches!(press(undo, ctrl, event::Status::Ignored), Some(Message::Undo)));
+        let save = keyboard::Key::Character("s".into());
+        assert!(matches!(press(save, ctrl, event::Status::Captured), Some(Message::SaveProject)));
     }
 
     #[test]

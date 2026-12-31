@@ -109,13 +109,12 @@ impl<Before> Live<Before> {
         }
     }
 
-    /// The line above the page while something is built. Nothing can be taken
-    /// back while `busy`.
-    pub fn view<'a>(&'a self, busy: bool) -> Option<Element<'a, Message>> {
+    /// The line above the page while something is built.
+    pub fn view(&self) -> Option<Element<'_, Message>> {
         let build = self.build.as_ref().filter(|build| !build.hidden)?;
         let steps = match build.steps {
-            1 => "1 change".to_string(),
-            steps => format!("{steps} changes"),
+            1 => "1 change to the file".to_string(),
+            steps => format!("{steps} changes to the file"),
         };
         let line = row![
             icon::bot().size(ui::TITLE),
@@ -126,7 +125,7 @@ impl<Before> Live<Before> {
             button(text("Undo all of it").size(ui::BODY))
                 .padding([4, 10])
                 .style(button::secondary)
-                .on_press_maybe((!busy).then_some(Message::TakeBack)),
+                .on_press(Message::TakeBack),
             button(icon::x().size(ui::SMALL)).padding(6).style(button::text).on_press(Message::Dismiss),
         ];
         Some(
