@@ -5,7 +5,6 @@ use crate::data_structures::properties::properties::*;
 use crate::data_structures::types::type_implementations::*;
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
 use crate::design_system::Prop;
-use crate::styles::container::*;
 use crate::views::design_controls::shows_own_control;
 use crate::views::add_widgets::Message;
 use crate::views::theme_and_stylefn_builder::{CustomThemes, ThemePaneEnum};
@@ -247,7 +246,7 @@ fn batch_length_picker<'a>(
                     .style(text::warning),
             )
             .padding(Padding::from([2, 5]))
-            .style(error_box),
+            .style(container::problem),
         )
     } else {
         None

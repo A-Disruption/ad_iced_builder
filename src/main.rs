@@ -1,5 +1,5 @@
 use iced::Widget as _;
-use iced::widget::{button, column, container, row, text, text_editor};
+use crate::ui::widget::{button, column, container, row, rule, text, text_editor};
 use iced::{Element, Length, Subscription, Task, Theme, event, keyboard, window};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -392,6 +392,20 @@ impl AdUiBuilder {
     /// The theme the project is drawn in, as opposed to the builder.
     fn project_theme(&self) -> &Theme {
         self.moon_host.as_ref().unwrap_or(&self.theme)
+    }
+
+    /// What the project goes by: its file's name, once it has one.
+    fn project_name(&self) -> String {
+        let file = self.save_path.as_ref().and_then(|path| path.file_stem());
+        file.map_or_else(|| self.app_name.clone(), |name| name.to_string_lossy().into_owned())
+    }
+
+    fn saved(&self) -> navigation_bar::Saved {
+        match (&self.save_path, self.unsaved_changes) {
+            (None, _) => navigation_bar::Saved::Never,
+            (_, true) => navigation_bar::Saved::Changed,
+            (_, false) => navigation_bar::Saved::Yes,
+        }
     }
 
     fn title(&self, window_id: window::Id) -> String {
@@ -1513,17 +1527,16 @@ impl AdUiBuilder {
             Some(selected_window) => self.windows.get(&selected_window),
             None => None,
         };
-        let code_view = full_code_view::view(
-            Some(self.export_bar()),
-            &self.generated_files,
-            &self.active_code_tab,
-            &self.code_view_content,
-        )
-        .map(|msg| Message::ViewMessages(ViewMessage::WidgetTree(msg)));
-
         let view = match self.selected_view {
             navigation_bar::ViewSelection::Main => self.main_panes(),
-            //             navigation_bar::ViewSelection::Code => {}
+            navigation_bar::ViewSelection::Code => full_code_view::view(
+                Some(self.export_bar()),
+                &self.generated_files,
+                &self.active_code_tab,
+                &self.code_view_content,
+            )
+            .map(|msg| Message::ViewMessages(ViewMessage::WidgetTree(msg)))
+            .boxed(),
             navigation_bar::ViewSelection::Schema if self.rows_page.open => {
                 views::rows_page::view(&self.rows_page, self.database.starting().is_some())
                     .map(|msg| {
@@ -1550,19 +1563,14 @@ impl AdUiBuilder {
                 .custom_styles
                 .view(&self.theme)
                 .map(|msg| Message::ViewMessages(ViewMessage::ThemeBuilder(msg))).boxed(),
-            //            navigation_bar::ViewSelection::WidgetStyleBuilder => {}
             navigation_bar::ViewSelection::Settings => {
-                row![
-                    settings_views::window_settings::view(
-                        &self.windows,
-                        &self.views,
-                        &self.theme,
-                        self.settings.look,
-                    )
-                        .map(|msg| Message::ViewMessages(ViewMessage::WindowSettings(msg))),
-                    // Right side
-                    code_view
-                ]
+                settings_views::window_settings::view(
+                    &self.windows,
+                    &self.views,
+                    &self.theme,
+                    self.settings.look,
+                )
+                .map(|msg| Message::ViewMessages(ViewMessage::WindowSettings(msg)))
                 .boxed()
             }
             navigation_bar::ViewSelection::Actions => {
@@ -1576,7 +1584,6 @@ impl AdUiBuilder {
                     .boxed()
             }
 
-            _ => container("No done, sorry :(").boxed(),
         };
 
         let Some(window) = self.windows.get(&window_id) else {
@@ -1591,25 +1598,31 @@ impl AdUiBuilder {
 
         let content: Element<'a, Message> = match window.windowtype {
             WindowEnum::Editor => {
-                let content = if self.selected_view == navigation_bar::ViewSelection::Actions {
-                    container(view).height(Length::Fill).width(Length::Fill)
-                } else {
-                    container(view)
-                        .padding(10)
-                        .height(Length::Fill)
-                        .width(Length::Fill)
+                use navigation_bar::ViewSelection as Page;
+
+                // The graphs go to the edge; everything else keeps off it.
+                let room = match self.selected_view {
+                    Page::Actions | Page::Schema => 0,
+                    Page::Main => 6,
+                    _ => 12,
+                };
+                let content =
+                    container(view).padding(room).height(Length::Fill).width(Length::Fill);
+                let around = |it: Element<'a, navigation_bar::Message>| {
+                    it.map(|message| Message::ViewMessages(ViewMessage::NavigationBar(message)))
                 };
 
-                column![
-                    navigation_bar::navigation_bar(&self.selected_view, self.settings.look.theme()).map(
-                        |selection| Message::ViewMessages(ViewMessage::NavigationBar(selection))
-                    ),
-                ]
+                let page = column![around(navigation_bar::project(
+                    self.project_name(),
+                    self.saved()
+                ))]
                 .extend(self.file.news.as_ref().map(|news| {
                     follow::view(news, self.save_path.as_deref()).map(Message::File).boxed()
                 }))
-                .push(content.boxed())
-                .boxed()
+                .push(content.boxed());
+
+                row![around(navigation_bar::pages(&self.selected_view)), rule::vertical(1), page]
+                    .boxed()
             }
             WindowEnum::Visualizer => {
                 self.project_window(window.view_to_display(self.selected_view_id))
@@ -1960,7 +1973,7 @@ impl AdUiBuilder {
             // The title bar is also the drag handle: a pane can only be
             // rearranged by something the cursor can grab.
             let title_bar = pane_grid::TitleBar::new(
-                text(kind.title()).size(12).style(text::secondary),
+                text(kind.title()).size(ui::SMALL).style(text::secondary),
             )
             .controls(pane_grid::Controls::new(
                 button(text(if is_maximized { "\u{2013}" } else { "\u{2922}" }).size(12))
@@ -1974,7 +1987,7 @@ impl AdUiBuilder {
 
             pane_grid::Content::new(body)
                 .title_bar(title_bar)
-                .style(styles::container::pane)
+                .style(container::pane)
         })
         .width(Length::Fill)
         .height(Length::Fill)
@@ -4298,7 +4311,7 @@ mod tests {
     fn screens() {
         use navigation_bar::ViewSelection as Page;
 
-        let pages = std::env::var("PAGES").unwrap_or("main,design,styles,settings".to_string());
+        let pages = std::env::var("PAGES").unwrap_or("main,design,styles,settings,code".to_string());
         let look = std::env::var("LOOK").map_or(0, |look| look.parse().unwrap());
         let mut app = orders_app();
         let types = app.type_system.structs.keys().copied().collect::<Vec<_>>();
@@ -4316,6 +4329,7 @@ mod tests {
             ("design", Page::Design),
             ("styles", Page::ThemeBuilder),
             ("settings", Page::Settings),
+            ("code", Page::Code),
         ] {
             if !pages.split(',').any(|it| it == name) {
                 continue;

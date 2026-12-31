@@ -4442,7 +4442,7 @@ fn rows_field<'a>(h: &'a WidgetHierarchy, widget: &Widget) -> Element<'a, Messag
     let id = widget.id;
     let code = widget.properties.rows_from.clone();
     if h.lists.is_empty() && code.is_empty() {
-        return text("To show rows from your state, add a list of a struct to it on the Schema page.")
+        return text("To show rows from your state, add a list of a struct to it on the Data page.")
             .size(LABEL_SIZE)
             .style(text::secondary)
             .boxed();
