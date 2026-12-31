@@ -1448,7 +1448,10 @@ fn generate_verticalslider(
         props.slider_width,
         iced::widget::vertical_slider::VerticalSlider::<f32, Theme>::DEFAULT_WIDTH
     ) {
-        b.add_height(Length::Fixed(props.slider_width));
+        b.add_width(Length::Fixed(props.slider_width));
+    }
+    if props.height != Length::Fill {
+        b.add_height(props.height);
     }
 
     let default_style = props

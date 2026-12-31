@@ -1745,7 +1745,8 @@ fn build_vertical_slider_preview<'a>(
         move |value| event(widget.id, current_view_id, "on_change", [Arg::Number(value.into())]),
     )
     .step(props.slider_step)
-    .width(props.slider_width);
+    .width(props.slider_width)
+    .height(props.height);
 
     if let Some(style_name) = selected_widget_style_name(widget, current_view_id, all_views) {
         let style_name = style_name.to_string();

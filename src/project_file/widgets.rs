@@ -892,6 +892,27 @@ impl Reader<'_> {
             }
         }
 
+        // A style by a name nobody knows is drawn as if there was none.
+        let named = Prop::style_in(system);
+        let named = widget.design.overrides.get(&named).map(value_text).filter(|style| style != "own");
+        let set = |key: &str| now[key].as_str().map(str::to_string);
+        let mut styles = vec![("active_style_name", set("active_style_name"))];
+        match names_a_style(kind, system) {
+            true => styles.push(("style", named)),
+            false => styles.push(("style", set("custom_style_name"))),
+        }
+        for (word, style) in styles {
+            let Some(style) = style.filter(|style| !style.is_empty()) else { continue };
+            let known = crate::views::design_controls::style_names(kind, system, self.book.styles);
+            if !known.is_empty() && !known.contains(&style) {
+                let kind = word_for(kind);
+                self.troubles.hint(
+                    first.line,
+                    format!("`{word}`: {system} has no style `{style}` for a {kind}. It has: {}", known.join(", ")),
+                );
+            }
+        }
+
         // What follows from the rest.
         let has = |key: &str| written.iter().any(|written| written == key);
         if has("padding") && !has("padding_mode") {

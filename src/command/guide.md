@@ -18,7 +18,7 @@ A project is one text file, `name.adui`, in YAML. It becomes a desktop applicati
 3. `PROGRAM check shop.adui` says what is wrong, with line numbers. Do this after every step, and put it right before the next. `hint` lines do not stop anything, but are usually right.
 4. `PROGRAM press shop.adui title="No light" add` uses the application and says what changed in the state and what was saved (more below). This is how you find out that a flow does what it should. Try what should fail as well.
 5. `PROGRAM picture shop.adui page.png title="No light" add` draws it. Look at the picture: it shows what `check` cannot, such as text that does not fit or a gap that looks wrong.
-6. `PROGRAM describe pick_list` says everything about one kind of widget; `describe shop.adui` lists what is in a project, with the state each page has. Look things up rather than guess: there are many settings.
+6. `PROGRAM describe pick_list` says everything about a kind of widget; `describe shop.adui` lists what is in a project, with the state each page has. Look things up rather than guess: there are many settings. Look up all you need for a step at once, as in `describe slider radio pick_list`.
 
 Never touch `name.test.db`, the person's own test data. `press` and `picture` do not use it.
 
@@ -76,7 +76,9 @@ It has a menu beside its pages, a choice from the rows of another list, a day, a
 {press}
 ## Looks
 
-Leave looks to the design. Put `role: page` on a container around everything, `role: card` on a container around what belongs together, `lead: true` on the title and on the main button. The widgets inside follow, except on a page inside a `view_reference`, which needs a container with a role of its own. They stay right when the person changes the design. Set sizes and styles by hand only where that is not enough, and then with the steps of the design, as in `spacing: MD`.
+A project is drawn in one of two design systems. `design: Moonveil` at the top of the file chooses it; without that line it is Iced. Each has styles of its own by name, so look up those of the one you use.
+
+Leave the rest to the design. Put `role: page` on a container around everything, `role: card` on a container around what belongs together, `lead: true` on the title and on the main button. The widgets inside follow, except on a page inside a `view_reference`, which needs a container with a role of its own. They stay right when the person changes the design. Set sizes and styles by hand only where that is not enough, and then with the steps of the design, as in `spacing: MD`.
 
 A `column` or `row` is as large as what is in it, unless it has `width: fill` or `height: fill`. What should fill the window has to say so all the way down.
 

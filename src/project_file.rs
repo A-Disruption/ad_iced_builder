@@ -26,6 +26,7 @@ use crate::enum_builder::{
 use crate::logic::flows::ways_out;
 use crate::logic::project::Project;
 use crate::persistence::{FORMAT_VERSION, ProjectData, ProjectDataRef};
+use crate::views::theme_and_stylefn_builder::CustomThemes;
 use iced::Point;
 use serde_json::{Map, Value as Json, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -67,6 +68,8 @@ pub struct Book<'a> {
     pub types: &'a TypeSystem,
     pub pages: &'a [(Uuid, String)],
     pub design: &'a Design,
+    /// The styles the person made.
+    pub styles: &'a CustomThemes,
 }
 
 impl Book<'_> {
@@ -296,14 +299,16 @@ fn read_design(node: Option<&Node>, troubles: &mut Troubles) -> Design {
     let Some(node) = node.filter(|node| !node.is_empty()) else { return Design::default() };
     let start = as_json(Design::default());
     let mut now = start.clone();
-    for entry in node.entries() {
+    // `design: Moonveil` can only mean one thing.
+    let short = node.as_text().map(|_| Node::map().with("system", node.clone()));
+    for entry in short.as_ref().unwrap_or(node).entries() {
         let value = &entry.value;
         match entry.key.as_str() {
             "system" => {
                 let word = value.as_text().unwrap_or_default();
                 match DesignSystem::ALL.iter().find(|system| system.to_string().eq_ignore_ascii_case(word)) {
                     Some(system) => now["system"] = as_json(system),
-                    None => troubles.add(entry.line, "There are two design systems: Iced and Moonveil"),
+                    None => troubles.add(value.line, format!("There is no design system `{word}`. There are two: Iced and Moonveil")),
                 }
             }
             "moon_theme" => now["moon_theme"] = onto(&start["moon_theme"], value),
@@ -464,7 +469,8 @@ pub fn write(data: &ProjectDataRef<'_>) -> String {
     views.sort_by_key(|view| view.order);
     let pages = apart(views.iter().map(|view| (view.id, view.name.as_str())), " ");
     let flow_names = apart(data.flows.iter().map(|flow| (flow.id, flow.name.as_str())), " ");
-    let book = Book { types: data.type_system, pages: &pages, design: data.design };
+    let styles = CustomThemes::new(&iced::Theme::Dark);
+    let book = Book { types: data.type_system, pages: &pages, design: data.design, styles: &styles };
     let project = Project::new(data.views, data.type_system, data.flows, None);
 
     if let Some(window) = data.window.and_then(|window| write_window(window, &book)) {
@@ -639,6 +645,22 @@ const PARTS: [&str; 10] = [
     "builder",
 ];
 
+/// Whether something was said to be so, in either of YAML's words for it.
+fn is_yes(node: Option<&Node>) -> bool {
+    matches!(node.and_then(Node::as_text), Some("true" | "yes"))
+}
+
+/// What has parts of its own is not a text or a list, which would be passed
+/// over without a word.
+fn has_parts(root: &Node, troubles: &mut Troubles) {
+    for key in ["window", "types", "pages", "flows", "builder"] {
+        if let Some(node) = root.get(key).filter(|node| !matches!(node.kind, Kind::Map(_) | Kind::Nothing)) {
+            let text = format!("`{key}:` has names of its own below it, and this is {}", node.kind.what());
+            troubles.add(node.line, text);
+        }
+    }
+}
+
 fn unknown(node: &Node, known: &[&str], what: &str, troubles: &mut Troubles) {
     for entry in node.entries() {
         if !known.contains(&entry.key.as_str()) {
@@ -653,6 +675,7 @@ fn unknown(node: &Node, known: &[&str], what: &str, troubles: &mut Troubles) {
 
 fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
     unknown(root, &PARTS, "A project", troubles);
+    has_parts(root, troubles);
     let text = |key: &str| root.get(key).and_then(Node::as_text);
     let mut data = ProjectData::new(text("app").unwrap_or("My app"));
     let mut lines = Lines::default();
@@ -726,7 +749,7 @@ fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
         // Both become a struct, but the main page's is called App.
         let names = types.structs.values().map(|def| &def.name);
         let mut names = names.chain(types.enums.values().map(|def| &def.name));
-        let is_main = entry.value.get("main").and_then(Node::as_text) == Some("true");
+        let is_main = is_yes(entry.value.get("main"));
         if !is_main && names.any(|name| to_snake_case(name) == to_snake_case(&entry.key)) {
             let text = format!("`{0}` is a type already. Give the page another name, such as `{0} details`", entry.key);
             troubles.note(entry.line, text);
@@ -741,9 +764,11 @@ fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
             (id, entry.key.clone())
         })
         .collect();
-    let book = Book { types, pages: &pages, design: &design };
+    let mut own_styles = CustomThemes::new(&iced::Theme::Dark);
+    own_styles.restore_styles(data.custom_styles.styles.clone());
+    let book = Book { types, pages: &pages, design: &design, styles: &own_styles };
 
-    let mains = page_nodes.iter().filter(|entry| entry.value.get("main").and_then(Node::as_text) == Some("true"));
+    let mains = page_nodes.iter().filter(|entry| is_yes(entry.value.get("main")));
     let mains: Vec<&str> = mains.map(|entry| entry.key.as_str()).collect();
     if mains.len() > 1 {
         troubles.add(root.line, format!("Only one page is the main one, and not {}", mains.join(" and ")));
@@ -754,7 +779,7 @@ fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
         unknown(node, &["main", "component", "state", "layout", "was"], "A page", troubles);
         let mut view = AppView::with_id(*id, name.clone(), order);
         view.is_main = mains.first().map_or(order == 0, |main| *main == name);
-        view._is_component = node.get("component").and_then(Node::as_text) == Some("true");
+        view._is_component = is_yes(node.get("component"));
         let before = was(node, "page").unwrap_or_else(|| format!("page {name}"));
         for entry in node.get("state").map(Node::entries).unwrap_or_default() {
             lines.state.insert((*id, entry.key.clone()), entry.line);
@@ -937,7 +962,7 @@ fn read_state(
     if let Some(label) = node.get("label").and_then(Node::as_text) {
         field.display_name = label.to_string();
     }
-    field.kept = node.get("kept").and_then(Node::as_text) == Some("true");
+    field.kept = is_yes(node.get("kept"));
     if field.kept && crate::logic::project::could_keep(&field.field_type, types).is_none() {
         let text = "Only a list of a type that has a `key` can be kept, as in `Vec<Order>`";
         troubles.note(entry.line, text);

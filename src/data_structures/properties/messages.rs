@@ -1205,7 +1205,7 @@ pub fn apply_property_change(
 
         PropertyChange::QRCodeData(url) => {
             properties.qrcode_link = url;
-            properties.qrcode_data = Some(qr_code::Data::new(&properties.qrcode_link).unwrap())
+            properties.qrcode_data = qr_code::Data::new(&properties.qrcode_link).ok();
         }
         PropertyChange::QRCodeCellSize(v) => properties.qrcode_cell_size = v,
 

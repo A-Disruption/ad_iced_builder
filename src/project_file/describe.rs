@@ -431,7 +431,7 @@ pub fn project(read: &Read) -> String {
 }
 
 pub fn overview() -> String {
-    "describe <widget>           all about one kind, such as `describe text_input`\n\
+    "describe <widget>...        all about one kind or several, such as `describe text_input slider`\n\
      describe widgets            the kinds there are\n\
      describe steps              what the steps of a flow are\n\
      describe <step>             one of them, such as `describe \"for each\"`\n\
@@ -448,6 +448,21 @@ one of the rows of Order.
 Left out, state starts empty, at 0, at false or with the first variant; with `starts:` it is any Rust.
 In Rust, Decimal is rust_decimal::Decimal, Date is chrono::NaiveDate and DateTime is chrono::NaiveDateTime.
 ";
+
+/// Says what is known about each word, or about all of them as one, such as
+/// `for each`.
+pub fn all_about(words: &[&str]) -> Result<String, String> {
+    if let [_, _, ..] = words
+        && let Ok(all) = words.iter().map(|word| about(word, None)).collect::<Result<Vec<_>, _>>()
+    {
+        return Ok(all.join("\n"));
+    }
+    match about(&words.join(" "), None) {
+        // Which one of them it is.
+        Err(problem) => Err(words.iter().find_map(|word| about(word, None).err()).unwrap_or(problem)),
+        known => known,
+    }
+}
 
 /// Says what is known about a word.
 pub fn about(word: &str, more: Option<&str>) -> Result<String, String> {

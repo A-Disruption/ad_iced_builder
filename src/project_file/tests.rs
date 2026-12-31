@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::code_gen_version_two::CodeGeneratorV2;
+use crate::data_structures::types::types::WidgetType;
 use crate::persistence::{SerializableThemesRef, deserialize_project};
 use crate::views::theme_and_stylefn_builder::CustomThemes;
 use std::collections::HashMap;
@@ -346,4 +347,65 @@ fn everything_can_be_described() {
     }
     let submit = describe::about("text_input", None).unwrap();
     assert!(submit.contains("name.on_submit, with the setting `on_submit: true`"), "{submit}");
+}
+
+/// What an AI wrote the first time one built something in the window.
+#[test]
+fn nothing_is_passed_over_without_a_word() {
+    let text = include_str!("sample.adui").replace("\r\n", "\n");
+    for design in ["design: Moonveil", "design: moonveil", "design:\n  system: Moonveil"] {
+        let read = read(&format!("{design}\n\n{text}")).unwrap();
+        assert_eq!(read.data.design.unwrap().system, DesignSystem::Moonveil, "{design}");
+    }
+    let wrong = |text: String| match read(&text) {
+        Err(troubles) => troubles,
+        Ok(_) => panic!("this went through: {text}"),
+    };
+    let troubles = wrong(format!("design: Moonvale\n\n{text}"));
+    assert!(troubles[0].line == 1 && troubles[0].text.contains("There are two"), "{troubles:?}");
+    let troubles = wrong(format!("window: Moonveil\n\n{text}"));
+    assert!(troubles[0].text.contains("names of its own"), "{troubles:?}");
+
+    let page = |design: &str, widget: &str| {
+        let text = format!("design: {design}\npages:\n  Main:\n    main: yes\n    layout: {{ column: , children: [ {widget} ] }}\n");
+        read(&text).unwrap_or_else(|troubles| panic!("{troubles:?}"))
+    };
+    let hints = |design: &str, widget: &str| page(design, widget).hints;
+    let button = "{ button: Go, style: Text, active_style_name: Background }";
+    assert_eq!(hints("Iced", button), []);
+    let found = hints("Moonveil", button);
+    assert!(found.len() == 2 && found.iter().all(|hint| hint.text.contains("Moonveil has no style")), "{found:?}");
+    assert_eq!(hints("Moonveil", "{ button: Go }"), []);
+    assert_eq!(hints("Moonveil", "{ slider: , style: Default }"), []);
+}
+
+#[test]
+fn what_follows_from_a_file_is_there() {
+    let text = "pages:\n  Main:\n    main: true\n    layout:\n      column:\n      children:\n        \
+                - markdown: \"# Hello\"\n        - qr_code: https://a.b\n        - vertical_slider:\n        \
+                - combo_box: Find\n          options: [One, Two]\n";
+    let data = read(text).unwrap_or_else(|troubles| panic!("{troubles:?}")).data;
+    let view = data.views.values().next().unwrap();
+    let mut seen = 0;
+    crate::schema::each_widget(view.hierarchy.root(), &mut |widget| {
+        let props = &widget.properties;
+        match widget.widget_type {
+            WidgetType::Markdown => assert_eq!(props.markdown_content.len(), 1),
+            WidgetType::QRCode => assert!(props.qrcode_data.is_some()),
+            WidgetType::VerticalSlider => assert_eq!(props.height, iced::Length::Fixed(200.0)),
+            WidgetType::ComboBox => assert_eq!(props.combobox_state.options(), ["One", "Two"]),
+            _ => return,
+        }
+        seen += 1;
+    });
+    assert_eq!(seen, 4);
+}
+
+#[test]
+fn several_are_described_at_once() {
+    let all = describe::all_about(&["slider", "radio"]).unwrap();
+    assert!(all.contains("name.on_change") && all.contains("radio: one of several"), "{all}");
+    assert!(describe::all_about(&["for", "each"]).is_ok());
+    let problem = describe::all_about(&["slider", "pick_lost"]).unwrap_err();
+    assert!(problem.contains("pick_list"), "{problem}");
 }

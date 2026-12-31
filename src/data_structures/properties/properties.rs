@@ -1384,6 +1384,13 @@ impl Properties {
             }
         }
     }
+    /// Makes what is not saved, but follows from what is.
+    pub fn post_load(&mut self) {
+        self.combobox_state = combo_box::State::new(self.combobox_options.clone());
+        self.markdown_content = markdown::Content::parse(&self.markdown_source.text()).items().to_vec();
+        self.qrcode_data = qr_code::Data::new(&self.qrcode_link).ok();
+    }
+
     pub fn for_widget_type(widget_type: WidgetType) -> Self {
         let mut props = Self::default();
 
@@ -1439,6 +1446,9 @@ impl Properties {
                 props.checkbox_label = "Check me".to_string();
                 props.width = Length::Shrink;
             }
+            // One that fills its column takes all of it, or none where that
+            // is only as high as what is in it.
+            WidgetType::VerticalSlider => props.height = Length::Fixed(200.0),
             WidgetType::Radio => {
                 props.radio_options =
                     vec!["Radio Option 1".to_string(), "Radio Option 2".to_string()];

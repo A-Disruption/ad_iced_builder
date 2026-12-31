@@ -18,7 +18,7 @@ const HELP: &str = "ad_iced_builder [project]            opens the builder
 ad_iced_builder check <project>      says what is wrong with a project, line by line
 ad_iced_builder guide                says all an AI has to know to build a project
 ad_iced_builder guide <project>      writes an AGENTS.md and a CLAUDE.md beside a project, for an AI to find
-ad_iced_builder describe [word]      says what there is to write in one
+ad_iced_builder describe [word]...   says what there is to write in one
 ad_iced_builder press <project> <what>...
                                      uses its widgets, and says what changed and what was saved
 ad_iced_builder picture <project> <file.png> [<what>...]
@@ -278,8 +278,8 @@ fn describe_words(rest: &[&str]) -> Said {
             describe::design(&project(path)?.data.design.unwrap_or_default())
         }
         ("icons", [part]) => describe::icons(part),
-        // `for each` without quotes.
-        _ => describe::about(&rest.join(" "), None)?,
+        // Several words at once, or `for each` without quotes.
+        _ => describe::all_about(rest)?,
     };
     Ok((text, true))
 }

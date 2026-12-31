@@ -777,6 +777,7 @@ tooltip
 vertical_slider
   active_style_name
   custom_style_name
+  height
   menu_item_enabled in a menu
   menu_item_icon_enabled
   menu_item_icon_family menu_item_icon_enabled: true
