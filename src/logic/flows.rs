@@ -1408,13 +1408,18 @@ macro_rules! values {
     };
 }
 
-fn values_of(node: &Node) -> Vec<&Value> {
-    values!(&node.kind, iter)
+pub fn values_of(kind: &NodeKind) -> Vec<&Value> {
+    values!(kind, iter)
+}
+
+/// The same ones in the same order, to change.
+pub fn values_mut(kind: &mut NodeKind) -> Vec<&mut Value> {
+    values!(kind, iter_mut, mut)
 }
 
 /// Every field a node uses.
 pub fn fields_of(node: &Node) -> Vec<&FieldRef> {
-    let mut fields: Vec<&FieldRef> = values_of(node)
+    let mut fields: Vec<&FieldRef> = values_of(&node.kind)
         .into_iter()
         .filter_map(|value| match value {
             Value::Field(field) => Some(field),
@@ -1442,8 +1447,7 @@ pub fn formulas_mut(node: &mut Node) -> Vec<&mut String> {
         let NodeKind::Rust(code) = kind else { unreachable!() };
         return vec![code];
     }
-    let values: Vec<&mut Value> = values!(kind, iter_mut, mut);
-    values
+    values_mut(kind)
         .into_iter()
         .filter_map(|value| match value {
             Value::Formula(code) => Some(code),

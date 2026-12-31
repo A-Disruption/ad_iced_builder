@@ -22,6 +22,7 @@ use crate::ui::widget::{button, checkbox, column, container, pick_list, row, spa
 use iced::{Alignment, Element, Font, Length};
 use iced_nodegraph::prelude::*;
 use std::collections::HashMap;
+use tree_sitter_highlighter::{TreeSitterIcedHighlighter, TsSettings};
 use uuid::Uuid;
 
 pub const NODE_WIDTH: f32 = 330.0;
@@ -243,6 +244,43 @@ impl Choices {
 
 type Body<'a> = Vec<Element<'a, Message>>;
 
+/// The Rust in nodes, each piece with its cursor: the flow's, the node's and
+/// the place on the node, counted as in `logic::flows::values_of`.
+pub type Codes = HashMap<(Uuid, u64, usize), text_editor::Content>;
+
+/// Where on a node a value is.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    node: (Uuid, u64),
+    at: usize,
+    codes: &'a Codes,
+}
+
+impl<'a> Place<'a> {
+    fn nth(self, more: usize) -> Self {
+        Self { at: self.at + more, ..self }
+    }
+
+    /// Room to write Rust in. It is as tall as what is in it.
+    fn code(self, hint: &'a str, written: &'a str) -> Element<'a, Message> {
+        let (flow, id) = self.node;
+        let at = self.at;
+        let Some(content) = self.codes.get(&(flow, id, at)) else {
+            return text(written).font(ui::CODE).size(SMALL).boxed();
+        };
+        let settings = TsSettings { text: content.text().into() };
+        text_editor(content)
+            .placeholder(hint)
+            .highlight_with::<TreeSitterIcedHighlighter>(settings, ui::code)
+            .on_action(move |action| Message::Coded(id, at, action))
+            .wrapping(text::Wrapping::WordOrGlyph)
+            .font(ui::CODE)
+            .size(SMALL)
+            .padding(6)
+            .boxed()
+    }
+}
+
 /// One row, with the pins that belong to it.
 fn line<'a>(
     left: Option<Pin>,
@@ -314,7 +352,7 @@ fn field_picker<'a>(
 fn value_editor<'a>(
     value: &'a Value,
     wanted: Option<FieldType>,
-    node: (Uuid, u64),
+    place: Place<'a>,
     choices: &'a Choices,
     on: impl Fn(Value) -> Message + Clone + 'a,
 ) -> Element<'a, Message> {
@@ -329,6 +367,7 @@ fn value_editor<'a>(
         .iter()
         .find(|(_, found)| wanted.is_none() || found.ty == wanted)
         .or(choices.fields.first());
+    let node = place.node;
     let brought = choices.at_hand.get(&node).map_or(&[][..], Vec::as_slice);
 
     let mut sources = vec![choice("Value", plain)];
@@ -390,10 +429,9 @@ fn value_editor<'a>(
                 on(Value::Event(name))
             })
         }
+        // All the width there is, as Rust is long.
         Value::Formula(code) => {
-            typed("self.count + 1", code, move |code| on(Value::Formula(code)))
-                .font(Font::MONOSPACE)
-                .boxed()
+            return column![source, place.code("self.count + 1", code)].spacing(4).boxed();
         }
     };
     row![source, editor].spacing(4).align_y(Alignment::Center).boxed()
@@ -427,10 +465,11 @@ pub fn body<'a>(
     node: &'a Node,
     flow: &'a AppFlow,
     choices: &'a Choices,
-    code: Option<&'a text_editor::Content>,
+    codes: &'a Codes,
 ) -> Element<'a, Message> {
     let id = node.id;
     let here = (flow.id, id);
+    let place = Place { node: here, at: 0, codes };
     let edited = move |kind| Message::Edited(id, kind);
     let on = Some(Pin::Way(0));
     let rows: Body<'a> = match &node.kind {
@@ -452,7 +491,7 @@ pub fn body<'a>(
                 let gone = small_button("\u{2715}", edited(NodeKind::Set(without(changes, at))));
                 rows.push(line(None, row![field, gone].align_y(Alignment::Center), None));
                 let value =
-                    value_editor(&change.value, wanted.cloned(), here, choices, move |value| {
+                    value_editor(&change.value, wanted.cloned(), place.nth(at), choices, move |value| {
                         edited(NodeKind::Set(with(changes, at, |change| change.value = value)))
                     });
                 rows.push(line(None, value, None));
@@ -475,7 +514,7 @@ pub fn body<'a>(
                 let left = value_editor(
                     &test.left,
                     choices.type_of_value(here, &test.right),
-                    here,
+                    place.nth(2 * at),
                     choices,
                     move |left| kind(with(tests, at, |test| test.left = left)),
                 );
@@ -497,7 +536,7 @@ pub fn body<'a>(
                         Some(FieldType::Vec(item)) if test.is == Is::Containing => Some(*item),
                         ty => ty,
                     };
-                    let right = value_editor(&test.right, wanted, here, choices, move |right| {
+                    let right = value_editor(&test.right, wanted, place.nth(2 * at + 1), choices, move |right| {
                         kind(with(tests, at, |test| test.right = right))
                     });
                     rows.push(line(None, right, None));
@@ -509,7 +548,7 @@ pub fn body<'a>(
             rows
         }
         NodeKind::Match { on, arms } => {
-            let subject = value_editor(on, None, here, choices, move |on| {
+            let subject = value_editor(on, None, place, choices, move |on| {
                 let ty = choices.type_of_value(here, &on);
                 // Every variant gets a way of its own.
                 match choices.variants(ty.as_ref()).filter(|_| ty != None) {
@@ -614,7 +653,7 @@ pub fn body<'a>(
                 line(None, named("called", called.boxed()), None),
             ];
             let ty = of.map(FieldType::CustomStruct);
-            rows.extend(item_changes(fields, ty, false, here, choices, move |fields| {
+            rows.extend(item_changes(fields, ty, false, place, choices, move |fields| {
                 make(*of, name.clone(), fields)
             }));
             rows
@@ -625,7 +664,7 @@ pub fn body<'a>(
                 edited(NodeKind::AddItem { list: Some(list), value })
             });
             let item = choices.item_of(list.as_ref());
-            let value = value_editor(value, item, here, choices, move |value| {
+            let value = value_editor(value, item, place, choices, move |value| {
                 edited(NodeKind::AddItem { list: list.clone(), value })
             });
             vec![line(Some(Pin::In), picker, on), line(None, value, None)]
@@ -643,10 +682,10 @@ pub fn body<'a>(
                 }
             });
             let mut rows = vec![line(Some(Pin::In), picker, None)];
-            rows.extend(which_rows(which, item.clone(), here, choices, move |which| {
+            rows.extend(which_rows(which, item.clone(), place, choices, move |which| {
                 kind(list.clone(), which, changes.clone())
             }));
-            rows.extend(item_changes(changes, item, true, here, choices, move |changes| {
+            rows.extend(item_changes(changes, item, true, place.nth(1), choices, move |changes| {
                 kind(list.clone(), which.clone(), changes)
             }));
             rows.push(way("then", Pin::Way(0)));
@@ -662,7 +701,7 @@ pub fn body<'a>(
                 edited(NodeKind::RemoveItem { list: Some(list), which })
             });
             let mut rows = vec![line(Some(Pin::In), picker, None)];
-            rows.extend(which_rows(which, item, here, choices, move |which| {
+            rows.extend(which_rows(which, item, place, choices, move |which| {
                 edited(NodeKind::RemoveItem { list: list.clone(), which })
             }));
             rows.push(way("then", Pin::Way(0)));
@@ -684,17 +723,7 @@ pub fn body<'a>(
             ]
         }
         NodeKind::Rust(written) => {
-            let editor = match code {
-                Some(code) => text_editor(code)
-                    .placeholder("self.count += 1;")
-                    .on_action(move |action| Message::Coded(id, action))
-                    .font(Font::MONOSPACE)
-                    .size(SMALL)
-                    .padding(6)
-                    .boxed(),
-                None => text(written).font(Font::MONOSPACE).size(SMALL).boxed(),
-            };
-            vec![line(Some(Pin::In), editor, on)]
+            vec![line(Some(Pin::In), place.code("self.count += 1;", written), on)]
         }
         NodeKind::Clear(field) => {
             let picker = field_picker(field.as_ref(), choices, move |field| {
@@ -704,7 +733,7 @@ pub fn body<'a>(
         }
         NodeKind::Read { from, to, name } => {
             let kind = move |from, to, name| edited(NodeKind::Read { from, to, name });
-            let text = value_editor(from, Some(FieldType::String), here, choices, move |from| {
+            let text = value_editor(from, Some(FieldType::String), place, choices, move |from| {
                 kind(from, to.clone(), name.clone())
             });
             let options: Vec<_> = FieldType::PRIMITIVES
@@ -783,7 +812,7 @@ fn item_changes<'a>(
     changes: &'a [ItemChange],
     item: Option<FieldType>,
     or_all: bool,
-    node: (Uuid, u64),
+    place: Place<'a>,
     choices: &'a Choices,
     on: impl Fn(Vec<ItemChange>) -> Message + Clone + 'a,
 ) -> Body<'a> {
@@ -806,13 +835,13 @@ fn item_changes<'a>(
         let selected = known.or_else(|| change.field.map(|id| choice("(gone)", Some(id))));
         let (set, types) = (on.clone(), type_of.clone());
         let field = pick(selected, options.clone(), "Choose a field", move |field| {
-            let value = value_for(types(field).as_ref(), node, choices);
+            let value = value_for(types(field).as_ref(), place.node, choices);
             set(with(changes, at, |change| *change = ItemChange { field, value }))
         });
         let gone = small_button("\u{2715}", on(without(changes, at)));
         rows.push(line(None, row![field, gone].align_y(Alignment::Center), None));
         let set = on.clone();
-        let value = value_editor(&change.value, type_of(change.field), node, choices, move |value| {
+        let value = value_editor(&change.value, type_of(change.field), place.nth(at), choices, move |value| {
             set(with(changes, at, |change| change.value = value))
         });
         rows.push(line(None, value, None));
@@ -825,7 +854,7 @@ fn item_changes<'a>(
 fn which_rows<'a>(
     which: &'a Which,
     item: Option<FieldType>,
-    node: (Uuid, u64),
+    place: Place<'a>,
     choices: &'a Choices,
     on: impl Fn(Which) -> Message + Clone + 'a,
 ) -> Body<'a> {
@@ -852,9 +881,9 @@ fn which_rows<'a>(
     let set = on.clone();
     let how = pick(known.or(Some(choice("(gone)", by))), options, "Choose", move |by| {
         let field = by.flatten().and_then(|id| fields.iter().find(|field| field.id == id));
-        set(make(by, value_for(field.map(|field| &field.field_type), node, choices)))
+        set(make(by, value_for(field.map(|field| &field.field_type), place.node, choices)))
     });
-    let value = value_editor(value, wanted, node, choices, move |value| on(make(by, value)));
+    let value = value_editor(value, wanted, place, choices, move |value| on(make(by, value)));
     vec![line(None, how, None), line(None, value, None)]
 }
 

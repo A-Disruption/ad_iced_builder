@@ -13,6 +13,9 @@ use uuid::Uuid;
 /// The number of the node that shows what sets the flow off.
 pub const TRIGGER: u64 = 0;
 
+/// About how many letters of a formula fit on a line of a node.
+const FORMULA_WIDTH: usize = 34;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppFlow {
     pub id: Uuid,
@@ -324,7 +327,16 @@ impl NodeKind {
             Self::ForEach { .. } => 4,
             Self::Rust(code) => 1 + code.lines().count().max(4),
         };
-        48.0 + 27.0 * rows as f32
+        // A formula has a place of its own under where it is chosen.
+        let formulas = crate::logic::flows::values_of(self).into_iter().filter_map(|value| match value {
+            Value::Formula(code) => Some(code),
+            _ => None,
+        });
+        let lines = |code: &str| {
+            code.lines().map(|line| line.chars().count().div_ceil(FORMULA_WIDTH).max(1)).sum::<usize>().max(1)
+        };
+        let formulas: f32 = formulas.map(|code| 12.0 + 17.0 * lines(code) as f32).sum();
+        48.0 + 27.0 * rows as f32 + formulas
     }
 
     pub fn label(&self) -> &'static str {

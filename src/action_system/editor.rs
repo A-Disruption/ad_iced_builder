@@ -3,15 +3,15 @@
 //! `iced_nodegraph` draws the nodes and reports what the user asks for;
 //! [`update`] is the only place that changes a flow.
 
-use super::flow::{AppFlow, NodeKind, TRIGGER, Trigger, Wire};
-use super::node_body::{self, Choices, NODE_WIDTH};
+use super::flow::{AppFlow, NodeKind, TRIGGER, Trigger, Value, Wire};
+use super::node_body::{self, Choices, Codes, NODE_WIDTH};
+use crate::logic::flows::{values_mut, values_of};
 use crate::logic::Run;
 use iced::Widget as _;
 use crate::ui;
 use crate::ui::widget::{button, checkbox, column, container, row, rule, scrollable, space, text, text_editor, text_input};
 use iced::{Alignment, Element, Length, Point, Vector};
 use iced_nodegraph::prelude::*;
-use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Where a wire attaches to a node.
@@ -67,8 +67,8 @@ pub enum Message {
     WayAdded(u64, NodeKind),
     /// The same, with ways that have nothing to do with the old ones.
     Rearmed(u64, NodeKind),
-    /// Something done to the Rust in a node.
-    Coded(u64, text_editor::Action),
+    /// Something done to the Rust in a node, by its place there.
+    Coded(u64, usize, text_editor::Action),
     TriggerSet(Trigger),
     TriggerWayRemoved(usize, Trigger),
 }
@@ -81,7 +81,7 @@ pub struct Editor {
     cursor: Point,
     palette: Option<Palette>,
     /// The Rust in the nodes of the open flow, each with its cursor.
-    code: HashMap<(Uuid, u64), text_editor::Content>,
+    code: Codes,
 }
 
 #[derive(Debug, Clone)]
@@ -97,9 +97,16 @@ impl Editor {
     /// Reads the Rust in the open flow again, where something else changed it.
     pub fn follow(&mut self, flows: &[AppFlow]) {
         let nodes = self.open(flows).into_iter().flat_map(|flow| {
-            flow.nodes.iter().filter_map(|node| match &node.kind {
-                NodeKind::Rust(code) => Some(((flow.id, node.id), code)),
-                _ => None,
+            flow.nodes.iter().flat_map(|node| {
+                let whole = match &node.kind {
+                    NodeKind::Rust(code) => Some(((flow.id, node.id, 0), code)),
+                    _ => None,
+                };
+                let values = values_of(&node.kind).into_iter().enumerate();
+                whole.into_iter().chain(values.filter_map(|(at, value)| match value {
+                    Value::Formula(code) => Some(((flow.id, node.id, at), code)),
+                    _ => None,
+                }))
             })
         });
         let nodes: Vec<_> = nodes.collect();
@@ -264,14 +271,18 @@ fn change(
             node.kind = kind;
             flow.wires.retain(|wire| wire.from != id);
         }
-        Message::Coded(id, action) => {
+        Message::Coded(id, at, action) => {
             let edits = action.is_edit();
-            let Some(content) = editor.code.get_mut(&(flow.id, id)) else { return false };
+            let Some(content) = editor.code.get_mut(&(flow.id, id, at)) else { return false };
             content.perform(action);
-            if let Some(node) = flow.node_mut(id).filter(|_| edits) {
-                node.kind = NodeKind::Rust(content.text());
+            let Some(node) = flow.node_mut(id).filter(|_| edits) else { return false };
+            let written = content.text().trim_end().to_string();
+            if let NodeKind::Rust(code) = &mut node.kind {
+                *code = written;
+            } else if let Some(Value::Formula(code)) = values_mut(&mut node.kind).into_iter().nth(at) {
+                *code = written;
             }
-            return edits;
+            keep_ways(flow, id, choices);
         }
         Message::TriggerSet(trigger) => {
             flow.trigger = trigger;
@@ -397,7 +408,7 @@ fn canvas<'a>(
     };
     graph = graph.push_node(put(TRIGGER, flow.trigger_position, "Trigger", body));
     for data in &flow.nodes {
-        let body = node_body::body(data, flow, choices, editor.code.get(&(flow.id, data.id)));
+        let body = node_body::body(data, flow, choices, &editor.code);
         graph = graph.push_node(put(data.id, data.position, data.kind.label(), body));
     }
     for wire in &flow.wires {
@@ -475,7 +486,45 @@ fn palette_list<'a>(palette: &'a Palette) -> Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::action_system::flow::Value;
+    use crate::action_system::flow::{Change, ItemChange, Test, Which};
+
+    /// What is typed in each place ends up there, and nowhere else.
+    #[test]
+    fn a_formula_is_typed_where_it_belongs() {
+        let formula = || Value::Formula("a".to_string());
+        let item = || ItemChange { field: None, value: formula() };
+        let kinds = [
+            (NodeKind::Set(vec![Change { field: None, value: formula() }; 2]), 2),
+            (NodeKind::If { tests: vec![Test { left: formula(), right: formula(), ..Test::default() }; 2], any: false }, 4),
+            (NodeKind::Match { on: formula(), arms: Vec::new() }, 1),
+            (NodeKind::Make { of: None, name: String::new(), fields: vec![item(), item()] }, 2),
+            (NodeKind::AddItem { list: None, value: formula() }, 1),
+            (NodeKind::ChangeItem { list: None, which: Which::At(formula()), changes: vec![item()] }, 2),
+            (NodeKind::RemoveItem { list: None, which: Which::With(None, formula()) }, 1),
+        ];
+        for (kind, places) in kinds {
+            let mut flow = AppFlow::new("a", Trigger::Start);
+            let node = flow.then(TRIGGER, 0, kind);
+            let (mut flows, mut editor) = (vec![flow], Editor::default());
+            editor.follow(&flows);
+            for at in 0..places {
+                let code = |flows: &[AppFlow]| -> Vec<Value> {
+                    values_of(&flows[0].nodes[0].kind).into_iter().cloned().collect()
+                };
+                let mut wanted = code(&flows);
+                wanted[at] = Value::Formula("b\na".to_string());
+                let typed = [text_editor::Edit::Insert('b'), text_editor::Edit::Enter];
+                for edit in typed {
+                    let action = text_editor::Action::Edit(edit);
+                    assert!(update(&mut flows, &mut editor, &Choices::default(), Message::Coded(node, at, action)));
+                }
+                assert_eq!(code(&flows), wanted);
+            }
+            // Going along a formula does not change it.
+            let along = text_editor::Action::Move(text_editor::Motion::Right);
+            assert!(!update(&mut flows, &mut editor, &Choices::default(), Message::Coded(node, 0, along)));
+        }
+    }
 
     fn edited(flows: &mut Vec<AppFlow>, editor: &mut Editor, messages: Vec<Message>) {
         for message in messages {
