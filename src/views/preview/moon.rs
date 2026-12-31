@@ -45,7 +45,7 @@ impl<'a> Canvas<'a> {
 
 /// `widget` as Moonveil draws it, or nothing if it is not one of its own.
 pub fn build<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> Option<Element<'a, Message>> {
-    let theme = canvas.hierarchy.looks().moon()?;
+    let Some(theme) = canvas.hierarchy.looks().moon() else { return plain(canvas, widget) };
     if !parts::is_moonveils(widget, &canvas.hierarchy.pressed) {
         return None;
     }
@@ -92,8 +92,89 @@ pub fn build<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> Option<Element<'a, M
         }
         WidgetType::Split => split(canvas, theme, widget, style),
         WidgetType::Popover => native(theme, popover(canvas, theme, widget, style)),
+        WidgetType::Badge => native(theme, badge(widget, style)),
+        WidgetType::Alert => native(theme, alert(canvas, widget, style)),
+        WidgetType::Spinner => native(theme, spinner(widget, style)),
         _ => return None,
     })
+}
+
+/// What stands in for one that only Moonveil has, in a project on iced.
+fn plain<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> Option<Element<'a, Message>> {
+    let props = &widget.properties;
+
+    Some(match widget.widget_type {
+        WidgetType::Badge => container(text(&props.text_content).size(12))
+            .padding([2, 8])
+            .width(props.width)
+            .style(container::rounded_box)
+            .boxed(),
+        WidgetType::Alert => props
+            .alert_shown
+            .then(|| {
+                let description = (!props.alert_description.is_empty())
+                    .then(|| text(&props.alert_description).size(14));
+                let dismiss = props
+                    .alert_dismissible
+                    .then(|| button("Dismiss").on_press(dismissed(canvas, widget)));
+
+                container(iced::widget::column![text(&props.text_content), description, dismiss].spacing(8))
+                    .padding(12)
+                    .width(props.width)
+                    .style(container::bordered_box)
+            })
+            .boxed(),
+        WidgetType::Spinner => text("Loading…").boxed(),
+        _ => return None,
+    })
+}
+
+fn dismissed<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> Message {
+    event(widget.id, canvas.view, "on_dismiss", [])
+}
+
+fn badge<'a>(widget: &'a Widget, style: Option<&str>) -> moon::Badge<'a> {
+    let props = &widget.properties;
+    moon::badge(&props.text_content)
+        .size(props.badge_size.into())
+        .shape(match props.badge_pill {
+            true => moon::badge::Shape::Pill,
+            false => moon::badge::Shape::Rounded,
+        })
+        .width(props.width)
+        .class(moonveil::badge_variant(style))
+}
+
+fn alert<'a>(
+    canvas: Canvas<'a>,
+    widget: &'a Widget,
+    style: Option<&str>,
+) -> Option<moon::Alert<'a, Message, iced::Renderer>> {
+    let props = &widget.properties;
+    let mut alert = moon::alert(&props.text_content)
+        .intent(moonveil::alert_intent(style))
+        .width(props.width);
+    if !props.alert_description.is_empty() {
+        alert = alert.description(&props.alert_description);
+    }
+    if props.alert_dismissible {
+        alert = alert.on_dismiss(dismissed(canvas, widget));
+    }
+    props.alert_shown.then_some(alert)
+}
+
+fn spinner<'a>(widget: &'a Widget, style: Option<&str>) -> moon::Progress<'a> {
+    let props = &widget.properties;
+    let spinner = moon::progress()
+        .shape(props.spinner_shape.into())
+        .size(props.spinner_size.into())
+        .class(moonveil::spinner_variant(style));
+
+    // Each shape has a width of its own.
+    match props.width {
+        Length::Shrink | Length::Fit => spinner,
+        width => spinner.width(width),
+    }
 }
 
 /// Places one of Moonveil's widgets on the canvas.

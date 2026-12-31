@@ -98,6 +98,9 @@ impl WidgetType {
             WidgetType::DataTable => "Data Table",
             WidgetType::ViewReference => "View",
             WidgetType::Icon => "Icon",
+            WidgetType::Badge => "Badge",
+            WidgetType::Alert => "Alert",
+            WidgetType::Spinner => "Progress Spinner",
         }
     }
 
@@ -163,6 +166,9 @@ impl WidgetType {
             WidgetType::ProgressBar => &["loading"],
             WidgetType::Svg => &["vector"],
             WidgetType::Icon => &["glyph", "lucide"],
+            WidgetType::Badge => &["tag", "label", "chip", "pill", "status"],
+            WidgetType::Alert => &["banner", "message", "warning", "error", "info"],
+            WidgetType::Spinner => &["loading", "loader", "busy", "wait", "animation"],
             WidgetType::Themer => &["theme"],
             WidgetType::RichText => &["span", "link", "bold", "italic", "underline"],
             WidgetType::ImageViewer => &["zoom", "pan", "picture"],
@@ -1622,6 +1628,93 @@ pub fn length_to_string(length: Length) -> String {
                 Bounds::Max(max) => format!("{base} (max {max})"),
                 Bounds::Both { min, max } => format!("{base} ({min}..{max})"),
             }
+        }
+    }
+}
+
+/// How large one of Moonveil's widgets is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum MoonSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl MoonSize {
+    pub const ALL: &'static [Self] = &[Self::Small, Self::Medium, Self::Large];
+}
+
+impl std::fmt::Display for MoonSize {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl From<MoonSize> for moonveil::widget::badge::Size {
+    fn from(size: MoonSize) -> Self {
+        match size {
+            MoonSize::Small => Self::Small,
+            MoonSize::Medium => Self::Medium,
+            MoonSize::Large => Self::Large,
+        }
+    }
+}
+
+impl From<MoonSize> for moonveil::widget::progress::Size {
+    fn from(size: MoonSize) -> Self {
+        match size {
+            MoonSize::Small => Self::Small,
+            MoonSize::Medium => Self::Medium,
+            MoonSize::Large => Self::Large,
+        }
+    }
+}
+
+/// What a progress spinner looks like as it goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum SpinnerShape {
+    #[default]
+    Arc,
+    Sweep,
+    Spokes,
+    Orbit,
+    Dots,
+    Bars,
+    Pulse,
+    Bar,
+}
+
+impl SpinnerShape {
+    pub const ALL: &'static [Self] = &[
+        Self::Arc,
+        Self::Sweep,
+        Self::Spokes,
+        Self::Orbit,
+        Self::Dots,
+        Self::Bars,
+        Self::Pulse,
+        Self::Bar,
+    ];
+}
+
+impl std::fmt::Display for SpinnerShape {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl From<SpinnerShape> for moonveil::widget::progress::Shape {
+    fn from(shape: SpinnerShape) -> Self {
+        match shape {
+            SpinnerShape::Arc => Self::Arc,
+            SpinnerShape::Sweep => Self::Sweep,
+            SpinnerShape::Spokes => Self::Spokes,
+            SpinnerShape::Orbit => Self::Orbit,
+            SpinnerShape::Dots => Self::Dots,
+            SpinnerShape::Bars => Self::Bars,
+            SpinnerShape::Pulse => Self::Pulse,
+            SpinnerShape::Bar => Self::Bar,
         }
     }
 }

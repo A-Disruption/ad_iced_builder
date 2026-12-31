@@ -729,6 +729,9 @@ pub fn controls_for_widget<'a>(
             "Keeps its child in sight when the scrollable around it moves, as for the head of a list.",
         ),
         WidgetType::Opaque => opaque_controls(&hierarchy, widget_id),
+        WidgetType::Badge => badge_controls(&hierarchy, widget_id),
+        WidgetType::Alert => alert_controls(&hierarchy, widget_id),
+        WidgetType::Spinner => spinner_controls(&hierarchy, widget_id),
         WidgetType::Image => image_controls(
             &hierarchy,
             widget_id,

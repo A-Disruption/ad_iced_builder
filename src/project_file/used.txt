@@ -1,3 +1,33 @@
+alert
+  alert_description
+  alert_dismissible
+  alert_shown
+  menu_item_enabled in a menu
+  menu_item_icon_enabled
+  menu_item_icon_family menu_item_icon_enabled: true
+  menu_item_icon_name menu_item_icon_enabled: true
+  menu_item_kind in a menu
+  pane_title in a pane grid
+  text_content
+  toast_timeout_secs in a toast
+  toast_variant in a toast
+  toast_without_icon in a toast
+  widget_name
+  width
+badge
+  badge_pill
+  badge_size
+  menu_item_enabled in a menu
+  menu_item_icon_enabled
+  menu_item_icon_family menu_item_icon_enabled: true
+  menu_item_icon_name menu_item_icon_enabled: true
+  menu_item_kind in a menu
+  pane_title in a pane grid
+  text_content
+  toast_timeout_secs in a toast
+  toast_variant in a toast
+  toast_without_icon in a toast
+  width
 button
   active_style_name
   button_on_press_enabled
@@ -696,6 +726,19 @@ space
   menu_item_kind in a menu
   orientation
   pane_title in a pane grid
+  toast_timeout_secs in a toast
+  toast_variant in a toast
+  toast_without_icon in a toast
+  width
+spinner
+  menu_item_enabled in a menu
+  menu_item_icon_enabled
+  menu_item_icon_family menu_item_icon_enabled: true
+  menu_item_icon_name menu_item_icon_enabled: true
+  menu_item_kind in a menu
+  pane_title in a pane grid
+  spinner_shape
+  spinner_size
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast

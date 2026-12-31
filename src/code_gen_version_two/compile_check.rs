@@ -64,6 +64,7 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("roles_moonveil", roles_project(DesignSystem::Moonveil)),
         ("hosted_moonveil", hosted_project()),
         ("moonveils", moonveils_app().files()),
+        ("spinners", spinners_project()),
         ("actions", actions_app().files()),
         ("shown", shown_app().files()),
         ("lists", lists_app().files()),
@@ -143,6 +144,7 @@ pub(crate) fn events_view(types: &TypeSystem, order: &FieldType, status: &FieldT
             WidgetType::PaneGrid,
             WidgetType::RichText,
             WidgetType::Toggler,
+            WidgetType::Alert,
             WidgetType::PickList,
             WidgetType::ComboBox,
             WidgetType::Markdown,
@@ -251,6 +253,9 @@ fn gallery_views() -> Vec<AppView> {
         WidgetType::Slider,
         WidgetType::VerticalSlider,
         WidgetType::ProgressBar,
+        WidgetType::Badge,
+        WidgetType::Alert,
+        WidgetType::Spinner,
         WidgetType::Toggler,
         WidgetType::PickList,
         WidgetType::Space,
@@ -298,6 +303,7 @@ fn gallery_views() -> Vec<AppView> {
         let awkward = "He said \"hi\" \\ and\nleft".to_string();
         props.text_content = awkward.clone();
         props.checkbox_label = awkward.clone();
+        props.alert_description = awkward.clone();
         props.toggler_label = awkward.clone();
         props.text_input_placeholder = awkward.clone();
         props.combobox_placeholder = awkward.clone();
@@ -930,7 +936,7 @@ fn roles_app(system: DesignSystem) -> Compared {
 /// popover where that would not do.
 fn moonveils_app() -> Compared {
     use crate::data_structures::properties::properties::Properties;
-    use crate::data_structures::types::type_implementations::Orientation;
+    use crate::data_structures::types::type_implementations::{MoonSize, Orientation};
 
     let design = Design { system: DesignSystem::Moonveil, ..Design::default() };
     let mut view = AppView::with_id(uuid::Uuid::new_v4(), "Main View".to_string(), 0);
@@ -995,14 +1001,44 @@ fn moonveils_app() -> Compared {
     let load = widget(busy, WidgetType::Button, "", &say("Load"));
     widget(busy, WidgetType::Text, "", &say("Loaded"));
 
+    let badges = widget(column, WidgetType::Row, "", &|props| props.spacing = 8.0);
+    widget(badges, WidgetType::Badge, "", &say("Plain"));
+    widget(badges, WidgetType::Badge, "Outline", &|props| {
+        props.text_content = "Small".into();
+        props.badge_size = MoonSize::Small;
+    });
+    widget(badges, WidgetType::Badge, "Success", &say("{self.loads} loaded"));
+    widget(badges, WidgetType::Badge, "Danger, solid", &|props| {
+        props.text_content = "Late".into();
+        props.badge_pill = true;
+        props.badge_size = MoonSize::Large;
+    });
+    widget(badges, WidgetType::Badge, "Warning, outline", &say("Soon"));
+    widget(column, WidgetType::Alert, "", &|props| {
+        props.text_content = "For your information".into();
+        props.alert_dismissible = false;
+    });
+    // Not there until the flow shows it.
+    let alert = widget(column, WidgetType::Alert, "Success", &|props| {
+        props.text_content = "Loaded".into();
+        props.alert_description = "That makes {self.loads}.".into();
+        props.alert_shown = false;
+    });
+
     let mut field = CustomStateField::new("loads".to_string());
     field.field_type = FieldType::Usize;
+    let shown = FieldSource::Widget(alert, "_shown".to_string());
+    let shown = FieldRef { view: main, source: shown, path: Vec::new() };
     let loads = FieldRef { view: main, source: FieldSource::Own(field.id), path: Vec::new() };
     view.custom_state.push(field);
     let row = EventRow { widget: Some((main, load)), event: "on_press".to_string() };
     let mut flow = AppFlow::new("Load", Trigger::Events(vec![row]));
     let value = From::Formula("self.loads + 1".to_string());
-    flow.then(TRIGGER, 0, NodeKind::Set(vec![Change { field: Some(loads), value }]));
+    let changes = vec![
+        Change { field: Some(loads), value },
+        Change { field: Some(shown), value: From::Formula("true".to_string()) },
+    ];
+    flow.then(TRIGGER, 0, NodeKind::Set(changes));
 
     view.hierarchy.refresh_looks(&design);
     Compared {
@@ -1013,9 +1049,44 @@ fn moonveils_app() -> Compared {
         main,
         flows: vec![flow],
         types: TypeSystem::new(),
-        size: [700.0, 900.0],
+        size: [700.0, 1100.0],
         presses: ["Filters", "Filters", "Bare", "Load"].map(String::from).to_vec(),
     }
+}
+
+/// Every shape of the progress spinner. They never hold still, so they are
+/// only compiled and not compared.
+fn spinners_project() -> Files {
+    use crate::data_structures::types::type_implementations::{MoonSize, SpinnerShape};
+
+    let design = Design { system: DesignSystem::Moonveil, ..Design::default() };
+    let mut view = AppView::with_id(uuid::Uuid::new_v4(), "Main View".to_string(), 0);
+    view.hierarchy.refresh_looks(&design);
+    let root = view.hierarchy.root().id;
+    let column = add(&mut view, root, WidgetType::Column);
+    for (at, shape) in SpinnerShape::ALL.iter().enumerate() {
+        let id = add(&mut view, column, WidgetType::Spinner);
+        let widget = view.hierarchy.get_widget_by_id_mut(id).unwrap();
+        widget.properties.spinner_shape = *shape;
+        widget.properties.spinner_size = MoonSize::ALL[at % 3];
+        if at % 2 == 1 {
+            widget.design.overrides.insert(Prop::MoonStyle, Value::style("Danger"));
+            widget.properties.width = Length::Fixed(80.0);
+        }
+    }
+    view.hierarchy.refresh_looks(&design);
+    Compared {
+        exported: Default::default(),
+        starting: None,
+        design,
+        main: view.id,
+        views: BTreeMap::from([(view.id, view)]),
+        flows: Vec::new(),
+        types: TypeSystem::new(),
+        size: [400.0, 400.0],
+        presses: Vec::new(),
+    }
+    .files()
 }
 
 /// Every template on a page of its own, in the shell.

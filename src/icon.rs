@@ -199,6 +199,9 @@ pub fn widget_type<'a>(widget_type: crate::data_structures::types::types::Widget
         W::DataTable => "sheet",
         W::ViewReference => "component",
         W::Icon => "sparkles",
+        W::Badge => "badge",
+        W::Alert => "triangle-alert",
+        W::Spinner => "loader-circle",
     };
 
     // `resolve` scans the whole index, and this runs once per tree row per

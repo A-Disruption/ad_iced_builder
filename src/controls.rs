@@ -2301,6 +2301,93 @@ pub fn opaque_controls<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId) -> Eleme
     )
 }
 
+pub fn badge_controls<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId) -> Element<'a, Message> {
+    let props = &h.get_widget_by_id(widget_id).expect("widget exists").properties;
+    let change = move |change| Message::PropertyChanged(widget_id, change);
+
+    section(
+        "Badge",
+        column![
+            field_grid(vec![
+                text_field("Content", "{self.total} new", &props.text_content, move |v| {
+                    change(PropertyChange::TextContent(v))
+                }),
+                pick_field("Size", props.badge_size, MoonSize::ALL, move |v| {
+                    change(PropertyChange::BadgeSize(v))
+                }),
+                toggle_field("Round ends", props.badge_pill, move |on| {
+                    change(PropertyChange::BadgePill(on))
+                }),
+            ]),
+            width_picker(h, widget_id, props.width),
+            only_on_moonveil(h),
+        ]
+        .spacing(LABEL_SPACING),
+    )
+}
+
+pub fn alert_controls<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId) -> Element<'a, Message> {
+    let props = &h.get_widget_by_id(widget_id).expect("widget exists").properties;
+    let change = move |change| Message::PropertyChanged(widget_id, change);
+
+    section(
+        "Alert",
+        column![
+            text_field("Title", "Could not save", &props.text_content, move |v| {
+                change(PropertyChange::TextContent(v))
+            }),
+            text_field("Description", "{self.problem}", &props.alert_description, move |v| {
+                change(PropertyChange::AlertDescription(v))
+            }),
+            field_grid(vec![
+                toggle_field("Shown at the start", props.alert_shown, move |on| {
+                    change(PropertyChange::AlertShown(on))
+                }),
+                toggle_field("Can be dismissed", props.alert_dismissible, move |on| {
+                    change(PropertyChange::AlertDismissible(on))
+                }),
+            ]),
+            note("A flow shows it by setting its state to true."),
+            width_picker(h, widget_id, props.width),
+            only_on_moonveil(h),
+        ]
+        .spacing(LABEL_SPACING),
+    )
+}
+
+pub fn spinner_controls<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId) -> Element<'a, Message> {
+    let props = &h.get_widget_by_id(widget_id).expect("widget exists").properties;
+    let change = move |change| Message::PropertyChanged(widget_id, change);
+
+    section(
+        "Progress spinner",
+        column![
+            field_grid(vec![
+                pick_field("Shape", props.spinner_shape, SpinnerShape::ALL, move |v| {
+                    change(PropertyChange::SpinnerShape(v))
+                }),
+                pick_field("Size", props.spinner_size, MoonSize::ALL, move |v| {
+                    change(PropertyChange::SpinnerSize(v))
+                }),
+            ]),
+            width_picker(h, widget_id, props.width),
+            only_on_moonveil(h),
+        ]
+        .spacing(LABEL_SPACING),
+    )
+}
+
+fn width_picker<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId, width: Length) -> Element<'a, Message> {
+    let change = move |width| Message::PropertyChanged(widget_id, PropertyChange::Width(width));
+    length_picker_scrollable_aware("Width", width, change, h, widget_id, false)
+}
+
+fn only_on_moonveil<'a>(h: &WidgetHierarchy) -> Option<iced::widget::Text<'a>> {
+    h.looks().moon().is_none().then(|| {
+        note("Only Moonveil has this widget. This project is on iced, so a plain one takes its place.")
+    })
+}
+
 /// For a widget with nothing to set.
 pub fn wrapper_note<'a>(words: &'a str) -> Element<'a, Message> {
     note(words).boxed()

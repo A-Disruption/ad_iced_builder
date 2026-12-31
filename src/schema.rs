@@ -433,10 +433,10 @@ impl Names {
                     }
                 }
                 props.rows_from = renamed.in_code(&props.rows_from, view_id);
-                if !parts::pieces(&props.text_content).iter().all(|p| matches!(p, parts::Piece::Text(_)))
-                {
-                    let named = |code: &str| renamed.in_code(code, view_id);
-                    props.text_content = parts::with_values(&props.text_content, named);
+                for text in [&mut props.text_content, &mut props.alert_description] {
+                    if !parts::pieces(text).iter().all(|p| matches!(p, parts::Piece::Text(_))) {
+                        *text = parts::with_values(text, |code| renamed.in_code(code, view_id));
+                    }
                 }
                 if let Some(field) = &mut props.style_condition_field {
                     for (view, _, from, to) in &renamed.state {

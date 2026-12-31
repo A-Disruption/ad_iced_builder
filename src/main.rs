@@ -5497,6 +5497,92 @@ flows:
         }
     }
 
+    #[test]
+    fn an_alert_is_gone_once_dismissed() {
+        for system in [design_system::DesignSystem::Moonveil, design_system::DesignSystem::Iced] {
+            let (mut app, _) = AdUiBuilder::new();
+            app.design.system = system;
+            app.regenerate_code();
+            let page = app.selected_view_id;
+            let tree = &mut app.views.get_mut(&page).unwrap().hierarchy;
+            let column = tree.add_child(WidgetId(0), WidgetType::Column).unwrap();
+            assert_eq!(
+                add_widgets::get_available_types(tree, &column).contains(&WidgetType::Alert),
+                system == design_system::DesignSystem::Moonveil
+            );
+            let id = tree.add_child(column, WidgetType::Alert).unwrap();
+            app.regenerate_code();
+
+            let shown = |app: &AdUiBuilder| {
+                let widget = app.run.views[&page].hierarchy.get_widget_by_id(id).unwrap();
+                widget.properties.alert_shown
+            };
+            assert!(shown(&app));
+            let messages: Vec<Message> = {
+                let window = app.project_window(page);
+                let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), [420.0, 420.0], window);
+                match system {
+                    // Its cross is a drawing, at the end of the first line.
+                    design_system::DesignSystem::Moonveil => {
+                        ui.point_at([398.0, 20.0]);
+                        ui.simulate(iced_test::simulator::click());
+                    }
+                    design_system::DesignSystem::Iced => {
+                        ui.click("Dismiss").unwrap();
+                    }
+                }
+                ui.into_messages().collect()
+            };
+            for message in messages {
+                let _ = app.update(message);
+            }
+            assert!(!shown(&app), "{system:?}");
+        }
+    }
+
+    /// Every shape of the progress spinner goes on by itself in the preview.
+    #[test]
+    #[ignore = "draws pictures"]
+    fn spinners_turn() {
+        use data_structures::types::type_implementations::{MoonSize, SpinnerShape};
+
+        let folder = code_gen_version_two::build_dir().join("pictures");
+        for shape in SpinnerShape::ALL {
+            let (mut app, _) = AdUiBuilder::new();
+            app.design.system = design_system::DesignSystem::Moonveil;
+            app.regenerate_code();
+            let tree = &mut app.views.get_mut(&app.selected_view_id).unwrap().hierarchy;
+            let column = tree.add_child(WidgetId(0), WidgetType::Column).unwrap();
+            let id = tree.add_child(column, WidgetType::Spinner).unwrap();
+            let props = &mut tree.get_widget_by_id_mut(id).unwrap().properties;
+            props.spinner_shape = *shape;
+            props.spinner_size = MoonSize::Large;
+            app.regenerate_code();
+
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                [220.0, 260.0],
+                app.project_window(app.selected_view_id),
+            );
+            let theme = app.project_theme();
+            ui.snapshot(theme).unwrap();
+            let mut files = Vec::new();
+            for at in 0..3 {
+                std::thread::sleep(std::time::Duration::from_millis(170));
+                // What a picture draws, the one before it worked out.
+                ui.snapshot(theme).unwrap();
+                let picture = ui.snapshot(theme).unwrap();
+                let file = folder.join(format!("spins_{shape}_{at}"));
+                let _ = std::fs::remove_file(format!("{}-wgpu.png", file.display()));
+                assert!(picture.matches_image(&file).unwrap());
+                for before in &files {
+                    assert!(!picture.matches_image(before).unwrap(), "{shape} stands still");
+                }
+                files.push(file);
+            }
+        }
+    }
+
     /// The inspector of every kind of widget there is, side by side.
     #[test]
     #[ignore = "draws pictures to look at"]
@@ -5509,7 +5595,7 @@ flows:
             Tooltip, ComboBox, Markdown, MouseArea, QRCode, Stack, Collapsible, CollapsibleGroup,
             Popover, Menu, Layer, Toast, DatePicker, Split, PaneGrid, Float, Responsive, Sensor, Themer,
             Grid, Pin, Table, DataTable, ViewReference, Icon, RichText, ImageViewer, Hover, Sticky,
-            Opaque,
+            Opaque, Badge, Alert, Spinner,
         ];
         let mut app = orders_app();
         let trees = kinds.map(data_structures::widget_hierarchy::WidgetHierarchy::new);
@@ -5518,7 +5604,11 @@ flows:
             ..Default::default()
         };
         // Those that are another widget on Moonveil.
-        let others = [Toggler, Slider, VerticalSlider, Collapsible, CollapsibleGroup, Split, Popover].map(|kind| {
+        let others = [
+            Toggler, Slider, VerticalSlider, Collapsible, CollapsibleGroup, Split, Popover, Badge, Alert,
+            Spinner,
+        ]
+        .map(|kind| {
             let mut tree = data_structures::widget_hierarchy::WidgetHierarchy::new(kind);
             tree.refresh_looks(&moon);
             tree

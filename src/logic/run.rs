@@ -118,7 +118,7 @@ pub struct Run {
     pub signals: Vec<(Uuid, Trigger)>,
     flow_names: HashMap<Uuid, String>,
     /// The texts that have values in them, before those are filled in.
-    texts: HashMap<(Uuid, WidgetId), String>,
+    texts: HashMap<(Uuid, WidgetId), [String; 2]>,
 }
 
 impl std::fmt::Debug for Run {
@@ -183,8 +183,9 @@ impl Run {
                 self.texts.retain(|(view, _), _| view != id);
                 crate::schema::each_widget(copy.hierarchy.root(), &mut |widget| {
                     if parts::shows_text(widget) {
-                        let text = widget.properties.text_content.clone();
-                        self.texts.insert((*id, widget.id), text);
+                        let props = &widget.properties;
+                        let texts = [&props.text_content, &props.alert_description].map(String::clone);
+                        self.texts.insert((*id, widget.id), texts);
                     }
                 });
                 self.views.insert(*id, copy);
@@ -608,7 +609,7 @@ impl Run {
                 view.hierarchy.root(),
                 &view.widget_state_names,
             );
-            let text = |widget| self.texts.get(&(*id, widget)).map(String::as_str);
+            let text = |widget| self.texts.get(&(*id, widget));
             fill(view.hierarchy.root_mut(), &names, &view.live, &text);
         }
     }
@@ -619,7 +620,7 @@ fn fill<'t>(
     widget: &mut Widget,
     names: &HashMap<WidgetId, String>,
     live: &HashMap<String, String>,
-    text: &impl Fn(WidgetId) -> Option<&'t str>,
+    text: &impl Fn(WidgetId) -> Option<&'t [String; 2]>,
 ) {
     let name = names.get(&widget.id).map(|name| name.to_lowercase()).unwrap_or_default();
     let get = |suffix: &str| live.get(&format!("{name}{suffix}")).map(String::as_str);
@@ -629,14 +630,18 @@ fn fill<'t>(
             .map(|row| row.split(parts::CELL_ENDS).map(str::to_string).collect::<Vec<_>>())
             .collect::<Vec<_>>()
     });
-    if let Some(text) = text(widget.id) {
-        let shown = parts::pieces(text).into_iter().map(|piece| match piece {
-            parts::Piece::Text(text) => text,
-            parts::Piece::Value(code) => {
-                live.get(&code).cloned().unwrap_or_else(|| format!("{{{code}}}"))
-            }
-        });
-        widget.properties.text_content = shown.collect();
+    if let Some([content, description]) = text(widget.id) {
+        let shown = |text: &str| {
+            let pieces = parts::pieces(text).into_iter().map(|piece| match piece {
+                parts::Piece::Text(text) => text,
+                parts::Piece::Value(code) => {
+                    live.get(&code).cloned().unwrap_or_else(|| format!("{{{code}}}"))
+                }
+            });
+            pieces.collect()
+        };
+        widget.properties.text_content = shown(content);
+        widget.properties.alert_description = shown(description);
     }
     let props = &mut widget.properties;
 
@@ -664,6 +669,7 @@ fn fill<'t>(
         }
         WidgetType::Split => set(&mut props.split_at, get("_split_at")),
         WidgetType::Toggler => set(&mut props.toggler_active, get("_active")),
+        WidgetType::Alert => set(&mut props.alert_shown, get("_shown")),
         WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
             set(&mut props.overlay_initially_open, get("_open"));
         }

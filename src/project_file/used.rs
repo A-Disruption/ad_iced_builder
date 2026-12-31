@@ -123,7 +123,13 @@ mod tests {
             }
             *found.properties = serde_json::from_value::<Properties>(Json::Object(props.clone())).ok()?;
             tree.post_load();
-            tree.refresh_looks(&Default::default());
+            tree.refresh_looks(&crate::design_system::Design {
+                system: match crate::logic::parts::only_moonveils(kind) {
+                    true => crate::design_system::DesignSystem::Moonveil,
+                    false => crate::design_system::DesignSystem::Iced,
+                },
+                ..Default::default()
+            });
             let mut other = AppView::with_id(self.page, "Other".to_string(), 1);
             other.hierarchy.add_child(root, WidgetType::Column).ok()?;
             let views = BTreeMap::from([(view.id, view), (other.id, other)]);

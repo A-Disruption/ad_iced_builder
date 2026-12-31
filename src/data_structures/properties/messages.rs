@@ -258,6 +258,15 @@ pub enum PropertyChange {
     // Opaque properties
     OpaqueCaptureScroll(bool),
 
+    // Badge, alert and progress spinner properties
+    BadgeSize(MoonSize),
+    BadgePill(bool),
+    AlertDescription(String),
+    AlertDismissible(bool),
+    AlertShown(bool),
+    SpinnerShape(SpinnerShape),
+    SpinnerSize(MoonSize),
+
     // Float properties
     FloatScale(f32),
     FloatTranslateX(f32),
@@ -1112,6 +1121,13 @@ pub fn apply_property_change(
         PropertyChange::ViewerScaleStep(value) => properties.viewer_scale_step = value,
         PropertyChange::ViewerPadding(value) => properties.viewer_padding = value,
         PropertyChange::OpaqueCaptureScroll(value) => properties.opaque_capture_scroll = value,
+        PropertyChange::BadgeSize(value) => properties.badge_size = value,
+        PropertyChange::BadgePill(value) => properties.badge_pill = value,
+        PropertyChange::AlertDescription(value) => properties.alert_description = value,
+        PropertyChange::AlertDismissible(value) => properties.alert_dismissible = value,
+        PropertyChange::AlertShown(value) => properties.alert_shown = value,
+        PropertyChange::SpinnerShape(value) => properties.spinner_shape = value,
+        PropertyChange::SpinnerSize(value) => properties.spinner_size = value,
 
         // Float properties
         PropertyChange::FloatScale(value) => properties.float_scale = value.max(0.1),

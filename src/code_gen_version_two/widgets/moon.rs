@@ -67,11 +67,154 @@ pub fn generate(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>) {
         WidgetType::Collapsible | WidgetType::CollapsibleGroup => accordion(b, widget, source),
         WidgetType::Split => return split(b, widget, source, style.as_deref()),
         WidgetType::Popover => popover(b, widget, source),
+        WidgetType::Badge => badge(b, widget),
+        WidgetType::Alert => return alert(b, widget, source, style.as_deref()),
+        WidgetType::Spinner => spinner(b, widget),
         _ => return,
     }
 
     b.increase_indent();
     moon_class(b, widget, style.as_deref());
+    b.decrease_indent();
+}
+
+/// What stands in for one that only Moonveil has, in a project on iced.
+pub fn plain(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>) {
+    let props = &widget.properties;
+    let content = text_argument(b, &props.text_content);
+
+    match widget.widget_type {
+        WidgetType::Badge => {
+            b.indent();
+            b.push(&format!("iced::widget::container(iced::widget::text({content}).size(12))"));
+            b.increase_indent();
+            b.dot_method("padding", "[2, 8]");
+            add_width(b, props.width, Length::Shrink);
+            b.dot_method("style", "iced::widget::container::rounded_box");
+            b.decrease_indent();
+        }
+        WidgetType::Alert => while_shown(b, widget, source, |b| {
+            b.line("iced::widget::container(");
+            b.increase_indent();
+            b.line("iced::widget::column![");
+            b.increase_indent();
+            b.line(&format!("iced::widget::text({content}),"));
+            if !props.alert_description.is_empty() {
+                let description = text_argument(b, &props.alert_description);
+                b.line(&format!("iced::widget::text({description}).size(14),"));
+            }
+            if props.alert_dismissible {
+                let message = dismissed(widget, source);
+                b.line(&format!("iced::widget::button(\"Dismiss\").on_press({message}),"));
+            }
+            b.decrease_indent();
+            b.line("]");
+            b.line(".spacing(8),");
+            b.decrease_indent();
+            b.indent();
+            b.push(")");
+            b.increase_indent();
+            b.dot_method("padding", "12");
+            b.add_width(props.width);
+            b.dot_method("style", "iced::widget::container::bordered_box");
+            b.decrease_indent();
+        }),
+        WidgetType::Spinner => {
+            b.indent();
+            b.push("iced::widget::text(\"Loading…\")");
+        }
+        _ => {}
+    }
+}
+
+/// Sets the width, unless it is what the widget has anyway.
+fn add_width(b: &mut CodeBuilder, width: Length, usual: Length) {
+    if width != usual && width != Length::Fit {
+        b.add_width(width);
+    }
+}
+
+/// Something that is only there while the state says so. It takes up no room
+/// otherwise.
+fn while_shown(
+    b: &mut CodeBuilder,
+    widget: &Widget,
+    source: Source<'_>,
+    content: impl FnOnce(&mut CodeBuilder),
+) {
+    b.indent();
+    let shown = source.state(widget, "shown", widget.properties.alert_shown);
+    b.push(&format!("{shown}.then(|| {{"));
+    b.newline();
+    b.increase_indent();
+    content(b);
+    b.newline();
+    b.decrease_indent();
+    b.indent();
+    b.push("})");
+}
+
+fn dismissed(widget: &Widget, source: Source<'_>) -> String {
+    match source.use_self {
+        true => source.message(widget, "Dismissed"),
+        false => "Message::Noop".to_string(),
+    }
+}
+
+fn badge(b: &mut CodeBuilder, widget: &Widget) {
+    let props = &widget.properties;
+    let content = text_argument(b, &props.text_content);
+
+    b.indent();
+    b.push(&format!("moonveil::widget::badge({content})"));
+    b.increase_indent();
+    if props.badge_size != MoonSize::default() {
+        b.dot_method("size", &format!("moonveil::widget::badge::Size::{:?}", props.badge_size));
+    }
+    if props.badge_pill {
+        b.dot_method("shape", "moonveil::widget::badge::Shape::Pill");
+    }
+    add_width(b, props.width, Length::Shrink);
+    b.decrease_indent();
+}
+
+fn alert(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>, style: Option<&str>) {
+    let props = &widget.properties;
+    let title = text_argument(b, &props.text_content);
+    let intent = moonveil::alert_intent(style);
+
+    while_shown(b, widget, source, |b| {
+        b.indent();
+        b.push(&format!("moonveil::widget::alert({title})"));
+        b.increase_indent();
+        if intent != ::moonveil::token::Intent::Accent {
+            b.dot_method("intent", &format!("moonveil::token::Intent::{intent:?}"));
+        }
+        if !props.alert_description.is_empty() {
+            let description = text_argument(b, &props.alert_description);
+            b.dot_method("description", &description);
+        }
+        if props.alert_dismissible {
+            b.dot_method("on_dismiss", &dismissed(widget, source));
+        }
+        add_width(b, props.width, Length::Fill);
+        b.decrease_indent();
+    });
+}
+
+fn spinner(b: &mut CodeBuilder, widget: &Widget) {
+    let props = &widget.properties;
+
+    b.indent();
+    b.push("moonveil::widget::progress()");
+    b.increase_indent();
+    if props.spinner_shape != SpinnerShape::default() {
+        b.dot_method("shape", &format!("moonveil::widget::progress::Shape::{:?}", props.spinner_shape));
+    }
+    if props.spinner_size != MoonSize::default() {
+        b.dot_method("size", &format!("moonveil::widget::progress::Size::{:?}", props.spinner_size));
+    }
+    add_width(b, props.width, Length::Shrink);
     b.decrease_indent();
 }
 

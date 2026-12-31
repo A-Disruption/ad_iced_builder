@@ -185,6 +185,9 @@ impl Prop {
             | WidgetType::CollapsibleGroup
             | WidgetType::Split
             | WidgetType::Popover
+            | WidgetType::Badge
+            | WidgetType::Alert
+            | WidgetType::Spinner
                 if system == DesignSystem::Moonveil =>
             {
                 vec![style]

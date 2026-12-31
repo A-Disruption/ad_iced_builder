@@ -100,6 +100,10 @@ pub enum WidgetType {
     DataTable,
     ViewReference,
     Icon,
+    // Moonveil's own, which iced has nothing like.
+    Badge,
+    Alert,
+    Spinner,
 }
 
 #[derive(Serialize, Deserialize)]

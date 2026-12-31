@@ -284,6 +284,7 @@ impl ImportTracker {
         match widget.widget_type {
             // Written with their whole paths.
             _ if self.moon.as_ref().is_some_and(|pressed| parts::is_moonveils(widget, pressed)) => {}
+            WidgetType::Badge | WidgetType::Alert | WidgetType::Spinner => {}
             WidgetType::Container => {
                 self.used_widgets.insert("container");
                 if widget.children.is_empty() {

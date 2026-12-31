@@ -43,7 +43,7 @@ pub fn update<'a>(
 }
 
 /// Every kind of widget, in the order they are offered.
-pub const KINDS: [WidgetType; 49] = [
+pub const KINDS: [WidgetType; 52] = [
     WidgetType::Container,
     WidgetType::Scrollable,
     WidgetType::Collapsible,
@@ -92,10 +92,18 @@ pub const KINDS: [WidgetType; 49] = [
     WidgetType::DataTable,
     WidgetType::QRCode,
     WidgetType::Icon,
+    WidgetType::Badge,
+    WidgetType::Alert,
+    WidgetType::Spinner,
     WidgetType::ViewReference,
 ];
 
 /// The kinds that can be put into the selected widget.
 pub fn get_available_types(hierarchy: &WidgetHierarchy, parent_id: &WidgetId) -> Vec<WidgetType> {
-    KINDS.into_iter().filter(|kind| hierarchy.can_add_child(*parent_id, *kind)).collect()
+    let on_moonveil = hierarchy.looks().moon().is_some();
+    KINDS
+        .into_iter()
+        .filter(|kind| on_moonveil || !crate::logic::parts::only_moonveils(*kind))
+        .filter(|kind| hierarchy.can_add_child(*parent_id, *kind))
+        .collect()
 }

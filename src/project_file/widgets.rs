@@ -109,6 +109,9 @@ fn prefixes(kind: WidgetType) -> &'static [&'static str] {
         W::Float => &["float_"],
         W::ImageViewer => &["image_", "viewer_"],
         W::Opaque => &["opaque_"],
+        W::Badge => &["badge_"],
+        W::Alert => &["alert_"],
+        W::Spinner => &["spinner_"],
         W::Responsive => &["responsive_"],
         W::Sensor => &["sensor_"],
         W::Themer => &["themer_"],
@@ -125,7 +128,7 @@ fn prefixes(kind: WidgetType) -> &'static [&'static str] {
 pub fn head(kind: WidgetType) -> Option<&'static str> {
     use WidgetType as W;
     Some(match kind {
-        W::Button | W::Text | W::Popover | W::Menu | W::Toast => "text_content",
+        W::Button | W::Text | W::Popover | W::Menu | W::Toast | W::Badge | W::Alert => "text_content",
         W::TextEditor => "text_editor_placeholder",
         W::TextInput => "text_input_placeholder",
         W::Checkbox => "checkbox_label",
@@ -893,6 +896,11 @@ impl Reader<'_> {
                 let text = format!("`{word}` does nothing for a {}", word_for(kind));
                 self.troubles.hint(first.line, text);
             }
+        }
+
+        if system == DesignSystem::Iced && crate::logic::parts::only_moonveils(kind) {
+            let kind = word_for(kind);
+            self.troubles.hint(first.line, format!("Only Moonveil has a {kind}. On iced a plain one takes its place"));
         }
 
         // A style by a name nobody knows is drawn as if there was none.

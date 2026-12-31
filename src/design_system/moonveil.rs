@@ -8,6 +8,8 @@
 use iced::widget::{button, checkbox, container, pick_list, rule, scrollable, text, text_input};
 use moonveil::token::Intent;
 use moonveil::widget::accordion::Variant as AccordionVariant;
+use moonveil::widget::badge::{SemanticStyle, Variant as BadgeVariant};
+use moonveil::widget::progress::Variant as SpinnerVariant;
 use moonveil::widget::button::Variant as ButtonVariant;
 use moonveil::widget::checkbox::Variant as CheckboxVariant;
 use moonveil::widget::container::Variant as ContainerVariant;
@@ -128,6 +130,41 @@ table!(SPLITS: SplitVariant {
     "Flat" => SplitVariant::Flat,
 });
 
+table!(BADGES: BadgeVariant {
+    "Neutral" => BadgeVariant::Neutral,
+    "Outline" => BadgeVariant::Outline,
+    "Accent" => BadgeVariant::Semantic { intent: Intent::Accent, style: SemanticStyle::Soft },
+    "Success" => BadgeVariant::Semantic { intent: Intent::Success, style: SemanticStyle::Soft },
+    "Warning" => BadgeVariant::Semantic { intent: Intent::Warning, style: SemanticStyle::Soft },
+    "Danger" => BadgeVariant::Semantic { intent: Intent::Danger, style: SemanticStyle::Soft },
+    "Accent, solid" => BadgeVariant::Semantic { intent: Intent::Accent, style: SemanticStyle::Solid },
+    "Success, solid" => BadgeVariant::Semantic { intent: Intent::Success, style: SemanticStyle::Solid },
+    "Warning, solid" => BadgeVariant::Semantic { intent: Intent::Warning, style: SemanticStyle::Solid },
+    "Danger, solid" => BadgeVariant::Semantic { intent: Intent::Danger, style: SemanticStyle::Solid },
+    "Accent, outline" => BadgeVariant::Semantic { intent: Intent::Accent, style: SemanticStyle::Outline },
+    "Success, outline" => BadgeVariant::Semantic { intent: Intent::Success, style: SemanticStyle::Outline },
+    "Warning, outline" => BadgeVariant::Semantic { intent: Intent::Warning, style: SemanticStyle::Outline },
+    "Danger, outline" => BadgeVariant::Semantic { intent: Intent::Danger, style: SemanticStyle::Outline },
+});
+
+// An alert is told what it means rather than given a variant.
+table!(ALERTS: Intent {
+    "Accent" => Intent::Accent,
+    "Success" => Intent::Success,
+    "Warning" => Intent::Warning,
+    "Danger" => Intent::Danger,
+});
+
+table!(SPINNERS: SpinnerVariant {
+    "Standard" => SpinnerVariant::Standard,
+    "Neutral" => SpinnerVariant::Neutral,
+    "Inherited" => SpinnerVariant::Inherited,
+    "Accent" => SpinnerVariant::Semantic(Intent::Accent),
+    "Success" => SpinnerVariant::Semantic(Intent::Success),
+    "Warning" => SpinnerVariant::Semantic(Intent::Warning),
+    "Danger" => SpinnerVariant::Semantic(Intent::Danger),
+});
+
 table!(POPOVERS: PopoverVariant {
     "Standard" => PopoverVariant::Standard,
     "Subtle" => PopoverVariant::Subtle,
@@ -163,6 +200,9 @@ pub fn style_names(kind: WidgetType) -> Vec<String> {
         WidgetType::Collapsible | WidgetType::CollapsibleGroup => names(ACCORDIONS),
         WidgetType::Split => names(SPLITS),
         WidgetType::Popover => names(POPOVERS),
+        WidgetType::Badge => names(BADGES),
+        WidgetType::Alert => names(ALERTS),
+        WidgetType::Spinner => names(SPINNERS),
         _ => Vec::new(),
     }
 }
@@ -263,6 +303,18 @@ pub fn split_variant(name: Option<&str>) -> SplitVariant {
     find(SPLITS, name).map_or(SplitVariant::default(), |(variant, _)| variant)
 }
 
+pub fn badge_variant(name: Option<&str>) -> BadgeVariant {
+    find(BADGES, name).map_or(BadgeVariant::default(), |(variant, _)| variant)
+}
+
+pub fn alert_intent(name: Option<&str>) -> Intent {
+    find(ALERTS, name).map_or(Intent::Accent, |(intent, _)| intent)
+}
+
+pub fn spinner_variant(name: Option<&str>) -> SpinnerVariant {
+    find(SPINNERS, name).map_or(SpinnerVariant::default(), |(variant, _)| variant)
+}
+
 pub fn popover_variant(name: Option<&str>) -> PopoverVariant {
     find(POPOVERS, name).map_or(PopoverVariant::default(), |(variant, _)| variant)
 }
@@ -282,13 +334,18 @@ pub fn class_code(kind: WidgetType, name: Option<&str>) -> Option<String> {
         WidgetType::Collapsible | WidgetType::CollapsibleGroup => ("accordion", find(ACCORDIONS, name)?.1),
         WidgetType::Split => ("split", find(SPLITS, name)?.1),
         WidgetType::Popover => ("popover", find(POPOVERS, name)?.1),
+        WidgetType::Badge => ("badge", find(BADGES, name)?.1),
+        WidgetType::Spinner => ("progress", find(SPINNERS, name)?.1),
         _ => return None,
     };
 
     // The table's own aliases, spelled the way another crate would.
     let code = code
         .split_once("::")
-        .map(|(_, variant)| variant.replace("Intent::", "moonveil::token::Intent::"))?;
+        .map(|(_, variant)| variant.replace("Intent::", "moonveil::token::Intent::"))?
+        .replace("SemanticStyle::", "moonveil::widget::badge::SemanticStyle::");
+    // A long one was broken into lines.
+    let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
     let floating = if name == Some(FLOATING) { ".floating()" } else { "" };
 
     Some(format!("moonveil::widget::{module}::Variant::{code}{floating}"))

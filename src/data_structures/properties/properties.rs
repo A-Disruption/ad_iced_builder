@@ -497,6 +497,24 @@ pub struct Properties {
     #[serde(default)]
     pub opaque_capture_scroll: bool,
 
+    // Badge, alert and progress spinner properties
+    #[serde(default)]
+    pub badge_size: MoonSize,
+    /// Fully round at the ends.
+    #[serde(default)]
+    pub badge_pill: bool,
+    #[serde(default)]
+    pub alert_description: String,
+    #[serde(default = "default_true")]
+    pub alert_dismissible: bool,
+    /// Whether it is there when the page opens.
+    #[serde(default = "default_true")]
+    pub alert_shown: bool,
+    #[serde(default)]
+    pub spinner_shape: SpinnerShape,
+    #[serde(default)]
+    pub spinner_size: MoonSize,
+
     // Float properties
     #[serde(default = "default_float_scale")]
     pub float_scale: f32,
@@ -1101,6 +1119,13 @@ impl Default for Properties {
             viewer_scale_step: default_viewer_scale_step(),
             viewer_padding: 0.0,
             opaque_capture_scroll: false,
+            badge_size: MoonSize::default(),
+            badge_pill: false,
+            alert_description: String::new(),
+            alert_dismissible: true,
+            alert_shown: true,
+            spinner_shape: SpinnerShape::default(),
+            spinner_size: MoonSize::default(),
             panes: None,
 
             // Float defaults
@@ -1655,6 +1680,15 @@ impl Properties {
                 props.width = Length::Fill;
                 props.height = Length::Fixed(300.0);
             }
+            WidgetType::Badge => {
+                props.text_content = "New".to_string();
+                props.width = Length::Shrink;
+            }
+            WidgetType::Alert => {
+                props.text_content = "Something to know".to_string();
+                props.width = Length::Fill;
+            }
+            WidgetType::Spinner => props.width = Length::Shrink,
             WidgetType::PaneGrid => {
                 props.width = Length::Fill;
                 props.height = Length::Fill;

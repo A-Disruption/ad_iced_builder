@@ -234,7 +234,7 @@ pub fn with_values(content: &str, change: impl Fn(&str) -> String) -> String {
 /// Whether a widget draws its text content, rather than what is inside it.
 pub fn shows_text(widget: &Widget) -> bool {
     match widget.widget_type {
-        WidgetType::Text => true,
+        WidgetType::Text | WidgetType::Badge | WidgetType::Alert => true,
         // What is in a submenu's row is the menu it opens.
         WidgetType::Button if widget.properties.menu_item_kind == MenuItemKind::Submenu => true,
         WidgetType::Button | WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
@@ -270,6 +270,7 @@ pub fn is_moonveils(widget: &Widget, pressed: &HashSet<WidgetId>) -> bool {
         | WidgetType::Collapsible
         | WidgetType::CollapsibleGroup
         | WidgetType::Split => true,
+        kind if only_moonveils(kind) => true,
         WidgetType::Popover => {
             !widget.properties.overlay_on_hover
                 && widget.children.first().is_none_or(|first| {
@@ -280,6 +281,12 @@ pub fn is_moonveils(widget: &Widget, pressed: &HashSet<WidgetId>) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether only Moonveil has such a widget. A project on iced is not offered
+/// one, and shows a plain stand-in for one it has from before.
+pub fn only_moonveils(kind: WidgetType) -> bool {
+    matches!(kind, WidgetType::Badge | WidgetType::Alert | WidgetType::Spinner)
 }
 
 /// Where Moonveil's popover opens.
@@ -333,8 +340,13 @@ pub fn values_in(widget: &Widget) -> Vec<String> {
     if !shows_text(widget) {
         return Vec::new();
     }
-    pieces(&widget.properties.text_content)
+    let description = match widget.widget_type {
+        WidgetType::Alert => widget.properties.alert_description.as_str(),
+        _ => "",
+    };
+    [widget.properties.text_content.as_str(), description]
         .into_iter()
+        .flat_map(pieces)
         .filter_map(|piece| match piece {
             Piece::Value(code) => Some(code),
             Piece::Text(_) => None,
@@ -505,6 +517,7 @@ pub fn fields(
             add(false, "_panes", "pane_grid::State<usize>", state);
         }
         WidgetType::Toggler => add(true, "_active", "bool", props.toggler_active.to_string()),
+        WidgetType::Alert => add(true, "_shown", "bool", props.alert_shown.to_string()),
         WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
             add(true, "_open", "bool", props.overlay_initially_open.to_string());
         }
@@ -727,6 +740,9 @@ pub fn events(
                 .with("checked", "bool")
                 .stores(set("_active", "checked")),
         ],
+        WidgetType::Alert if props.alert_dismissible => {
+            vec![event("on_dismiss", main("Dismissed")).stores(set("_shown", "false"))]
+        }
         WidgetType::Radio => vec![
             event("on_select", main("Selected"))
                 .with("selected", "usize")
