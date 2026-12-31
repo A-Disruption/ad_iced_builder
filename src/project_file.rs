@@ -677,6 +677,11 @@ fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
     unknown(root, &PARTS, "A project", troubles);
     has_parts(root, troubles);
     let text = |key: &str| root.get(key).and_then(Node::as_text);
+    for key in ["app", "theme"] {
+        if let Some(node) = root.get(key).filter(|node| node.as_text().is_none()) {
+            troubles.add(node.line, format!("`{key}` is one name, as in `{key}: Dark`. Nothing goes inside it"));
+        }
+    }
     let mut data = ProjectData::new(text("app").unwrap_or("My app"));
     let mut lines = Lines::default();
     let nothing = Node::nothing();

@@ -89,6 +89,20 @@ A `column` or `row` is as large as what is in it, unless it has `width: fill` or
 - To keep something around the pages, such as a menu, write `- view_reference: Orders` in the main page, with `name: shown` and `more_pages: [Customers, Help]`. Then `- go to: Help` with `in: shown` switches it. It works on any page; from another one say `in: Orders/shown`.
 - A flow about a page that is not the main one says so, as in `page: Help`, and `self` is that page. That is so for the flows of its widgets, and for any others whose Rust uses its `self`. A flow without `page` is about the main page. State of another page is `Help/note`, alone or as `=Help/note`. Rust sees only `self`, the page of the flow, so to calculate with something from another page, `set` it to a field of this one first, or go through a list with `for each: Clients/clients`.
 
+- **What several pages need** is kept in the state of one of them, mostly the main page, and the others reach it from their flows as above. A flow that changes page can also `set` what the next one shows.
+
+## The window
+
+```yaml
+window:
+  width: 1100
+  height: 700
+  use_native_frame: true
+  title_bar: Top bar
+```
+
+`use_native_frame: true` has the application draw its own title bar, with the title and the buttons to minimize, maximize and close. `title_bar` names a page that goes between them, such as a `row` with a menu or a search field; make it as any other page, and leave out the title and those buttons. Without `use_native_frame` the page is not shown. `picture` draws the pages and not the title bar.
+
 ## Flows
 
 {steps}

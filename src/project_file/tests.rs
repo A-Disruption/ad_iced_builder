@@ -380,6 +380,26 @@ fn nothing_is_passed_over_without_a_word() {
 }
 
 #[test]
+fn a_name_with_parts_is_reported() {
+    let Err(troubles) = read("app:\n  name: Shop\npages:\n  Main:\n    layout: { text: Hi }\n") else {
+        panic!("it was opened without a word");
+    };
+    assert!(format!("{troubles:?}").contains("`app` is one name"), "{troubles:?}");
+}
+
+#[test]
+fn a_page_goes_in_the_title_bar() {
+    let text = "app: Shop\nwindow:\n  width: 1100\n  height: 700\n  use_native_frame: true\n  \
+                title_bar: Top bar\npages:\n  Main:\n    main: yes\n    layout: { text: Hi }\n  Top bar:\n    layout: { row: , children: [ { text: Search } ] }\n";
+    let read = read(text).unwrap_or_else(|troubles| panic!("{troubles:?}"));
+    let window = read.data.window.as_ref().expect("a window");
+    assert!(window.use_native_frame);
+    assert_eq!(window.draft_width, "1100");
+    let page = window.title_bar_view_id.expect("a page");
+    assert_eq!(read.data.views[&page].name, "Top bar");
+}
+
+#[test]
 fn what_follows_from_a_file_is_there() {
     let text = "pages:\n  Main:\n    main: true\n    layout:\n      column:\n      children:\n        \
                 - markdown: \"# Hello\"\n        - qr_code: https://a.b\n        - vertical_slider:\n        \
