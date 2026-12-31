@@ -3,6 +3,7 @@
 
 pub mod guide;
 pub mod press;
+mod record;
 
 use crate::code_gen_version_two::CodeGeneratorV2;
 use crate::database::test_db::TestDatabase;
@@ -22,6 +23,8 @@ ad_iced_builder press <project> <what>...
                                      uses its widgets, and says what changed and what was saved
 ad_iced_builder picture <project> <file.png> [<what>...]
                                      draws a page, after using its widgets if you say so
+ad_iced_builder record <project> <new folder>
+                                     keeps every change to a project while somebody builds it, with a picture
 
 ";
 
@@ -59,6 +62,7 @@ pub fn run() -> Option<ExitCode> {
         },
         "press" => press::press(rest),
         "picture" => press::picture(rest),
+        "record" => record::record(rest),
         "help" | "--help" | "-h" => Ok((format!("{HELP}{HOW_TO_PRESS}"), true)),
         other => Err(format!("There is no command `{other}`.\n\n{HELP}{HOW_TO_PRESS}")),
     };
