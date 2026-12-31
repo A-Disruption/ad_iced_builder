@@ -326,6 +326,12 @@ impl ImportTracker {
                     self.used_widgets.insert("text");
                 }
             }
+            WidgetType::PaneGrid => {
+                self.used_widgets.extend(["container", "pane_grid"]);
+                if widget.children.is_empty() || super::widgets::has_pane_titles(widget) {
+                    self.used_widgets.insert("text");
+                }
+            }
             WidgetType::Float => {
                 self.used_widgets.insert("container");
                 self.used_widgets.insert("float");

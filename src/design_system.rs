@@ -174,6 +174,9 @@ impl Prop {
             ],
             WidgetType::Checkbox => vec![style, Self::TextSize],
             WidgetType::Rule => vec![style, Self::Thickness],
+            WidgetType::PaneGrid => {
+                vec![style, Self::PadY, Self::PadX, Self::Spacing, Self::TextSize]
+            }
             // Drawn by a widget with one look of its own in both systems.
             WidgetType::DataTable => vec![Self::PadY, Self::PadX, Self::TextSize],
             _ => Vec::new(),
@@ -246,11 +249,16 @@ pub enum RoleKey {
     CellPadY,
     CellPadX,
     CellTextSize,
+    PaneStyle,
+    PanePadY,
+    PanePadX,
+    PaneSpacing,
+    PaneTitleSize,
 }
 
 impl RoleKey {
     /// Every line of a role, under the heading the Design page puts it in.
-    pub const SECTIONS: [(&'static str, &'static [Self]); 7] = [
+    pub const SECTIONS: [(&'static str, &'static [Self]); 8] = [
         (
             "The section",
             &[
@@ -297,12 +305,22 @@ impl RoleKey {
             "Data tables",
             &[Self::CellPadY, Self::CellPadX, Self::CellTextSize],
         ),
+        (
+            "Pane grids",
+            &[
+                Self::PaneStyle,
+                Self::PaneSpacing,
+                Self::PanePadY,
+                Self::PanePadX,
+                Self::PaneTitleSize,
+            ],
+        ),
     ];
 
     /// The property this line decides, and the kind of widget it is on.
     pub fn target(self) -> (WidgetType, Prop) {
         use WidgetType::{
-            Button, Checkbox, Container, DataTable, PickList, Row, Rule, Text, TextInput,
+            Button, Checkbox, Container, DataTable, PaneGrid, PickList, Row, Rule, Text, TextInput,
         };
 
         match self {
@@ -334,6 +352,11 @@ impl RoleKey {
             Self::CellPadY => (DataTable, Prop::PadY),
             Self::CellPadX => (DataTable, Prop::PadX),
             Self::CellTextSize => (DataTable, Prop::TextSize),
+            Self::PaneStyle => (PaneGrid, Prop::Style),
+            Self::PanePadY => (PaneGrid, Prop::PadY),
+            Self::PanePadX => (PaneGrid, Prop::PadX),
+            Self::PaneSpacing => (PaneGrid, Prop::Spacing),
+            Self::PaneTitleSize => (PaneGrid, Prop::TextSize),
         }
     }
 }
@@ -346,6 +369,7 @@ impl fmt::Display for RoleKey {
             Self::InputStyle => f.write_str("Text input"),
             Self::PickListStyle => f.write_str("Pick list"),
             Self::CheckboxStyle => f.write_str("Checkbox"),
+            Self::PaneTitleSize => f.write_str("Title size"),
             _ => self.target().1.fmt(f),
         }
     }

@@ -235,6 +235,14 @@ pub enum PropertyChange {
     SplitStrategy(SplitStrategy),
     SplitHandleWidth(f32),
 
+    // Pane grid properties
+    PaneLayout(crate::panes::PaneLayout),
+    PaneFirstShare(f32),
+    PaneResizable(bool),
+    PaneDraggable(bool),
+    PaneMinSize(f32),
+    PaneTitle(String),
+
     // Float properties
     FloatScale(f32),
     FloatTranslateX(f32),
@@ -1071,6 +1079,14 @@ pub fn apply_property_change(
         PropertyChange::SplitHandleWidth(value) => {
             properties.split_handle_width = value.clamp(1.0, 64.0)
         }
+
+        // Pane grid properties
+        PropertyChange::PaneLayout(value) => properties.pane_layout = value,
+        PropertyChange::PaneFirstShare(value) => properties.pane_first_share = value,
+        PropertyChange::PaneResizable(value) => properties.pane_resizable = value,
+        PropertyChange::PaneDraggable(value) => properties.pane_draggable = value,
+        PropertyChange::PaneMinSize(value) => properties.pane_min_size = value,
+        PropertyChange::PaneTitle(value) => properties.pane_title = value,
 
         // Float properties
         PropertyChange::FloatScale(value) => properties.float_scale = value.max(0.1),

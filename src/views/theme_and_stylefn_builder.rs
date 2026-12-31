@@ -262,6 +262,7 @@ impl ThemePaneEnum {
             WidgetType::Checkbox => Self::Checkbox,
             WidgetType::ComboBox => Self::Combobox,
             WidgetType::Container | WidgetType::Scrollable => Self::Container,
+            WidgetType::PaneGrid => Self::Panegrid,
             WidgetType::Collapsible => Self::Collapsible,
             WidgetType::PickList => Self::Picklist,
             WidgetType::ProgressBar => Self::Progressbar,
@@ -1850,20 +1851,18 @@ impl CustomThemes {
                 .boxed()
             }
             ThemePaneEnum::Panegrid => {
-                let edge = |theme: &Theme| container::Style {
-                    border: iced::border::rounded(4)
-                        .width(1)
-                        .color(theme.palette().background.strong.color),
-                    ..Default::default()
-                };
+                let [pane_style, title_style] = [(); 2].map(|()| current_definition.clone());
                 plain::PaneGrid::new(&self.preview_panes, move |_, name, _| {
-                    let title = plain::pane_grid::TitleBar::new(plain::text(*name)).padding(8);
+                    let [pane_style, title_style] = [pane_style.clone(), title_style.clone()];
+                    let title = plain::pane_grid::TitleBar::new(plain::text(*name))
+                        .padding(8)
+                        .style(move |theme| title_style.to_pane_title_style(theme));
                     plain::pane_grid::Content::new(
                         plain::container(plain::text("Drag the title, or the space between.").size(12))
                             .padding(8),
                     )
                     .title_bar(title)
-                    .style(edge)
+                    .style(move |theme| pane_style.to_pane_style(theme))
                 })
                 .height(260)
                 .spacing(8)
@@ -2585,7 +2584,7 @@ impl CustomThemes {
                     *source = Some(path.to_string());
                 }
                 let (line, width, radius) = match pane {
-                    ThemePaneEnum::Panegrid => ("palette.primary.strong.color", 2.0, 0.0),
+                    ThemePaneEnum::Panegrid => ("palette.background.strong.color", 1.0, 4.0),
                     ThemePaneEnum::Collapsible => ("palette.background.strong.color", 0.0, 4.0),
                     _ => ("palette.background.strong.color", 1.0, 0.0),
                 };

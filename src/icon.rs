@@ -183,6 +183,7 @@ pub fn widget_type<'a>(widget_type: crate::data_structures::types::types::Widget
         W::Toast => "bell",
         W::DatePicker => "calendar",
         W::Split => "columns-2",
+        W::PaneGrid => "panels-top-left",
         W::Float => "move",
         W::Responsive => "monitor-smartphone",
         W::Sensor => "scan",

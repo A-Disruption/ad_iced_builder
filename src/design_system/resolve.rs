@@ -504,9 +504,9 @@ fn button_keys(prop: Prop, is_main: bool) -> &'static [RoleKey] {
     }
 }
 
-/// Fields, dividers and tables.
+/// Fields, dividers, tables and panes.
 fn field_keys(kind: WidgetType, prop: Prop) -> &'static [RoleKey] {
-    use WidgetType::{Checkbox, DataTable, PickList, Rule, TextInput};
+    use WidgetType::{Checkbox, DataTable, PaneGrid, PickList, Rule, TextInput};
 
     match (kind, prop) {
         (TextInput, Prop::Style | Prop::MoonStyle) => &[RoleKey::InputStyle],
@@ -517,6 +517,11 @@ fn field_keys(kind: WidgetType, prop: Prop) -> &'static [RoleKey] {
         (DataTable, Prop::PadY) => &[RoleKey::CellPadY],
         (DataTable, Prop::PadX) => &[RoleKey::CellPadX],
         (DataTable, Prop::TextSize) => &[RoleKey::CellTextSize],
+        (PaneGrid, Prop::Style | Prop::MoonStyle) => &[RoleKey::PaneStyle],
+        (PaneGrid, Prop::PadY) => &[RoleKey::PanePadY],
+        (PaneGrid, Prop::PadX) => &[RoleKey::PanePadX],
+        (PaneGrid, Prop::Spacing) => &[RoleKey::PaneSpacing],
+        (PaneGrid, Prop::TextSize) => &[RoleKey::PaneTitleSize],
         (TextInput | PickList, Prop::PadY) => &[RoleKey::FieldPadY],
         (TextInput | PickList, Prop::PadX) => &[RoleKey::FieldPadX],
         (TextInput | PickList, Prop::Width) => &[RoleKey::FieldWidth],

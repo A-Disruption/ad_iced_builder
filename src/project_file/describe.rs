@@ -212,6 +212,7 @@ fn meaning(kind: WidgetType) -> &'static str {
         W::Collapsible => "a title that folds its child away",
         W::CollapsibleGroup => "collapsibles of which one is open",
         W::Split => "two children with a handle between them",
+        W::PaneGrid => "its children as panes to resize, and to drag by their titles; not in something that scrolls",
         W::Grid => "its children in a grid",
         W::Responsive => "its first child in a wide window, the second in a narrow one",
         W::Float => "its child, moved or scaled",
@@ -259,7 +260,8 @@ pub fn widget(kind: WidgetType) -> String {
             continue;
         }
         // What an entry of a menu or a notification has is the same for all.
-        if when == "in a menu" || when == "in a toast" || key.starts_with("menu_item_icon") {
+        let is_of_the_parent = ["in a menu", "in a toast", "in a pane grid"].contains(&when.as_str());
+        if is_of_the_parent || key.starts_with("menu_item_icon") {
             continue;
         }
         let start = value(&settings.start[key]);
@@ -273,15 +275,19 @@ pub fn widget(kind: WidgetType) -> String {
     if !lines.is_empty() {
         writeln!(out, "\nSettings and what they are if left out:\n{}", lines.join("\n")).unwrap();
     }
-    if matches!(kind, WidgetType::Menu | WidgetType::Toast) {
-        let mine = if kind == WidgetType::Menu { "menu" } else { "toast" };
+    if matches!(kind, WidgetType::Menu | WidgetType::Toast | WidgetType::PaneGrid) {
+        let mine = match kind {
+            WidgetType::Menu => "menu",
+            WidgetType::Toast => "toast",
+            _ => "pane",
+        };
         writeln!(out, "\nWhat is in it also takes:").unwrap();
         // They go by the same words in every other kind.
         for (word, (key, _)) in used::of("text").iter().filter(|(word, _)| word.starts_with(mine)) {
             writeln!(out, "  {word}: {}  # {}", value(&settings.start[key]), takes(kind, key)).unwrap();
         }
     } else {
-        writeln!(out, "\nIn a menu or toast it takes more: see `describe menu` and `describe toast`.").unwrap();
+        writeln!(out, "\nIn a menu, toast or pane grid it takes more: see `describe menu`, `describe toast` and `describe pane_grid`.").unwrap();
     }
 
     let mut governed: Vec<Prop> = Vec::new();

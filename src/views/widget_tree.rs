@@ -429,6 +429,7 @@ fn build_tree_item<'a>(
             | WidgetType::Container
             | WidgetType::Scrollable
             | WidgetType::Split
+            | WidgetType::PaneGrid
             | WidgetType::Responsive
             | WidgetType::Tooltip
             | WidgetType::Float
@@ -603,6 +604,14 @@ pub fn controls_for_widget<'a>(
             view_id,
         ),
         WidgetType::Split => split_controls(
+            &hierarchy,
+            widget_id,
+            theme,
+            &type_system,
+            custom_styles,
+            preview_content,
+        ),
+        WidgetType::PaneGrid => pane_grid_controls(
             &hierarchy,
             widget_id,
             theme,

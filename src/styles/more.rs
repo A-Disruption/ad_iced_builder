@@ -9,8 +9,8 @@ use crate::code_gen_version_two::helpers::{
 };
 use crate::styles::style_enum::{SavedStyleDefinition, evaluate_theme_expression};
 use crate::views::theme_and_stylefn_builder::ThemePaneEnum;
-use iced::widget::pane_grid;
-use iced::{Background, Color, Shadow, Theme};
+use iced::widget::{container, pane_grid};
+use iced::{Background, Border, Color, Shadow, Theme};
 use widgets::{collapsible, layer, menu, popover, toast};
 
 /// One of the colors every saved style has.
@@ -53,9 +53,12 @@ pub fn page(pane: ThemePaneEnum) -> Option<Page> {
             module: "pane_grid",
             feature: None,
             colors: &[
-                (Background, "Drop area"),
-                (Icon, "Divider, hovered"),
-                (Selection, "Divider, dragged"),
+                (PickedText, "Title"),
+                (PickedBackground, "Title bar"),
+                (Text, "Text"),
+                (Background, "Background"),
+                (Icon, "Drop area"),
+                (Selection, "Divider in use"),
             ],
             corners: true,
             shadow: false,
@@ -122,9 +125,12 @@ pub fn starts_with(pane: ThemePaneEnum) -> &'static [(Slot, &'static str)] {
 
     match pane {
         ThemePaneEnum::Panegrid => &[
-            (Background, "palette.primary.base.color"),
+            (PickedText, "palette.background.weak.text"),
+            (PickedBackground, "palette.background.weak.color"),
+            (Text, "palette.background.base.text"),
+            (Background, "palette.background.base.color"),
             (Icon, "palette.primary.base.color"),
-            (Selection, "palette.primary.strong.color"),
+            (Selection, "palette.primary.base.color"),
         ],
         ThemePaneEnum::Collapsible => &[
             (PickedText, "palette.background.strong.text"),
@@ -176,17 +182,44 @@ impl SavedStyleDefinition {
     }
 
     pub fn to_pane_grid_style(&self, theme: &Theme) -> pane_grid::Style {
-        let line = |slot| pane_grid::Line { color: self.is(theme, slot), width: 2.0 };
+        let line = pane_grid::Line { color: self.is(theme, Slot::Selection), width: 2.0 };
         pane_grid::Style {
             hovered_region: pane_grid::Highlight {
                 background: Background::Color(Color {
                     a: COVERS,
-                    ..self.is(theme, Slot::Background)
+                    ..self.is(theme, Slot::Icon)
                 }),
                 border: self.resolved_border(theme),
             },
-            hovered_split: line(Slot::Icon),
-            picked_split: line(Slot::Selection),
+            hovered_split: line,
+            picked_split: line,
+        }
+    }
+
+    /// One pane of a pane grid.
+    pub fn to_pane_style(&self, theme: &Theme) -> container::Style {
+        container::Style {
+            text_color: Some(self.is(theme, Slot::Text)),
+            background: Some(self.is(theme, Slot::Background).into()),
+            border: self.resolved_border(theme),
+            ..Default::default()
+        }
+    }
+
+    pub fn to_pane_title_style(&self, theme: &Theme) -> container::Style {
+        let border = Border {
+            radius: iced::border::Radius {
+                top_left: self.border_radius_top_left,
+                top_right: self.border_radius_top_right,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        container::Style {
+            text_color: Some(self.is(theme, Slot::PickedText)),
+            background: Some(self.is(theme, Slot::PickedBackground).into()),
+            border,
+            ..Default::default()
         }
     }
 
@@ -266,6 +299,7 @@ pub fn code(pane: ThemePaneEnum, style: &SavedStyleDefinition) -> Option<String>
         "            ",
     );
     let border_color = format_color_with_source(style.border_color, &style.border_color_source);
+    let mut parts = String::new();
     let border = format!(
         "Border {{\n            color: {border_color},\n            width: {:.1},\n            radius: {radius},\n        }}",
         style.border_width,
@@ -283,15 +317,39 @@ pub fn code(pane: ThemePaneEnum, style: &SavedStyleDefinition) -> Option<String>
 
     let (more, fields, rest) = match pane {
         ThemePaneEnum::Panegrid => {
-            let line = |slot| format!("pane_grid::Line {{ color: {}, width: 2.0 }}", color(slot));
-            let area = format!("Color {{ a: {COVERS:.1}, ..{} }}", color(Background));
+            let corners = format_radius(
+                style.border_radius_top_left,
+                style.border_radius_top_right,
+                0.0,
+                0.0,
+                "            ",
+            );
+            for (part, text, back, border) in [
+                ("pane", Text, Background, border.clone()),
+                (
+                    "title",
+                    PickedText,
+                    PickedBackground,
+                    format!("Border {{\n            radius: {corners},\n            ..Default::default()\n        }}"),
+                ),
+            ] {
+                parts += &format!(
+                    "\n\npub fn {name}_{part}(theme: &Theme) -> container::Style {{\n    let palette = theme.palette();\n\n    \
+                     container::Style {{\n        text_color: Some({}),\n        background: Some({}),\n        border: {border},\n        \
+                     ..Default::default()\n    }}\n}}",
+                    color(text),
+                    fill(back),
+                );
+            }
+            let line = format!("pane_grid::Line {{ color: {}, width: 2.0 }}", color(Selection));
+            let area = format!("Color {{ a: {COVERS:.1}, ..{} }}", color(Icon));
             let region = format!(
                 "pane_grid::Highlight {{ background: Background::Color({area}), border: {border} }}"
             );
             let fields = vec![
                 ("hovered_region", region),
-                ("hovered_split", line(Icon)),
-                ("picked_split", line(Selection)),
+                ("hovered_split", line.clone()),
+                ("picked_split", line),
             ];
             ("", fields, None)
         }
@@ -363,7 +421,7 @@ pub fn code(pane: ThemePaneEnum, style: &SavedStyleDefinition) -> Option<String>
     let rest = rest.map(|rest| format!("        ..{rest}\n")).unwrap_or_default();
     Some(format!(
         "pub fn {name}(theme: &Theme{more}) -> {module}::Style {{\n    let palette = theme.palette();\n\n    \
-         {module}::Style {{\n{fields}{rest}    }}\n}}"
+         {module}::Style {{\n{fields}{rest}    }}\n}}{parts}"
     ))
 }
 
@@ -384,12 +442,13 @@ pub fn module<'a>(
 ) -> Option<String> {
     let Page { module, feature, .. } = page(pane)?;
     let from = if feature.is_some() { "widgets" } else { "iced::widget" };
+    let names = if pane == ThemePaneEnum::Panegrid { "{container, pane_grid}" } else { module };
     let functions: Vec<_> = styles.filter_map(|style| code(pane, style)).collect();
     if functions.is_empty() {
         return None;
     }
     let mut out =
-        format!("pub mod {} {{\n    use super::*;\n    use {from}::{module};\n", styles_module(pane)?);
+        format!("pub mod {} {{\n    use super::*;\n    use {from}::{names};\n", styles_module(pane)?);
     for line in functions.iter().flat_map(|function| std::iter::once("").chain(function.lines())) {
         out += &if line.is_empty() { "\n".to_string() } else { format!("    {line}\n") };
     }

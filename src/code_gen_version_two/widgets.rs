@@ -168,6 +168,15 @@ fn generate_bare_widget_code(
             type_system,
             view_refs,
         ),
+        WidgetType::PaneGrid => generate_pane_grid(
+            b,
+            widget,
+            names,
+            custom_styles,
+            use_self,
+            type_system,
+            view_refs,
+        ),
         WidgetType::Float => generate_float(
             b,
             widget,
@@ -2355,6 +2364,170 @@ fn generate_split(
     if props.clip {
         b.add_clip();
     }
+}
+
+/// Whether the panes have a bar with a title. All of them do if one does.
+pub fn has_pane_titles(widget: &Widget) -> bool {
+    widget.children.iter().any(|child| !child.properties.pane_title.is_empty())
+}
+
+fn generate_pane_grid(
+    b: &mut CodeBuilder,
+    widget: &Widget,
+    names: &HashMap<WidgetId, String>,
+    custom_styles: &CustomThemes,
+    use_self: bool,
+    type_system: &TypeSystem,
+    view_refs: &[ViewRefInfo],
+) {
+    let props = &widget.properties;
+    let look = b.looks.look(widget);
+    let name = names.get(&widget.id).cloned().unwrap_or_else(|| "widget".to_string());
+    let of = if use_self { "self." } else { "" };
+    let is_titled = has_pane_titles(widget);
+    let children = &widget.children;
+    let has_choice = children.len() > 1;
+
+    b.line(&format!(
+        "pane_grid(&{of}{}_panes, |_, {}, _| {{",
+        to_snake_case(&name),
+        if has_choice { "pane" } else { "_" }
+    ));
+    b.increase_indent();
+    if is_titled {
+        let title = |child: &Widget| {
+            format!("\"{}\"", escape_string_literal(&child.properties.pane_title))
+        };
+        if has_choice {
+            b.line("let title = match pane {");
+            b.increase_indent();
+            for (at, child) in children.iter().enumerate().take(children.len() - 1) {
+                b.line(&format!("{at} => {},", title(child)));
+            }
+            b.line(&format!("_ => {},", title(&children[children.len() - 1])));
+            b.decrease_indent();
+            b.line("};");
+        } else {
+            b.line(&format!("let title = {};", title(&children[0])));
+        }
+    }
+    if has_choice {
+        b.line("let content = match pane {");
+        b.increase_indent();
+        for (at, child) in children.iter().enumerate() {
+            match at + 1 == children.len() {
+                true => b.line("_ => {"),
+                false => b.line(&format!("{at} => {{")),
+            }
+            b.increase_indent();
+            generate_widget_code(b, child, names, use_self, custom_styles, type_system, view_refs);
+            b.increase_indent();
+            b.dot_method_no_args("boxed");
+            b.decrease_indent();
+            b.newline();
+            b.decrease_indent();
+            b.line("}");
+        }
+        b.decrease_indent();
+        b.line("};");
+    } else {
+        b.line("let content =");
+        b.increase_indent();
+        match children.first() {
+            Some(child) => {
+                generate_widget_code(b, child, names, use_self, custom_styles, type_system, view_refs);
+            }
+            None => {
+                b.indent();
+                b.push("text(\"A pane for each widget in here\")");
+            }
+        }
+        b.push(";");
+        b.newline();
+        b.decrease_indent();
+    }
+
+    // A style of the user's own is for all of it; one of a container's only
+    // for the panes.
+    let style = look.style.as_deref();
+    let own = style
+        .filter(|_| b.looks.moon().is_none())
+        .and_then(|style| own_style_fn(custom_styles, ThemePaneEnum::Panegrid, style));
+    let pane_style = if b.looks.moon().is_some() {
+        moonveil::class_code(widget.widget_type, style).map(|class| {
+            let (variant, appearance) = match class.strip_suffix(".floating()") {
+                Some(variant) => (variant, "floating_appearance"),
+                None => (class.as_str(), "appearance"),
+            };
+            format!(
+                "|_| moonveil::widget::container::{appearance}(&crate::moonveil_theme::theme(), {variant})"
+            )
+        })
+    } else {
+        own.as_ref().map(|own| format!("{own}_pane")).or_else(|| match ContainerStyleType::get(style?)? {
+            ContainerStyleType::Background => Some(
+                "|theme: &Theme| container::background(theme.palette().background.base.color)"
+                    .to_string(),
+            ),
+            _ => Some(format!("container::{}", to_snake_case(style?))),
+        })
+    };
+
+    b.indent();
+    b.push("pane_grid::Content::new(");
+    b.newline();
+    b.increase_indent();
+    b.indent();
+    b.push("container(content).width(iced::Fill).height(iced::Fill).clip(true)");
+    b.increase_indent();
+    if look.padding != Padding::ZERO {
+        b.add_padding(&look.padding, look.padding_mode);
+    }
+    b.decrease_indent();
+    b.newline();
+    b.decrease_indent();
+    b.indent();
+    b.push(")");
+    b.increase_indent();
+    if is_titled {
+        let style = own.as_ref().map(|own| format!(".style({own}_title)")).unwrap_or_default();
+        b.dot_method(
+            "title_bar",
+            &format!(
+                "pane_grid::TitleBar::new(text(title).size({:.1})).padding([6, 10]){style}",
+                look.text_size
+            ),
+        );
+    }
+    if let Some(style) = pane_style {
+        b.dot_method("style", &style);
+    }
+    b.decrease_indent();
+    b.newline();
+    b.decrease_indent();
+    b.indent();
+    b.push("})");
+    b.increase_indent();
+    if look.spacing != 0.0 {
+        b.dot_method("spacing", &format!("{:.1}", look.spacing));
+    }
+    if props.pane_min_size != 50.0 {
+        b.dot_method("min_size", &format!("{:.1}", props.pane_min_size));
+    }
+    if use_self {
+        let message = |suffix: &str| format!("Message::{}{suffix}", to_pascal_case(&name));
+        if props.pane_resizable {
+            b.dot_method("on_resize", &format!("8, {}", message("Resized")));
+        }
+        if props.pane_draggable {
+            b.dot_method("on_drag", &message("Dragged"));
+        }
+    }
+    add_bounded_size(b, props, Length::Fill, Length::Fill);
+    if let Some(own) = own {
+        b.dot_method("style", &own);
+    }
+    b.decrease_indent();
 }
 
 fn generate_float(

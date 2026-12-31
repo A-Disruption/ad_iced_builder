@@ -105,6 +105,7 @@ fn prefixes(kind: WidgetType) -> &'static [&'static str] {
         W::Toast => &["toast_", "overlay_"],
         W::DatePicker => &["date_picker_"],
         W::Split => &["split_"],
+        W::PaneGrid => &["pane_"],
         W::Float => &["float_"],
         W::Responsive => &["responsive_"],
         W::Sensor => &["sensor_"],

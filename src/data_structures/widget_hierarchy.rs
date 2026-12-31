@@ -68,6 +68,7 @@ impl WidgetHierarchy {
     pub fn post_load(&mut self) {
         crate::design_system::upgrade(&mut self.root);
         crate::schema::each_widget_mut(&mut self.root, &mut |widget| widget.properties.post_load());
+        self.follow_panes();
         self.next_id = self.max_id_recursive(&self.root) + 1;
         let root_id = self.root.id;
         self.selected_ids.clear();
@@ -198,6 +199,7 @@ impl WidgetHierarchy {
                     WidgetType::Row,
                     WidgetType::Stack,
                     WidgetType::Split,
+                    WidgetType::PaneGrid,
                     WidgetType::Responsive,
                 ]),
             )
@@ -281,7 +283,7 @@ impl WidgetHierarchy {
             if parent_id == self.root.id {
                 if self.root.children.is_empty() {
                     return Err(
-                        "Root container can only have Column, Row, Stack, Split, or Responsive as its first child"
+                        "Root container can only have Column, Row, Stack, Split, PaneGrid, or Responsive as its first child"
                             .to_string(),
                     );
                 } else {
@@ -492,10 +494,23 @@ impl WidgetHierarchy {
         self.looks = looks;
     }
 
+    /// Gives every pane grid a pane for each child.
+    fn follow_panes(&mut self) {
+        crate::schema::each_widget_mut(&mut self.root, &mut |widget| {
+            if widget.widget_type == WidgetType::PaneGrid {
+                let count = widget.children.len();
+                let props = &mut widget.properties;
+                let (layout, share) = (props.pane_layout, props.pane_first_share);
+                crate::panes::Panes::follow(&mut props.panes, count, layout, share);
+            }
+        });
+    }
+
     /// Works out again what every widget looks like. Called after any edit to
     /// the tree or the design.
     pub fn refresh_looks(&mut self, design: &Design) {
         self.looks = Looks::resolve(&self.root, design);
+        self.follow_panes();
 
         // What a selection has in common is read off the looks.
         if self.common_properties.is_some() {
@@ -1037,6 +1052,7 @@ fn can_have_children(widget_type: &WidgetType) -> bool {
             | WidgetType::Layer
             | WidgetType::Toast
             | WidgetType::Split
+            | WidgetType::PaneGrid
             | WidgetType::Responsive
             | WidgetType::Tooltip
             | WidgetType::Stack

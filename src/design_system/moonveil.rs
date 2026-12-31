@@ -109,7 +109,7 @@ pub fn style_names(kind: WidgetType) -> Vec<String> {
     }
 
     match kind {
-        WidgetType::Container | WidgetType::Scrollable => names(CONTAINERS),
+        WidgetType::Container | WidgetType::Scrollable | WidgetType::PaneGrid => names(CONTAINERS),
         WidgetType::Text => names(TEXTS),
         WidgetType::Button => names(BUTTONS),
         WidgetType::TextInput => names(INPUTS),
@@ -200,7 +200,7 @@ pub fn rule_style(theme: &moonveil::Theme, name: Option<&str>) -> rule::Style {
 /// What a generated project passes to `.class(..)`, or nothing for a default.
 pub fn class_code(kind: WidgetType, name: Option<&str>) -> Option<String> {
     let (module, code) = match kind {
-        WidgetType::Container | WidgetType::Scrollable => ("container", find(CONTAINERS, name)?.1),
+        WidgetType::Container | WidgetType::Scrollable | WidgetType::PaneGrid => ("container", find(CONTAINERS, name)?.1),
         WidgetType::Text => ("text", find(TEXTS, name)?.1),
         WidgetType::Button => ("button", find(BUTTONS, name)?.1),
         WidgetType::TextInput => ("text_input", find(INPUTS, name)?.1),

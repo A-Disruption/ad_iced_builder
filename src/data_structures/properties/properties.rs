@@ -454,6 +454,24 @@ pub struct Properties {
     #[serde(default = "default_split_handle_width")]
     pub split_handle_width: f32,
 
+    // Pane grid properties
+    #[serde(default)]
+    pub pane_layout: crate::panes::PaneLayout,
+    #[serde(default = "default_split_at")]
+    pub pane_first_share: f32,
+    #[serde(default = "default_true")]
+    pub pane_resizable: bool,
+    #[serde(default = "default_true")]
+    pub pane_draggable: bool,
+    #[serde(default = "default_pane_min_size")]
+    pub pane_min_size: f32,
+    /// On what is in a pane grid: the title of its pane.
+    #[serde(default)]
+    pub pane_title: String,
+    /// Where the panes of the preview are now.
+    #[serde(skip)]
+    pub panes: Option<crate::panes::Panes>,
+
     // Float properties
     #[serde(default = "default_float_scale")]
     pub float_scale: f32,
@@ -754,6 +772,11 @@ fn default_split_at() -> f32 {
     0.5
 }
 
+/// iced's own.
+fn default_pane_min_size() -> f32 {
+    50.0
+}
+
 fn default_split_handle_width() -> f32 {
     11.0
 }
@@ -1026,6 +1049,13 @@ impl Default for Properties {
             split_at: default_split_at(),
             split_strategy: SplitStrategy::default(),
             split_handle_width: default_split_handle_width(),
+            pane_layout: Default::default(),
+            pane_first_share: default_split_at(),
+            pane_resizable: true,
+            pane_draggable: true,
+            pane_min_size: default_pane_min_size(),
+            pane_title: String::new(),
+            panes: None,
 
             // Float defaults
             float_scale: default_float_scale(),
@@ -1574,6 +1604,13 @@ impl Properties {
                 props.split_at = default_split_at();
                 props.split_strategy = SplitStrategy::default();
                 props.split_handle_width = default_split_handle_width();
+            }
+            WidgetType::PaneGrid => {
+                props.width = Length::Fill;
+                props.height = Length::Fill;
+                props.spacing = 8.0;
+                props.padding = Padding::new(8.0);
+                props.text_size = 14.0;
             }
             WidgetType::Float => {
                 props.width = Length::Shrink;

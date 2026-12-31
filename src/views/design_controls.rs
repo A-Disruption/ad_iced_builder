@@ -177,6 +177,9 @@ pub fn style_names(
         (DesignSystem::Iced, WidgetType::Container | WidgetType::Scrollable) => {
             style_options_for_widget_type(custom_styles, ThemePaneEnum::Container)
         }
+        (DesignSystem::Iced, WidgetType::PaneGrid) => {
+            style_options_for_widget_type(custom_styles, ThemePaneEnum::Panegrid)
+        }
         (DesignSystem::Iced, WidgetType::Button) => {
             style_options_for_widget_type(custom_styles, ThemePaneEnum::Button)
         }

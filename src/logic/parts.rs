@@ -28,7 +28,7 @@ impl Field {
     /// a text editor's cursor, stays out of the preview's state.
     pub fn is_plain(&self) -> bool {
         let of_the_interface =
-            ["text_editor::", "combo_box::", "markdown::", "qr_code::", "advanced_table::"];
+            ["text_editor::", "combo_box::", "markdown::", "qr_code::", "advanced_table::", "pane_grid::"];
         !of_the_interface.iter().any(|path| self.ty.contains(path))
     }
 
@@ -408,6 +408,12 @@ pub fn fields(
             add(true, "_value", "f32", float(props.slider_value));
         }
         WidgetType::Split => add(true, "_split_at", "f32", float(props.split_at)),
+        WidgetType::PaneGrid => {
+            let panes = props.pane_layout.arrange(widget.children.len(), props.pane_first_share);
+            let state =
+                format!("pane_grid::State::with_configuration({})", crate::panes::code(&panes));
+            add(false, "_panes", "pane_grid::State<usize>", state);
+        }
         WidgetType::Toggler => add(true, "_active", "bool", props.toggler_active.to_string()),
         WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
             add(true, "_open", "bool", props.overlay_initially_open.to_string());
@@ -644,6 +650,24 @@ pub fn events(
                 .with("value", "f32")
                 .stores(set("_split_at", "value")),
         ],
+        WidgetType::PaneGrid => {
+            let resized = event("on_resize", other("Resized"))
+                .with_hidden("event", "pane_grid::ResizeEvent")
+                .stores_interface(format!("self.{name}_panes.resize(event.split, event.ratio);"));
+            let dragged = event("on_drop", other("Dragged"))
+                .with_hidden("event", "pane_grid::DragEvent")
+                .stores_interface(
+                    "let dropped = matches!(event, pane_grid::DragEvent::Dropped { .. });".to_string(),
+                )
+                .stores_interface(format!(
+                    "if let pane_grid::DragEvent::Dropped {{ pane, target }} = event {{ self.{name}_panes.drop(pane, target); }}"
+                ));
+            let dragged = WidgetEvent { guard: Some("dropped".to_string()), ..dragged };
+            [(props.pane_resizable, resized), (props.pane_draggable, dragged)]
+                .into_iter()
+                .filter_map(|(on, event)| on.then_some(event))
+                .collect()
+        }
         // Toast is not here: a toast stack has no `open()` and no
         // `on_toggle()` — it shows whatever toasts are in it. The builder's
         // canvas gives it a toggle of its own to stay selectable, and that

@@ -12,6 +12,7 @@ button
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
   padding
+  pane_title in a pane grid
   style_condition_field active_style_name: Secondary
   style_condition_value active_style_name: Secondary, style_condition_field: self.list
   text_content without children
@@ -33,6 +34,7 @@ checkbox
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   style_condition_field active_style_name: Secondary
   style_condition_value active_style_name: Secondary, style_condition_field: self.list
   text_size
@@ -56,6 +58,7 @@ collapsible
   menu_item_kind in a menu
   padding
   padding_mode
+  pane_title in a pane grid
   text_size
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -68,6 +71,7 @@ collapsible_group
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   spacing
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -84,6 +88,7 @@ column
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
   padding
+  pane_title in a pane grid
   spacing
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -110,6 +115,7 @@ combo_box
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   referenced_enum
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -133,6 +139,7 @@ container
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
   padding
+  pane_title in a pane grid
   style_condition_field active_style_name: Secondary
   style_condition_value active_style_name: Secondary, style_condition_field: self.list
   toast_timeout_secs in a toast
@@ -169,6 +176,7 @@ data_table
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
   padding
+  pane_title in a pane grid
   rows_from
   text_size
   toast_timeout_secs in a toast
@@ -196,6 +204,7 @@ date_picker
   menu_item_kind in a menu
   padding
   padding_mode
+  pane_title in a pane grid
   style_condition_field active_style_name: Secondary
   style_condition_value active_style_name: Secondary, style_condition_field: self.list
   text_content
@@ -217,6 +226,7 @@ float
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -232,6 +242,7 @@ grid
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -245,6 +256,7 @@ icon
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -258,6 +270,7 @@ image
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -293,6 +306,7 @@ layer
   overlay_radius
   overlay_resizable
   overlay_title
+  pane_title in a pane grid
   text_content without children
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -307,6 +321,7 @@ markdown
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -336,6 +351,7 @@ menu
   overlay_min_width
   overlay_padding
   overlay_radius
+  pane_title in a pane grid
   text_content without children
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -360,10 +376,36 @@ mouse_area
   mousearea_on_right_press
   mousearea_on_right_release
   mousearea_on_scroll
+  pane_title in a pane grid
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
   widget_name on_scroll: true
+pane_grid
+  custom_style_name
+  height
+  max_height
+  max_width
+  menu_item_enabled in a menu
+  menu_item_icon_enabled
+  menu_item_icon_family menu_item_icon_enabled: true
+  menu_item_icon_name menu_item_icon_enabled: true
+  menu_item_kind in a menu
+  padding
+  padding_mode
+  pane_draggable
+  pane_first_share
+  pane_layout
+  pane_min_size
+  pane_resizable
+  pane_title in a pane grid
+  spacing
+  text_size
+  toast_timeout_secs in a toast
+  toast_variant in a toast
+  toast_without_icon in a toast
+  widget_name
+  width
 pick_list
   active_style_name
   custom_style_name
@@ -373,6 +415,7 @@ pick_list
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
   padding
+  pane_title in a pane grid
   picklist_linked
   picklist_options
   picklist_placeholder
@@ -393,6 +436,7 @@ pin
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   pin_point
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -421,6 +465,7 @@ popover
   overlay_padding
   overlay_radius
   overlay_safe_triangle
+  pane_title in a pane grid
   text_content without children
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -435,6 +480,7 @@ progress_bar
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   progress_girth
   progress_length
   progress_max
@@ -452,6 +498,7 @@ qr_code
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   qrcode_cell_size
   qrcode_link
   toast_timeout_secs in a toast
@@ -465,6 +512,7 @@ radio
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   radio_options
   radio_selected_index
   radio_size
@@ -485,6 +533,7 @@ responsive
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   responsive_breakpoint
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -502,6 +551,7 @@ row
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
   padding
+  pane_title in a pane grid
   spacing
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -516,6 +566,7 @@ rule
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
   orientation
+  pane_title in a pane grid
   rule_thickness
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -531,6 +582,7 @@ scrollable
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
   padding
+  pane_title in a pane grid
   scroll_dir
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -546,6 +598,7 @@ sensor
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   sensor_anticipate
   sensor_delay_ms
   sensor_on_hide
@@ -564,6 +617,7 @@ slider
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   slider_height
   slider_max
   slider_min
@@ -583,6 +637,7 @@ space
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
   orientation
+  pane_title in a pane grid
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -598,6 +653,7 @@ split
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
   orientation
+  pane_title in a pane grid
   split_at
   split_handle_width
   split_strategy
@@ -613,6 +669,7 @@ stack
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -624,6 +681,7 @@ svg
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   svg_fit
   svg_path
   toast_timeout_secs in a toast
@@ -637,6 +695,7 @@ table
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   rows_from of: …
   table_bold_headers
   table_padding_x of: …
@@ -658,6 +717,7 @@ text
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   shaping
   text_align_x
   text_align_y
@@ -680,6 +740,7 @@ text_editor
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   text_editor_content
   text_editor_font
   text_editor_line_height
@@ -702,6 +763,7 @@ text_input
   menu_item_kind in a menu
   padding
   padding_mode
+  pane_title in a pane grid
   text_input_alignment
   text_input_font
   text_input_icon_enabled
@@ -727,6 +789,7 @@ themer
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   themer_theme
   toast_timeout_secs in a toast
   toast_variant in a toast
@@ -741,6 +804,7 @@ toast
   overlay_animation_preset
   overlay_padding
   overlay_radius
+  pane_title in a pane grid
   toast_anchor
   toast_margin
   toast_spacing
@@ -756,6 +820,7 @@ toggler
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   style_condition_field active_style_name: My Brand
   style_condition_value active_style_name: My Brand, style_condition_field: self.list
   toast_timeout_secs in a toast
@@ -773,6 +838,7 @@ tooltip
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
@@ -787,6 +853,7 @@ vertical_slider
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   slider_max
   slider_min
   slider_step
@@ -805,6 +872,7 @@ view_reference
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  pane_title in a pane grid
   referenced_view_id
   toast_timeout_secs in a toast
   toast_variant in a toast

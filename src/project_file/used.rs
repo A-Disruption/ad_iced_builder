@@ -67,11 +67,12 @@ mod tests {
     }
 
     /// Where a widget can be that makes a difference to its settings.
-    const PLACES: [(WidgetType, bool, &str); 4] = [
+    const PLACES: [(WidgetType, bool, &str); 5] = [
         (WidgetType::Column, true, ""),
         (WidgetType::Column, false, "without children"),
         (WidgetType::Menu, true, "in a menu"),
         (WidgetType::Toast, true, "in a toast"),
+        (WidgetType::PaneGrid, true, "in a pane grid"),
     ];
 
     fn column(name: &str) -> Json {
@@ -113,6 +114,9 @@ mod tests {
                 let _ = kinds.into_iter().find(|kind| add(widget, *kind).is_ok());
             }
             let found = tree.get_widget_by_id_mut(widget)?;
+            if kind == WidgetType::PaneGrid && let Some(first) = found.children.first_mut() {
+                first.properties.pane_title = "Title".to_string();
+            }
             *found.properties = serde_json::from_value::<Properties>(Json::Object(props.clone())).ok()?;
             tree.post_load();
             tree.refresh_looks(&Default::default());
@@ -311,6 +315,7 @@ mod tests {
             ThemePaneEnum::Checkbox,
             ThemePaneEnum::Combobox,
             ThemePaneEnum::Container,
+            ThemePaneEnum::Panegrid,
             ThemePaneEnum::Picklist,
             ThemePaneEnum::Progressbar,
             ThemePaneEnum::Radio,

@@ -3578,6 +3578,115 @@ pub fn date_picker_controls<'a>(
     content
 }
 
+pub fn pane_grid_controls<'a>(
+    h: &'a WidgetHierarchy,
+    widget_id: WidgetId,
+    theme: &Theme,
+    _type_system: &'a TypeSystem,
+    custom_styles: &'a CustomThemes,
+    _preview_content: &'a text_editor::Content,
+) -> Element<'a, Message> {
+    let widget = h.get_widget_by_id(widget_id).expect("widget exists");
+    let props = &widget.properties;
+    let own = |prop| shows_own_control(h.looks(), widget, prop);
+    let change = move |change| Message::PropertyChanged(widget_id, change);
+
+    let titles = widget.children.iter().map(|child| {
+        let id = child.id;
+        field(
+            match child.properties.widget_name.is_empty() {
+                true => child.name.as_str(),
+                false => child.properties.widget_name.as_str(),
+            },
+            text_input("No title", &child.properties.pane_title)
+                .on_input(move |title| {
+                    Message::PropertyChanged(id, PropertyChange::PaneTitle(title))
+                })
+                .width(Length::Fill),
+        )
+    });
+    let titles: Vec<_> = titles.collect();
+    let hint = match titles.is_empty() {
+        true => "Every widget in here is a pane. Add some first.",
+        false => "A pane is dragged by its title. If one has a title, all get a bar for it.",
+    };
+    let mut layout = vec![pick_field(
+        "Starts as",
+        props.pane_layout,
+        crate::panes::PaneLayout::ALL.to_vec(),
+        move |layout| change(PropertyChange::PaneLayout(layout)),
+    )];
+    if props.pane_layout.has_share() {
+        layout.push(slider_field(
+            "First pane, %",
+            5.0..=95.0,
+            (props.pane_first_share * 100.0).round(),
+            move |value| change(PropertyChange::PaneFirstShare(value / 100.0)),
+        ));
+    }
+    layout.extend([
+        slider_field("Smallest pane", 0.0..=400.0, props.pane_min_size, move |value| {
+            change(PropertyChange::PaneMinSize(value))
+        }),
+        toggle_field("Resizable", props.pane_resizable, move |on| {
+            change(PropertyChange::PaneResizable(on))
+        }),
+        toggle_field("Draggable", props.pane_draggable, move |on| {
+            change(PropertyChange::PaneDraggable(on))
+        }),
+    ]);
+    let mut look = Vec::new();
+    if own(Prop::Spacing) {
+        look.push(slider_field("Between panes", 0.0..=50.0, props.spacing, move |value| {
+            change(PropertyChange::Spacing(value))
+        }));
+    }
+    if own(Prop::TextSize) {
+        look.push(slider_field("Title size", 8.0..=40.0, props.text_size, move |value| {
+            change(PropertyChange::TextSize(value))
+        }));
+    }
+
+    column![
+        section("Panes", field_grid(layout)),
+        section("Titles", column![field_grid(titles), note(hint)].spacing(LABEL_SPACING)),
+        if h.looks().moon().is_none() {
+            custom_style_picker(
+                custom_styles,
+                widget_id,
+                props,
+                ThemePaneEnum::Panegrid,
+                own(Prop::Style),
+            )
+        } else {
+            nothing()
+        },
+        if look.is_empty() { nothing() } else { section("Look", field_grid(look)) },
+        if own(Prop::PadY) || own(Prop::PadX) {
+            padding_controls(props.padding, widget_id, props.padding_mode, theme)
+        } else {
+            nothing()
+        },
+        size_controls_scrollable_aware(
+            props.width,
+            move |l| Message::PropertyChanged(widget_id, PropertyChange::Width(l)),
+            props.height,
+            move |l| Message::PropertyChanged(widget_id, PropertyChange::Height(l)),
+            h,
+            widget_id,
+        ),
+        section(
+            "Bounds",
+            field_grid(vec![
+                max_width_control(widget_id, props.max_width),
+                max_height_control(widget_id, props.max_height),
+            ]),
+        ),
+    ]
+    .spacing(MAIN_SPACING)
+    .boxed()
+}
+
 pub fn split_controls<'a>(
     h: &'a WidgetHierarchy,
     widget_id: WidgetId,
@@ -5869,7 +5978,7 @@ pub(crate) fn style_options_for_widget_type(
     };
 
     match widget_type_enum {
-        ThemePaneEnum::Container => {
+        ThemePaneEnum::Container | ThemePaneEnum::Panegrid => {
             for name in ContainerStyleType::all() {
                 push_style_option(&mut style_options, &name);
             }

@@ -79,6 +79,7 @@ pub enum WidgetType {
     Toast,
     DatePicker,
     Split,
+    PaneGrid,
     Float,
     Responsive,
     Sensor,

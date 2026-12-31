@@ -3,7 +3,7 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{
     Pin, button, checkbox, column, combo_box, container, float, grid, image, markdown, mouse_area,
     pick_list, progress_bar, radio, responsive, row, rule, scrollable, sensor, slider, space,
-    stack, svg, table, text, text_editor, text_input, themer, toggler, tooltip, vertical_slider,
+    pane_grid, stack, svg, table, text, text_editor, text_input, themer, toggler, tooltip, vertical_slider,
 };
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Task, Theme, font};
 use iced_split::{horizontal_split, vertical_split};
@@ -28,6 +28,9 @@ pub enum Message {
     Event(Event),
     /// An edit in a text editor, which keeps its cursor to itself.
     TextEditorAction(WidgetId, text_editor::Action, Option<Uuid>),
+    /// The panes of a pane grid keep their places to themselves.
+    PanesResized(WidgetId, pane_grid::ResizeEvent, Option<Uuid>),
+    PanesDragged(WidgetId, pane_grid::DragEvent, Option<Uuid>),
     /// The canvas's own handle on a stack of toasts.
     ToastsToggled(WidgetId, bool, Option<Uuid>),
     /// Starts the project over.
@@ -472,6 +475,16 @@ fn format_date_picker_button_label(
     }
 }
 
+fn panes_of(
+    run: &mut Run,
+    widget: WidgetId,
+    view: Option<Uuid>,
+) -> Option<(Uuid, &mut pane_grid::State<usize>)> {
+    let view = view?;
+    let widget = run.views.get_mut(&view)?.hierarchy.get_widget_by_id_mut(widget)?;
+    Some((view, &mut widget.properties.panes.as_mut()?.state))
+}
+
 pub fn update(run: &mut Run, message: Message) -> Task<Message> {
     let event = match message {
         Message::Event(event) => event,
@@ -494,6 +507,23 @@ pub fn update(run: &mut Run, message: Message) -> Task<Message> {
             }
             let args = vec![Arg::Text(content.text())];
             Event { view, widget, name: "on_edit", args }
+        }
+        Message::PanesResized(widget, event, view) => {
+            let Some((view, panes)) = panes_of(run, widget, view) else {
+                return Task::none();
+            };
+            panes.resize(event.split, event.ratio);
+            Event { view, widget, name: "on_resize", args: Vec::new() }
+        }
+        Message::PanesDragged(widget, event, view) => {
+            let pane_grid::DragEvent::Dropped { pane, target } = event else {
+                return Task::none();
+            };
+            let Some((view, panes)) = panes_of(run, widget, view) else {
+                return Task::none();
+            };
+            panes.drop(pane, target);
+            Event { view, widget, name: "on_drop", args: Vec::new() }
         }
         Message::ToastsToggled(widget, open, view) => {
             if let Some(widget) = view
@@ -770,6 +800,16 @@ fn build_widget_preview<'a>(
             type_system,
         ),
         WidgetType::Split => build_split_preview(
+            hierarchy,
+            widget,
+            theme,
+            custom_themes,
+            highlight_selected,
+            all_views,
+            current_view_id,
+            type_system,
+        ),
+        WidgetType::PaneGrid => build_pane_grid_preview(
             hierarchy,
             widget,
             theme,
@@ -2667,6 +2707,115 @@ fn build_split_preview<'a>(
     }
 
     wrapper.boxed()
+}
+
+fn build_pane_grid_preview<'a>(
+    hierarchy: &'a WidgetHierarchy,
+    widget: &'a Widget,
+    theme: &'a Theme,
+    custom_themes: &'a CustomThemes,
+    highlight_selected: bool,
+    all_views: &'a BTreeMap<Uuid, AppView>,
+    current_view_id: Option<Uuid>,
+    type_system: &'a TypeSystem,
+) -> Element<'a, Message> {
+    let props = &widget.properties;
+    let look = hierarchy.look(widget);
+    let moon = hierarchy.looks().moon();
+    let is_titled = crate::code_gen_version_two::widgets::has_pane_titles(widget);
+    let Some(panes) = &props.panes else {
+        return text("The panes are not there yet").boxed();
+    };
+    let style = look.style.clone();
+    let own = style
+        .as_deref()
+        .filter(|_| moon.is_none())
+        .and_then(|name| custom_style_definition(custom_themes, ThemePaneEnum::Panegrid, name));
+    let whole = own.clone();
+
+    let of_title = own.clone();
+    let padding = look.padding;
+    let pane = move |pane: usize| {
+        let child = widget.children.get(pane);
+        let content = match child {
+            Some(child) => build_widget_preview(
+                hierarchy,
+                child,
+                theme,
+                custom_themes,
+                highlight_selected,
+                all_views,
+                current_view_id,
+                type_system,
+            ),
+            None => text("A pane for each widget in here").boxed(),
+        };
+        let body = container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .clip(true)
+            .padding(padding);
+        let (style, of_pane) = (style.clone(), own.clone());
+        pane_grid::Content::new(body).style(move |theme: &Theme| {
+            if let Some(own) = &of_pane {
+                return own.to_pane_style(theme);
+            }
+            match (moon, &style) {
+                (_, None) => container::Style::default(),
+                (Some(moon), Some(name)) => moonveil::container_style(moon, Some(name)),
+                (None, Some(name)) => ContainerStyleType::get(name)
+                    .and_then(|_| resolve_container_style(custom_themes, theme, name))
+                    .unwrap_or_default(),
+            }
+        })
+    };
+
+    let (spacing, size) = (look.spacing, look.text_size);
+    if !is_titled {
+        let grid = pane_grid(&panes.state, move |_, at, _| pane(*at));
+        return finish_pane_grid(grid, widget, spacing, whole, current_view_id);
+    }
+    let grid = pane_grid(&panes.state, move |_, at, _| {
+        let of_title = of_title.clone();
+        let title = widget.children.get(*at).map_or("", |child| child.properties.pane_title.as_str());
+        let bar = pane_grid::TitleBar::new(text(title).size(size)).padding([6, 10]);
+        pane(*at).title_bar(bar.style(move |theme: &Theme| {
+            of_title.as_ref().map(|own| own.to_pane_title_style(theme)).unwrap_or_default()
+        }))
+    });
+    finish_pane_grid(grid, widget, spacing, whole, current_view_id)
+}
+
+/// The same with and without titles, which are two types.
+fn finish_pane_grid<'a, Title, W>(
+    grid: pane_grid::PaneGrid<'a, Message, Title, W>,
+    widget: &'a Widget,
+    spacing: f32,
+    style: Option<crate::styles::style_enum::SavedStyleDefinition>,
+    current_view_id: Option<Uuid>,
+) -> Element<'a, Message>
+where
+    Title: iced::Widget<Message> + 'a,
+    W: iced::Widget<Message> + 'a,
+{
+    let props = &widget.properties;
+    let mut grid = grid
+    .spacing(spacing)
+    .min_size(props.pane_min_size)
+    .width(bound_max(props.width, props.max_width))
+    .height(bound_max(props.height, props.max_height));
+
+    if let Some(own) = style {
+        grid = grid.style(move |theme: &Theme| own.to_pane_grid_style(theme));
+    }
+    if props.pane_resizable {
+        grid = grid
+            .on_resize(8, move |event| Message::PanesResized(widget.id, event, current_view_id));
+    }
+    if props.pane_draggable {
+        grid = grid.on_drag(move |event| Message::PanesDragged(widget.id, event, current_view_id));
+    }
+    grid.boxed()
 }
 
 fn build_float_preview<'a>(

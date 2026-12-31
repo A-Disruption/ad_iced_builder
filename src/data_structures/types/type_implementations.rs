@@ -82,6 +82,7 @@ impl WidgetType {
             WidgetType::Toast => "Toasts",
             WidgetType::DatePicker => "Date Picker",
             WidgetType::Split => "Split",
+            WidgetType::PaneGrid => "PaneGrid",
             WidgetType::Float => "Float",
             WidgetType::Responsive => "Responsive",
             WidgetType::Sensor => "Sensor",
@@ -120,6 +121,7 @@ impl WidgetType {
             | WidgetType::Grid
             | WidgetType::Stack
             | WidgetType::Split
+            | WidgetType::PaneGrid
             | WidgetType::Responsive
             | WidgetType::Float
             | WidgetType::Themer => WidgetCategory::Layout,
@@ -155,6 +157,7 @@ impl WidgetType {
             WidgetType::Icon => &["glyph", "lucide"],
             WidgetType::Themer => &["theme"],
             WidgetType::Split => &["pane", "resizable"],
+            WidgetType::PaneGrid => &["panel", "resizable", "dock", "split"],
             _ => &[],
         }
     }

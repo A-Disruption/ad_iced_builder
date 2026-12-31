@@ -139,6 +139,7 @@ pub(crate) fn events_view(types: &TypeSystem, order: &FieldType, status: &FieldT
             WidgetType::Slider,
             WidgetType::VerticalSlider,
             WidgetType::Split,
+            WidgetType::PaneGrid,
             WidgetType::Toggler,
             WidgetType::PickList,
             WidgetType::ComboBox,
@@ -262,6 +263,7 @@ fn gallery_views() -> Vec<AppView> {
         WidgetType::Toast,
         WidgetType::DatePicker,
         WidgetType::Split,
+        WidgetType::PaneGrid,
         WidgetType::Float,
         WidgetType::Responsive,
         WidgetType::Sensor,
@@ -372,12 +374,26 @@ fn every_widget_wears_its_style() {
     for style in [
         "pick_list::my_brand_menu",
         "collapsible::my_brand",
+        "pane_grid::my_brand",
         "popover::my_brand",
         "menu_widget::my_brand",
         "layer::my_brand",
         "toast::my_brand",
     ] {
         assert!(code.contains(&format!("styles::{style}")), "{style}\n{code}");
+    }
+}
+
+/// Three panes, of which two have a title.
+fn titled_panes(view: &mut AppView, grid: WidgetId) {
+    for (kind, title) in [
+        (WidgetType::Checkbox, "The \"first\""),
+        (WidgetType::Text, ""),
+        (WidgetType::Button, "Last"),
+    ] {
+        let pane = add(view, grid, kind);
+        let widget = view.hierarchy.get_widget_by_id_mut(pane).expect("just added");
+        widget.properties.pane_title = title.to_string();
     }
 }
 
@@ -410,7 +426,7 @@ fn styled_project() -> Files {
         (ThemePaneEnum::TextInput, &[WidgetType::TextInput]),
         (ThemePaneEnum::Toggler, &[WidgetType::Toggler]),
         (ThemePaneEnum::Menu, &[]),
-        (ThemePaneEnum::Panegrid, &[]),
+        (ThemePaneEnum::Panegrid, &[WidgetType::PaneGrid]),
         (ThemePaneEnum::Collapsible, &[WidgetType::Collapsible]),
         (ThemePaneEnum::Popover, &[WidgetType::Popover]),
         (ThemePaneEnum::MenuWidget, &[WidgetType::Menu]),
@@ -449,6 +465,9 @@ fn styled_project() -> Files {
 
         for &kind in kinds {
             let id = add(&mut view, column, kind);
+            if kind == WidgetType::PaneGrid {
+                titled_panes(&mut view, id);
+            }
             let widget = view.hierarchy.get_widget_by_id_mut(id).expect("just added");
             let is_overlay = matches!(
                 kind,
@@ -684,6 +703,25 @@ pub(crate) fn roles_view(design: &Design) -> AppView {
             widget.design.overrides.insert(Prop::Width, Value::Px(200.0));
         });
     }
+
+    // Panes with a look from the page around them, and one of their own.
+    let page = design.current().roles[0].id.clone();
+    let section = add(&mut view, column, WidgetType::Container);
+    set(&mut view, section, |widget| widget.design.role = Some(page));
+    let row = add(&mut view, section, WidgetType::Row);
+    let grid = add(&mut view, row, WidgetType::PaneGrid);
+    titled_panes(&mut view, grid);
+    let plain = add(&mut view, row, WidgetType::PaneGrid);
+    add(&mut view, plain, WidgetType::Text);
+    add(&mut view, plain, WidgetType::Rule);
+    let own = add(&mut view, row, WidgetType::PaneGrid);
+    let (prop, style) = match design.system {
+        DesignSystem::Iced => (Prop::Style, "Background"),
+        DesignSystem::Moonveil => (Prop::MoonStyle, "Raised, floating"),
+    };
+    set(&mut view, own, |widget| {
+        widget.design.overrides.insert(prop, Value::style(style));
+    });
 
     view.hierarchy.refresh_looks(design);
     view

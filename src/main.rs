@@ -20,6 +20,7 @@ mod icon_lucide;
 mod live;
 mod logic;
 mod command;
+mod panes;
 mod persistence;
 mod project_file;
 mod schema;
@@ -4939,6 +4940,77 @@ flows:
         assert!(app.views[&app.selected_view_id].hierarchy.selected_ids().contains(&widget));
     }
 
+    /// A project of three panes, the first with the style `Mine`.
+    fn panes_app() -> (AdUiBuilder, WidgetId) {
+        use theme_and_stylefn_builder::{Message as Style, ThemePaneEnum};
+
+        let (mut app, _) = AdUiBuilder::new();
+        for message in [
+            Style::ChangeView(ThemePaneEnum::Panegrid),
+            Style::UpdateStyleName("Mine".to_string()),
+            Style::SaveStyle,
+        ] {
+            let _ = app.custom_styles.update(message);
+        }
+        let tree = &mut app.views.get_mut(&app.selected_view_id).unwrap().hierarchy;
+        let root = tree.root().id;
+        let grid = tree.add_child(root, WidgetType::PaneGrid).unwrap();
+        for (kind, title) in [
+            (WidgetType::Column, "Folders"),
+            (WidgetType::Text, "Messages"),
+            (WidgetType::Button, "Reply"),
+        ] {
+            let pane = tree.add_child(grid, kind).unwrap();
+            let widget = tree.get_widget_by_id_mut(pane).unwrap();
+            widget.properties.pane_title = title.to_string();
+        }
+        let widget = tree.get_widget_by_id_mut(grid).unwrap();
+        widget.properties.custom_style_name = Some("Mine".to_string());
+        widget.properties.pane_first_share = 0.3;
+        tree.set_selected_ids([grid].into_iter().collect());
+        app.regenerate_code();
+        (app, grid)
+    }
+
+    #[test]
+    fn panes_can_be_moved_in_the_preview() {
+        use iced::widget::pane_grid::{DragEvent, Edge, ResizeEvent, Target};
+
+        let (mut app, grid) = panes_app();
+        let page = app.selected_view_id;
+        let regions = |app: &AdUiBuilder| {
+            let widget = app.run.views[&page].hierarchy.get_widget_by_id(grid).unwrap();
+            let state = &widget.properties.panes.as_ref().unwrap().state;
+            let all = state.layout().pane_regions(0.0, 0.0, iced::Size::new(1000.0, 1000.0));
+            let mut all: Vec<_> = state.iter().map(|(pane, at)| (*at, all[pane], *pane)).collect();
+            all.sort_by_key(|(at, ..)| *at);
+            all
+        };
+        let state = |app: &AdUiBuilder| {
+            let widget = app.run.views[&page].hierarchy.get_widget_by_id(grid).unwrap();
+            widget.properties.panes.as_ref().unwrap().state.clone()
+        };
+        let send = |app: &mut AdUiBuilder, message| {
+            let _ = app.update(Message::ViewMessages(ViewMessage::Preview(message)));
+        };
+        assert_eq!(regions(&app)[0].1.width.round(), 300.0);
+
+        let splits = state(&app).layout().split_regions(0.0, 0.0, iced::Size::new(1000.0, 1000.0));
+        let (split, _) = splits
+            .iter()
+            .find(|(_, (axis, ..))| *axis == iced::widget::pane_grid::Axis::Vertical)
+            .unwrap();
+        let event = ResizeEvent { split: *split, ratio: 0.6 };
+        send(&mut app, preview::Message::PanesResized(grid, event, Some(page)));
+        assert_eq!(regions(&app)[0].1.width.round(), 600.0);
+
+        let pane = regions(&app)[0].2;
+        let event = DragEvent::Dropped { pane, target: Target::Edge(Edge::Right) };
+        send(&mut app, preview::Message::PanesDragged(grid, event, Some(page)));
+        assert!(regions(&app)[0].1.x > 0.0);
+        assert_eq!(regions(&app)[1].1.x, 0.0);
+    }
+
     /// Draws the editor and the preview to `pictures` in the build folder, to be looked at.
     /// `cargo test pictures -- --ignored`
     #[test]
@@ -5003,6 +5075,11 @@ flows:
         let (mut shell, _) = AdUiBuilder::new();
         add_template(&mut shell, "App shell");
         shoot("template_shell", [1400.0, 900.0], shell.main_panes(), &shell);
+
+        let (panes, _) = panes_app();
+        shoot("panes_editor", [1400.0, 900.0], panes.main_panes(), &panes);
+        let page = panes.selected_view_id;
+        shoot_project("panes", [900.0, 600.0], panes.project_window(page), &panes);
 
         let mut used = orders_app();
         let page = used.selected_view_id;
@@ -5152,7 +5229,7 @@ flows:
             Container, Scrollable, Row, Column, Button, Text, TextEditor, TextInput, Checkbox,
             Radio, Slider, VerticalSlider, ProgressBar, Toggler, PickList, Space, Rule, Image, Svg,
             Tooltip, ComboBox, Markdown, MouseArea, QRCode, Stack, Collapsible, CollapsibleGroup,
-            Popover, Menu, Layer, Toast, DatePicker, Split, Float, Responsive, Sensor, Themer,
+            Popover, Menu, Layer, Toast, DatePicker, Split, PaneGrid, Float, Responsive, Sensor, Themer,
             Grid, Pin, Table, DataTable, ViewReference, Icon,
         ];
         let app = orders_app();

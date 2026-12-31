@@ -54,6 +54,11 @@ pub fn iced() -> SystemDesign {
                     (K::CellPadY, Space(Sm)),
                     (K::CellPadX, Space(Md)),
                     (K::CellTextSize, Type(Body)),
+                    (K::PaneStyle, s("Bordered Box")),
+                    (K::PanePadY, Space(Sm)),
+                    (K::PanePadX, Space(Sm)),
+                    (K::PaneSpacing, Space(Xs)),
+                    (K::PaneTitleSize, Type(Label)),
                 ],
             ),
             role(
@@ -188,6 +193,11 @@ pub fn moonveil() -> SystemDesign {
                     (K::CellPadY, Space(Sm)),
                     (K::CellPadX, Space(Md)),
                     (K::CellTextSize, Type(Body)),
+                    (K::PaneStyle, s("Raised")),
+                    (K::PanePadY, Space(Md)),
+                    (K::PanePadX, Space(Md)),
+                    (K::PaneSpacing, Space(Sm)),
+                    (K::PaneTitleSize, Type(Label)),
                 ],
             ),
             role(
