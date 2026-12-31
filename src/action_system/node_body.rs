@@ -17,7 +17,8 @@ use crate::logic::flows::{Local, at_hand, covers_all};
 use crate::logic::parts;
 use crate::logic::project::{Found, Project};
 use iced::Widget as _;
-use iced::widget::{button, checkbox, column, container, pick_list, row, space, text, text_editor, text_input};
+use crate::ui;
+use crate::ui::widget::{button, checkbox, column, container, pick_list, row, space, text, text_editor, text_input};
 use iced::{Alignment, Element, Font, Length};
 use iced_nodegraph::prelude::*;
 use std::collections::HashMap;
@@ -940,7 +941,7 @@ pub fn trigger_body<'a>(flow: &'a AppFlow, choices: &'a Choices) -> Element<'a, 
         }
         Trigger::Keys(keys) => {
             let held = |name: &'static str, on: bool, set: fn(&mut Keys, bool)| {
-                checkbox(on).label(name).size(13).text_size(SMALL).on_toggle(move |on| {
+                checkbox(on).label(name).size(ui::BODY).text_size(SMALL).on_toggle(move |on| {
                     let mut keys = keys.clone();
                     set(&mut keys, on);
                     Message::TriggerSet(Trigger::Keys(keys))

@@ -12,12 +12,13 @@ use crate::enum_builder::{FieldType, TypeSystem};
 use crate::design_system::Prop;
 use crate::icon;
 use crate::icon_lucide;
-use iced::widget::{
+use crate::ui;
+use crate::ui::widget::{hint, 
     Column, Row, Space, button, checkbox, column, container, pick_list, radio, row, rule, scrollable,
     slider, space, text, text_editor, text_input, toggler, tooltip,
 };
 use iced::advanced::graphics::core::length::{Bounds, Constraint, Sizing};
-use iced::{Alignment, Border, Color, Element, Length, Padding, Theme, padding};
+use iced::{Alignment, Border, Element, Length, Padding, Theme, padding};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 use widgets::anchor;
@@ -153,7 +154,7 @@ pub fn icon_picker<'a>(
         .skip(start)
         .take(ICON_WINDOW)
         .map(|icon| {
-            tooltip(
+            hint(
                 button(icon_lucide::render(*icon))
                     .on_press(on_select(
                         icon.family.to_string(),
@@ -161,9 +162,7 @@ pub fn icon_picker<'a>(
                         icon::codepoint_of(*icon),
                     ))
                     .style(button::text),
-                container(text(icon.name))
-                    .style(container::bordered_box)
-                    .padding(5),
+                icon.name,
             )
             .position(tooltip::Position::Top)
             .boxed()
@@ -225,7 +224,7 @@ pub fn icon_picker<'a>(
     .spacing(4);
 
     let trigger = row![
-        icon_lucide::render(stored_icon(family, name)).size(20),
+        icon_lucide::render(stored_icon(family, name)).size(ui::TITLE),
         text(name),
     ]
     .spacing(6)
@@ -336,7 +335,7 @@ pub fn container_controls<'a>(
                         "Set size and center content in both directions",
                 })
                 .size(LABEL_SIZE - 1.0)
-                .color(Color::from_rgb(0.5, 0.5, 0.5)),
+                .style(text::secondary),
             ]
             .spacing(LABEL_SPACING),
         ),
@@ -368,7 +367,7 @@ pub fn container_controls<'a>(
                     ),
                     text("Height will be determined by content")
                         .size(LABEL_SIZE - 1.0)
-                        .color(Color::from_rgb(0.5, 0.5, 0.5)),
+                        .style(text::secondary),
                 ]
                 .spacing(LABEL_SPACING)
                 .boxed()
@@ -388,7 +387,7 @@ pub fn container_controls<'a>(
                     ),
                     text("Width will be determined by content")
                         .size(LABEL_SIZE - 1.0)
-                        .color(Color::from_rgb(0.5, 0.5, 0.5)),
+                        .style(text::secondary),
                 ]
                 .spacing(LABEL_SPACING)
                 .boxed()
@@ -1416,7 +1415,7 @@ pub fn radio_controls<'a>(
                                     }
                                 })
                                 .width(220),
-                            button("Remove").on_press({
+                            button(text("Remove")).on_press({
                                 let index = i;
                                 let mut next = props.radio_options.clone();
                                 if index < next.len() && next.len() > 1 {
@@ -1435,7 +1434,7 @@ pub fn radio_controls<'a>(
                     .collect::<Vec<Element<'a, Message>>>()
             )
             .spacing(LABEL_SPACING),
-            button("Add Option").on_press({
+            button(text("Add Option")).on_press({
                 let mut next = props.radio_options.clone();
                 next.push(format!("Option {}", next.len() + 1));
                 Message::PropertyChanged(widget_id, PropertyChange::RadioOptions(next))
@@ -1612,7 +1611,7 @@ pub fn picklist_controls<'a>(
                                     }
                                 })
                                 .width(200),
-                            button("Remove")
+                            button(text("Remove"))
                                 .on_press({
                                     let index = i;
                                     let mut new_options = props.picklist_options.clone();
@@ -1634,7 +1633,7 @@ pub fn picklist_controls<'a>(
                     .collect::<Vec<Element<'a, Message>>>()
             )
             .spacing(LABEL_SPACING),
-            button("Add Option")
+            button(text("Add Option"))
                 .on_press({
                     let mut new_options = props.picklist_options.clone();
                     new_options.push(format!("Option {}", new_options.len() + 1));
@@ -2267,7 +2266,7 @@ pub fn tooltip_controls<'a>(
                     "Tooltip wraps two children, added under it in the tree: the \n                     first is what you hover, the second is what it shows."
                 )
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.6, 0.6, 0.6)),
+                .style(text::secondary),
             ]
             .spacing(LABEL_SPACING),
         ),
@@ -2371,7 +2370,7 @@ pub fn combobox_controls<'a>(
                             text("No enums defined yet")
                                 .size(LABEL_SIZE)
                                 .style(text::warning),
-                            button("Create Enum")
+                            button(text("Create Enum"))
                                 .on_press(Message::OpenEnumEditor)
                                 .style(button::primary)
                         ]
@@ -2405,7 +2404,7 @@ pub fn combobox_controls<'a>(
                         column![
                             text(format!("Variants: {}", enum_def.variants.len()))
                                 .size(LABEL_SIZE)
-                                .color(Color::from_rgb(0.5, 0.5, 0.5)),
+                                .style(text::secondary),
                             scroll_y(
                                 column(
                                     enum_def
@@ -2429,7 +2428,7 @@ pub fn combobox_controls<'a>(
                         column![
                             text(format!("Enum '{}' not found", enum_name))
                                 .size(LABEL_SIZE)
-                                .color(Color::from_rgb(0.7, 0.3, 0.3))
+                                .style(text::danger)
                         ]
                     }
                 } else {
@@ -2464,7 +2463,7 @@ pub fn combobox_controls<'a>(
                                         }
                                     })
                                     .width(200),
-                                button("Remove")
+                                button(text("Remove"))
                                     .on_press({
                                         let index = i;
                                         let mut new_options = props.combobox_options.clone();
@@ -2485,7 +2484,7 @@ pub fn combobox_controls<'a>(
                         .collect::<Vec<Element<'a, Message>>>()
                 )
                 .spacing(LABEL_SPACING),
-                button("Add Option")
+                button(text("Add Option"))
                     .on_press({
                         let mut new_options = props.combobox_options.clone();
                         new_options.push(format!("Option {}", new_options.len() + 1));
@@ -2744,7 +2743,7 @@ pub fn stack_controls<'a>(
                 "Stack overlays its children on top of each other: the first \n                 child is at the bottom, the last is on top."
             )
             .size(LABEL_SIZE)
-            .color(Color::from_rgb(0.6, 0.6, 0.6)),
+            .style(text::secondary),
         ),
         size_controls_scrollable_aware(
             props.width,
@@ -2809,7 +2808,7 @@ pub fn collapsible_controls<'a>(
             "Collapsible uses the real custom widget and renders a single expandable content child."
         )
         .size(LABEL_SIZE)
-        .color(Color::from_rgb(0.6, 0.6, 0.6)),
+        .style(text::secondary),
         section(
             "Header",
             field_grid(vec![
@@ -2937,7 +2936,7 @@ pub fn collapsible_group_controls<'a>(
                     "An accordion of Collapsible children; it accepts no other \n                     kind of child."
                 )
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.6, 0.6, 0.6)),
+                .style(text::secondary),
                 field_grid(vec![slider_field(
                     "Spacing",
                     0.0..=32.0,
@@ -3039,7 +3038,7 @@ pub fn overlay_controls<'a>(
                 text(title).size(TITLE_SIZE),
                 text(blurb)
                     .size(LABEL_SIZE)
-                    .color(Color::from_rgb(0.6, 0.6, 0.6)),
+                    .style(text::secondary),
             ]
             .spacing(LABEL_SPACING)
             .width(Length::Fill),
@@ -3495,7 +3494,7 @@ pub fn overlay_controls<'a>(
                      adding padding or styling of its own.",
                 )
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.6, 0.6, 0.6)),
+                .style(text::secondary),
             ]
             .spacing(SECTION_SPACING);
 
@@ -3521,7 +3520,7 @@ pub fn overlay_controls<'a>(
             column![
                 text("No trigger child, so the widget draws a button in its place.")
                     .size(LABEL_SIZE)
-                    .color(Color::from_rgb(0.6, 0.6, 0.6)),
+                    .style(text::secondary),
                 field_grid(behaviour),
                 custom_style_picker(custom_styles, widget_id, props, ThemePaneEnum::Button, true),
                 conditional_style_section(
@@ -3767,7 +3766,7 @@ pub fn date_picker_controls<'a>(
                 ),
                 text("The trigger text is used until the picker has a selected date.")
                     .size(LABEL_SIZE - 1.0)
-                    .color(Color::from_rgb(0.6, 0.6, 0.6)),
+                    .style(text::secondary),
             ]
             .spacing(LABEL_SPACING),
         ),
@@ -3844,7 +3843,7 @@ pub fn split_controls<'a>(
                      divider. {pane_hint}"
                 ))
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.6, 0.6, 0.6)),
+                .style(text::secondary),
                 field_grid(vec![
                     pick_field(
                         "Orientation",
@@ -3915,7 +3914,7 @@ pub fn float_controls<'a>(
             column![
                 text("Float renders its child as an overlay when you scale or offset it.")
                     .size(LABEL_SIZE)
-                    .color(Color::from_rgb(0.6, 0.6, 0.6)),
+                    .style(text::secondary),
                 field_grid(vec![
                     // Scale is a multiplier in twentieths, so it keeps its own
                     // two-decimal readout.
@@ -3994,7 +3993,7 @@ pub fn responsive_controls<'a>(
                     "Child 1 is shown at or below the breakpoint width; child 2 \n                     is shown above it."
                 )
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.6, 0.6, 0.6)),
+                .style(text::secondary),
                 field_grid(vec![slider_field(
                     "Breakpoint",
                     240.0..=1600.0,
@@ -4037,7 +4036,7 @@ pub fn sensor_controls<'a>(
     let content = column![
         text("Sensor fires actions when its child appears, resizes while visible, or leaves view.")
             .size(LABEL_SIZE)
-            .color(Color::from_rgb(0.6, 0.6, 0.6)),
+            .style(text::secondary),
         column![
             text("Events").size(SECTION_SIZE),
             rule::horizontal(1),
@@ -4120,7 +4119,7 @@ pub fn mousearea_controls<'a>(
     let content = column![
         text("Mouse Area captures mouse events over its child widget.")
             .size(LABEL_SIZE)
-            .color(Color::from_rgb(0.6, 0.6, 0.6)),
+            .style(text::secondary),
         column![
             text("Events").size(SECTION_SIZE),
             rule::horizontal(1),
@@ -4293,7 +4292,7 @@ pub fn themer_controls<'a>(
                 )]),
                 text("Themer applies a theme to all its children.")
                     .size(LABEL_SIZE)
-                    .color(Color::from_rgb(0.6, 0.6, 0.6)),
+                    .style(text::secondary),
             ]
             .spacing(LABEL_SPACING),
         ),
@@ -4329,7 +4328,7 @@ pub fn grid_controls<'a>(
             column![
                 text("Grid distributes children in a uniform column layout.")
                     .size(LABEL_SIZE)
-                    .color(Color::from_rgb(0.6, 0.6, 0.6)),
+                    .style(text::secondary),
                 field_grid(vec![
                     toggle_field("Fluid columns", props.grid_use_fluid, move |v| {
                         Message::PropertyChanged(widget_id, PropertyChange::GridUseFluid(v))
@@ -4374,7 +4373,7 @@ pub fn grid_controls<'a>(
                     "Fixed width sizes the whole grid; leave it empty to fill."
                 })
                 .size(LABEL_SIZE - 1.0)
-                .color(Color::from_rgb(0.5, 0.5, 0.5)),
+                .style(text::secondary),
             ]
             .spacing(LABEL_SPACING),
         ),
@@ -4983,7 +4982,7 @@ fn data_table_column_row<'a>(
         .spacing(LABEL_SPACING),
     )
     .padding(6)
-    .style(container::bordered_box)
+    .style(container::floating)
     .boxed()
 }
 
@@ -5094,7 +5093,7 @@ pub fn table_controls<'a>(
                 column![
                     text(format!("Columns ({})", struct_def.fields.len()))
                         .size(LABEL_SIZE)
-                        .color(Color::from_rgb(0.5, 0.5, 0.5)),
+                        .style(text::secondary),
                     scroll_y(
                         column(
                             struct_def
@@ -5215,7 +5214,7 @@ pub fn view_reference_controls<'a>(
             rule::horizontal(1),
             text("Select which view to display here:")
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.6, 0.6, 0.6)),
+                .style(text::secondary),
             pick_list(
                 selected_view_name,
                 view_options
@@ -5250,7 +5249,7 @@ pub fn view_reference_controls<'a>(
                         .color(theme.palette().success.base.color),
                     text("This view will be embedded here")
                         .size(LABEL_SIZE - 2.0)
-                        .color(Color::from_rgb(0.5, 0.5, 0.5)),
+                        .style(text::secondary),
                 ]
                 .spacing(LABEL_SPACING)
             } else {
@@ -5295,7 +5294,7 @@ pub fn view_reference_controls<'a>(
                             })
                         .placeholder("Select view...")
                         .width(220),
-                        button(text("×").size(12)).on_press(Message::PropertyChanged(
+                        button(text("×").size(ui::SMALL)).on_press(Message::PropertyChanged(
                             widget_id,
                             PropertyChange::RemoveExtraViewRef(i)
                         )),
@@ -5309,7 +5308,7 @@ pub fn view_reference_controls<'a>(
         } else {
             column![]
         },
-        button(text("+ Add view").size(12)).on_press(Message::PropertyChanged(
+        button(text("+ Add view").size(ui::SMALL)).on_press(Message::PropertyChanged(
             widget_id,
             PropertyChange::AddExtraViewRef
         )),
@@ -5317,10 +5316,10 @@ pub fn view_reference_controls<'a>(
             column![
                 text("Generates a {Field}Selection enum.")
                     .size(LABEL_SIZE - 1.0)
-                    .color(Color::from_rgb(0.5, 0.5, 0.5)),
+                    .style(text::secondary),
                 text("Use a SetState action to switch the active view.")
                     .size(LABEL_SIZE - 1.0)
-                    .color(Color::from_rgb(0.5, 0.5, 0.5)),
+                    .style(text::secondary),
             ]
             .spacing(2)
         } else {
@@ -5805,8 +5804,8 @@ where
             column![
                 text(label),
                 text(format!("(was: {})", length_to_string(saved_value.unwrap())))
-                    .size(10)
-                    .color(Color::from_rgb(0.6, 0.6, 0.6))
+                    .size(ui::SMALL)
+                    .style(text::secondary)
             ]
         } else {
             column![text(label)]
@@ -6137,14 +6136,12 @@ pub fn padding_controls<'a>(
 
 pub fn information<'a>(theme: &Theme, info: &'a str) -> Element<'a, Message> {
     let palette = theme.palette();
-    tooltip(
+    hint(
         icon::info()
             .center()
-            .size(14)
+            .size(ui::BODY)
             .color(palette.background.stronger.color),
-        container(text(info).size(12))
-            .style(container::rounded_box)
-            .padding([5, 10]),
+        info,
     )
     .position(tooltip::Position::Top)
     .boxed()
@@ -6321,7 +6318,7 @@ pub fn widget_name<'a>(
 ) -> Element<'a, Message> {
     text_input(placeholder, name)
         .on_input(move |v| Message::PropertyChanged(widget_id, PropertyChange::WidgetName(v)))
-        .size(16)
+        .size(ui::TITLE)
         .padding(padding::left(4).right(4).top(2).bottom(2))
         .style(name_field_style)
         .width(Length::Fill)
@@ -6767,7 +6764,7 @@ pub fn widget_code_view<'a>(
 ) -> Element<'a, Message> {
     use std::sync::Arc;
     use tree_sitter_highlighter::{
-        TreeSitterIcedHighlighter, TsSettings, code_gen_text_editor_style,
+        TreeSitterIcedHighlighter, TsSettings,
     };
 
     let settings = TsSettings {
@@ -6777,11 +6774,11 @@ pub fn widget_code_view<'a>(
     text_editor(preview_content)
         .highlight_with::<TreeSitterIcedHighlighter>(
             settings,
-            TreeSitterIcedHighlighter::to_format,
+            ui::code,
         )
         .on_action(Message::WidgetPreviewEdit)
-        .style(code_gen_text_editor_style)
-        .size(14.0)
+        .style(text_editor::code)
+        .size(ui::BODY)
         .height(Length::Fill)
         .boxed()
 }
@@ -7105,7 +7102,7 @@ pub fn section<'a, M: 'a>(
         ]
         .spacing(SECTION_SPACING),
     )
-    .style(crate::styles::container::card)
+    .style(container::card)
     .padding(SECTION_PADDING)
     .width(Length::Fill)
     .boxed()

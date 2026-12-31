@@ -7,7 +7,8 @@ use super::flow::{AppFlow, NodeKind, TRIGGER, Trigger, Wire};
 use super::node_body::{self, Choices, NODE_WIDTH};
 use crate::logic::Run;
 use iced::Widget as _;
-use iced::widget::{button, checkbox, column, container, row, scrollable, space, text, text_editor, text_input};
+use crate::ui;
+use crate::ui::widget::{button, checkbox, column, container, row, scrollable, space, text, text_editor, text_input};
 use iced::{Alignment, Element, Length, Point, Vector};
 use iced_nodegraph::prelude::*;
 use std::collections::HashMap;
@@ -307,15 +308,15 @@ pub fn view<'a>(
             (true, 1) => text("1 problem").style(problem),
             (true, n) => text(format!("{n} problems")).style(problem),
         };
-        button(column![text(&flow.name).size(13), what.size(10)].spacing(2))
+        button(column![text(&flow.name).size(ui::BODY), what.size(ui::SMALL)].spacing(2))
             .on_press(Message::Opened(flow.id))
-            .style(if selected { button::secondary } else { button::text })
+            .style(button::choice(selected))
             .width(Length::Fill)
             .boxed()
     });
     let list = container(
         column![
-            button(text("+ New flow").size(13)).on_press(Message::Added).width(Length::Fill),
+            button(text("+ New flow").size(ui::BODY)).on_press(Message::Added).width(Length::Fill),
             scrollable(column(list).spacing(2)).height(Length::Fill),
         ]
         .spacing(8),
@@ -328,7 +329,7 @@ pub fn view<'a>(
         Some(flow) => column![bar(flow), canvas(flow, editor, choices, run)].boxed(),
         None => container(
             text("A flow says what happens when a button is pressed, when time passes, or when the application starts.")
-                .size(14),
+                .size(ui::BODY),
         )
         .center(Length::Fill)
         .boxed(),
@@ -342,12 +343,12 @@ fn bar<'a>(flow: &'a AppFlow) -> Element<'a, Message> {
         row![
             text_input("Name", &flow.name)
                 .on_input(Message::Renamed)
-                .size(13)
+                .size(ui::BODY)
                 .width(Length::Fixed(240.0)),
-            checkbox(flow.enabled).label("On").size(14).text_size(12).on_toggle(Message::Enabled),
+            checkbox(flow.enabled).label("On").size(ui::BODY).text_size(ui::SMALL).on_toggle(Message::Enabled),
             space::horizontal(),
-            text("Right-click to add a node").size(11),
-            button(text("Delete flow").size(12))
+            text("Right-click to add a node").size(ui::SMALL),
+            button(text("Delete flow").size(ui::SMALL))
                 .on_press(Message::Deleted(flow.id))
                 .style(button::text),
         ]
@@ -430,9 +431,9 @@ fn card<'a>(
     wrong: Vec<(u64, &'a str)>,
 ) -> Element<'a, Message> {
     let wrong = wrong.into_iter().map(|(_, why)| {
-        container(text(why).size(11).style(problem)).padding([0, 18]).boxed()
+        container(text(why).size(ui::SMALL).style(problem)).padding([0, 18]).boxed()
     });
-    container(column![text(title).size(13), body].spacing(6).extend(wrong))
+    container(column![text(title).size(ui::BODY), body].spacing(6).extend(wrong))
         .padding([6, 4])
         .width(Length::Fixed(NODE_WIDTH))
         .boxed()
@@ -444,7 +445,7 @@ fn palette_list<'a>(palette: &'a Palette) -> Element<'a, Message> {
         [kind.label(), kind.description()].iter().any(|text| text.to_lowercase().contains(&wanted))
     });
     let kinds = kinds.map(|kind| {
-        button(column![text(kind.label()).size(13), text(kind.description()).size(10)])
+        button(column![text(kind.label()).size(ui::BODY), text(kind.description()).size(ui::SMALL)])
             .on_press(Message::Picked(kind))
             .style(button::text)
             .width(Length::Fill)
@@ -452,14 +453,14 @@ fn palette_list<'a>(palette: &'a Palette) -> Element<'a, Message> {
     });
     container(
         column![
-            text_input("Search", &palette.filter).on_input(Message::Filtered).size(13),
+            text_input("Search", &palette.filter).on_input(Message::Filtered).size(ui::BODY),
             column(kinds).spacing(2),
         ]
         .spacing(6),
     )
     .padding(8)
     .width(Length::Fixed(240.0))
-    .style(container::bordered_box)
+    .style(container::floating)
     .boxed()
 }
 

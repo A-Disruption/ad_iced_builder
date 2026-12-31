@@ -2,13 +2,14 @@ use iced::Widget as _;
 use crate::code_gen_version_two::helpers::internal_overlay;
 use crate::icon;
 use crate::views::widget_tree::Message;
-use iced::widget::{
+use crate::ui;
+use crate::ui::widget::{hint, 
     button, checkbox, column, row, rule, scrollable, space, text, text_editor, text_input, tooltip,
 };
 use iced::{Alignment, Element, Length, Padding};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tree_sitter_highlighter::{TreeSitterIcedHighlighter, TsSettings, code_gen_text_editor_style};
+use tree_sitter_highlighter::{TreeSitterIcedHighlighter, TsSettings};
 
 /// What the bar for exporting shows.
 pub struct ExportBar<'a> {
@@ -24,11 +25,11 @@ fn export_bar<'a>(bar: ExportBar<'a>) -> Element<'a, Message> {
 
     let send = Message::Export;
     let rows = bar.rows.map(|rows| {
-        tooltip(
+        hint(
             checkbox(bar.with_rows)
                 .label(format!("With the {rows} starting rows"))
-                .size(16)
-                .text_size(13)
+                .size(ui::TITLE)
+                .text_size(ui::BODY)
                 .on_toggle(move |with| send(Export::WithRows(with))),
             "Copied once, when the application first starts. Anybody who has it can read them",
         )
@@ -36,18 +37,18 @@ fn export_bar<'a>(bar: ExportBar<'a>) -> Element<'a, Message> {
         .boxed()
     });
     let main = row![
-        text("Name").size(13),
-        text_input("App", bar.name).on_input(move |name| send(Export::Name(name))).size(13).width(200),
+        text("Name").size(ui::BODY),
+        text_input("App", bar.name).on_input(move |name| send(Export::Name(name))).size(ui::BODY).width(200),
     ]
     .extend(rows)
     .push(space::horizontal().boxed())
-    .push(button(text("Export…").size(13)).on_press(send(Export::Choose)).boxed())
+    .push(button(text("Export…").size(ui::BODY)).on_press(send(Export::Choose)).boxed())
     .spacing(10)
     .align_y(Alignment::Center);
 
     let note = bar.state.note.as_ref().map(|(bad, note)| {
         let style = if *bad { text::danger } else { text::secondary };
-        text(note).size(12).style(style).boxed()
+        text(note).size(ui::SMALL).style(style).boxed()
     });
     let changed = (!bar.state.changed.is_empty()).then(|| {
         let words = format!(
@@ -55,9 +56,9 @@ fn export_bar<'a>(bar: ExportBar<'a>) -> Element<'a, Message> {
             bar.state.changed.join(", ")
         );
         row![
-            text(words).size(13).width(Length::Fill),
-            button(text("Replace").size(13)).style(button::danger).on_press(send(Export::Replace)),
-            button(text("Cancel").size(13)).style(button::text).on_press(send(Export::Cancel)),
+            text(words).size(ui::BODY).width(Length::Fill),
+            button(text("Replace").size(ui::BODY)).style(button::danger).on_press(send(Export::Replace)),
+            button(text("Cancel").size(ui::BODY)).style(button::text).on_press(send(Export::Cancel)),
         ]
         .spacing(8)
         .align_y(Alignment::Center)
@@ -92,12 +93,8 @@ pub fn view<'a>(
     let file_tabs = row(filenames.into_iter().map(|filename| {
         let is_selected = &filename == current_filename;
 
-        button(text(filename.clone()).size(14))
-            .style(if is_selected {
-                button::primary
-            } else {
-                button::text
-            })
+        button(text(filename.clone()).size(ui::BODY))
+            .style(button::choice(is_selected))
             .padding(Padding::new(5.0).horizontal(10.0))
             .on_press(Message::CodeTabSelected(filename))
             .boxed()
@@ -128,18 +125,18 @@ pub fn view<'a>(
             text_editor(code_content)
                 .highlight_with::<TreeSitterIcedHighlighter>(
                     settings,
-                    TreeSitterIcedHighlighter::to_format,
+                    ui::code,
                 )
                 .on_action(Message::CodeViewEdit)
                 .height(Length::Fill)
-                .style(code_gen_text_editor_style)
-                .size(14.0),
+                .style(text_editor::code)
+                .size(ui::BODY),
             tooltip(
                 button(icon::copy())
                     .style(button::text)
                     .on_press(Message::CopyCode(code_string)),
-                text("Copy current file").size(12),
-            )
+            "Copy current file",
+        )
             .position(tooltip::Position::Left),
         )
         .boxed(),

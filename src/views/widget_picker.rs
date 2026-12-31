@@ -12,7 +12,8 @@
 //! decide what to show. Nothing unavailable is drawn at all.
 
 use iced::Widget as _;
-use iced::widget::{button, column, container, row, rule, scrollable, text, text_input};
+use crate::ui;
+use crate::ui::widget::{button, column, container, row, rule, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, padding};
 
 use widgets::anchor::{Align, Side};
@@ -292,12 +293,12 @@ fn picker_content<'a>(
     parent_id: WidgetId,
 ) -> Element<'a, Message> {
     let search = row![
-        icon::search().size(14),
+        icon::search().size(ui::BODY),
         text_input("Search widgets", state.query())
             .id(SEARCH_INPUT_ID)
             .on_input(Message::QueryChanged)
             .on_submit(Message::SubmitHighlighted(parent_id))
-            .size(14)
+            .size(ui::BODY)
             .width(SEARCH_WIDTH),
     ]
     .spacing(8)
@@ -308,7 +309,7 @@ fn picker_content<'a>(
     let body: Element<'a, Message> = if matches.is_empty() {
         container(
             text(format!("Nothing matches \u{201c}{}\u{201d}", state.query().trim()))
-                .size(13)
+                .size(ui::BODY)
                 .style(text::secondary),
         )
         .padding(padding::top(14).bottom(6))
@@ -332,7 +333,7 @@ fn picker_content<'a>(
                 current = Some(heading);
 
                 list = list.push(
-                    container(text(heading).size(10).style(text::secondary))
+                    container(text(heading).size(ui::SMALL).style(text::secondary))
                         .padding(padding::top(6).bottom(2))
                         .boxed(),
                 );
@@ -370,11 +371,7 @@ fn entry<'a>(
     parent_id: WidgetId,
     highlighted: bool,
 ) -> Element<'a, Message> {
-    let style = if highlighted {
-        button::primary
-    } else {
-        button::text
-    };
+    let style = button::choice(highlighted);
 
     let (icon, label) = match pick {
         Pick::Widget(ty) => (icon::widget_type(*ty), ty.label()),
@@ -389,7 +386,7 @@ fn entry<'a>(
     };
 
     button(
-        row![icon.size(13), text(label).size(13)]
+        row![icon.size(ui::BODY), text(label).size(ui::BODY)]
         .spacing(8)
         .align_y(Alignment::Center),
     )

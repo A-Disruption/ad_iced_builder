@@ -1,7 +1,7 @@
 //! The Design page: what the project as a whole looks like.
 
 use iced::Widget as _;
-use iced::widget::{button, column, container, pick_list, row, space, text, text_input};
+use crate::ui::widget::{button, column, container, pick_list, row, space, text, text_input};
 use iced::{Alignment, Element, Length};
 use std::collections::BTreeMap;
 
@@ -346,11 +346,7 @@ fn roles<'a>(
 
     let tabs = design.current().roles.iter().map(|candidate| {
         button(text(&candidate.name).size(LABEL_SIZE))
-            .style(if candidate.id == role.id {
-                button::primary
-            } else {
-                button::secondary
-            })
+            .style(button::choice(candidate.id == role.id))
             .on_press(Message::SelectRole(candidate.id.clone()))
             .boxed()
     });

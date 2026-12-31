@@ -1,5 +1,5 @@
 use iced::Widget as _;
-use iced::widget::{button, column, container, row, rule, space, tooltip};
+use crate::ui::widget::{button, column, container, row, rule, space, tooltip};
 use iced::{Element, Length, Theme};
 
 use crate::icon;
@@ -31,51 +31,27 @@ pub fn navigation_bar<'a>(
             //button(icon::house().center())
             button(icon::house().center())
                 .width(35)
-                .style(if *selected_view == ViewSelection::Main {
-                    styles::button::selected_text
-                } else {
-                    button::text
-                })
+                .style(button::choice(*selected_view == ViewSelection::Main))
                 .on_press(Message::ActiveView(ViewSelection::Main)),
             button(icon::workflow().center())
                 .width(35)
-                .style(if *selected_view == ViewSelection::Actions {
-                    styles::button::selected_text
-                } else {
-                    button::text
-                })
+                .style(button::choice(*selected_view == ViewSelection::Actions))
                 .on_press(Message::ActiveView(ViewSelection::Actions)),
             button(icon::database().center())
                 .width(35)
-                .style(if *selected_view == ViewSelection::Schema {
-                    styles::button::selected_text
-                } else {
-                    button::text
-                })
+                .style(button::choice(*selected_view == ViewSelection::Schema))
                 .on_press(Message::ActiveView(ViewSelection::Schema)),
             button(icon::swatch_book().center())
                 .width(35)
-                .style(if *selected_view == ViewSelection::Design {
-                    styles::button::selected_text
-                } else {
-                    button::text
-                })
+                .style(button::choice(*selected_view == ViewSelection::Design))
                 .on_press(Message::ActiveView(ViewSelection::Design)),
             button(icon::palette().center())
                 .width(35)
-                .style(if *selected_view == ViewSelection::ThemeBuilder {
-                    styles::button::selected_text
-                } else {
-                    button::text
-                })
+                .style(button::choice(*selected_view == ViewSelection::ThemeBuilder))
                 .on_press(Message::ActiveView(ViewSelection::ThemeBuilder)),
             button(icon::code().center())
                 .width(35)
-                .style(if *selected_view == ViewSelection::Code {
-                    styles::button::selected_text
-                } else {
-                    button::text
-                })
+                .style(button::choice(*selected_view == ViewSelection::Code))
                 .on_press(Message::ActiveView(ViewSelection::Code)),
             space::horizontal(),
             tooltip(
@@ -121,11 +97,7 @@ pub fn navigation_bar<'a>(
             //button(icon::settings().center())
             button(icon::settings().center())
                 .width(35)
-                .style(if *selected_view == ViewSelection::Settings {
-                    styles::button::selected_text
-                } else {
-                    button::text
-                })
+                .style(button::choice(*selected_view == ViewSelection::Settings))
                 .on_press(Message::ActiveView(ViewSelection::Settings)),
         ]
         .spacing(2.5),

@@ -6,8 +6,9 @@ use crate::views::{schema_page, template_picker};
 use crate::widget_tree;
 use iced::{
     Alignment, Element, Length, Task, padding,
-    widget::{button, column, container, row, space, text},
 };
+use crate::ui;
+use crate::ui::widget::{column, container, row, space, text};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 use widgets::collapsible::CollapsibleGroup;
@@ -128,7 +129,7 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let header = row![
         space::horizontal(),
-        text("Views").size(18),
+        text("Views").size(ui::TITLE),
         space::horizontal(),
         template_picker::view(templates, type_system, template_state).map(Message::Template),
     ]
@@ -154,6 +155,8 @@ pub fn view<'a>(
                             .boxed(),
                     ),
             )
+            .style(ui::fold)
+            .text_size(ui::BODY)
             .expand_icon(icon::chevron_right())
             .on_toggle(|_| Message::ViewSelected(view.1.id))
             .collapse_icon(icon::chevron_down())

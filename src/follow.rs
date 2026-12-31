@@ -3,7 +3,8 @@
 
 use crate::persistence::rows_beside;
 use iced::futures::channel::mpsc;
-use iced::widget::{button, column, container, row, space, text};
+use crate::ui;
+use crate::ui::widget::{button, column, container, row, space, text};
 use iced::{Center, Element, Fill, Subscription, Theme, Widget as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -109,7 +110,7 @@ const LINES: usize = 5;
 /// What there is to say, above everything else.
 pub fn view<'a>(news: &News, project: Option<&Path>) -> Element<'a, Message> {
     let small = |label: &'static str, message| {
-        button(text(label).size(13)).padding([4, 10]).on_press(message)
+        button(text(label).size(ui::BODY)).padding([4, 10]).on_press(message)
     };
     let lines = |problem: &str| {
         let all: Vec<&str> = problem.lines().collect();
@@ -157,8 +158,8 @@ pub fn view<'a>(news: &News, project: Option<&Path>) -> Element<'a, Message> {
             )
         }
     };
-    let words = column![text(title).size(14)]
-        .extend(more.map(|more| text(more).size(12).boxed()))
+    let words = column![text(title).size(ui::BODY)]
+        .extend(more.map(|more| text(more).size(ui::SMALL).boxed()))
         .spacing(4)
         .width(Fill);
     let bar = container(row![words, space(), buttons.spacing(8)].spacing(12).align_y(Center));

@@ -5,7 +5,8 @@ use crate::database::test_db::{Left, PAGE, Shown};
 use crate::database::{Column, Kind, Schema, Table};
 use crate::icon;
 use iced::Widget as _;
-use iced::widget::{
+use crate::ui;
+use crate::ui::widget::{
     button, checkbox, column, container, pick_list, row, rule, scrollable, space, text, text_input,
 };
 use iced::{Alignment, Element, Fill, Font};
@@ -303,8 +304,8 @@ fn readable(cell: &Option<String>, kind: &Kind) -> String {
 /// The two halves of the schema page.
 pub fn switch<'a>(rows: bool) -> Element<'a, Message> {
     let half = |label, on: bool, to| {
-        button(text(label).size(13))
-            .style(if on { button::primary } else { button::secondary })
+        button(text(label).size(ui::BODY))
+            .style(button::choice(on))
             .on_press(Message::Open(to))
     };
     row![half("Tables", !rows, false), half("Rows", rows, true)].spacing(2).boxed()
@@ -312,12 +313,12 @@ pub fn switch<'a>(rows: bool) -> Element<'a, Message> {
 
 pub fn view<'a>(state: &'a State, has_starting: bool) -> Element<'a, Message> {
     let plain = |label, message| {
-        button(text(label).size(13)).style(button::text).on_press_maybe(message)
+        button(text(label).size(ui::BODY)).style(button::text).on_press_maybe(message)
     };
     let any = !state.schema.tables.is_empty();
     let bar = row![
         switch(true),
-        text("The preview's test data").size(12).style(text::secondary),
+        text("The preview's test data").size(ui::SMALL).style(text::secondary),
         space::horizontal(),
         plain("Copy in a database…", Some(Message::OpenFile)),
         match has_starting {
@@ -339,7 +340,7 @@ pub fn view<'a>(state: &'a State, has_starting: bool) -> Element<'a, Message> {
     }
     if let Some((bad, note)) = &state.note {
         let style = if *bad { text::danger } else { text::secondary };
-        content = content.push(container(text(note).size(12).style(style)).padding([4, 12]).boxed());
+        content = content.push(container(text(note).size(ui::SMALL).style(style)).padding([4, 12]).boxed());
     }
     if let Some(Ask::Left(at)) = state.asking
         && let Some(left) = state.shown.left.get(at)
@@ -361,18 +362,18 @@ pub fn view<'a>(state: &'a State, has_starting: bool) -> Element<'a, Message> {
     let Some(table) = state.table() else {
         let words = "No struct is kept in the database yet. Pick one under Tables and tick \
                      \"Keep in the database\", or copy in a database you have.";
-        let words = container(text(words).size(13).style(text::secondary)).center(Fill);
+        let words = container(text(words).size(ui::BODY).style(text::secondary)).center(Fill);
         let left = (!state.shown.left.is_empty())
             .then(|| container(column![].extend(left_behind(state)).spacing(2)).width(200).padding(8).boxed());
         return content.push(row![].extend(left).push(words.boxed()).boxed()).boxed();
     };
 
     let tables = state.schema.tables.iter().map(|other| {
-        let style = if other.id == table.id { button::secondary } else { button::text };
+        let style = button::choice(other.id == table.id);
         button(
             row![
-                text(&other.name).size(13).width(Fill),
-                text(state.shown.count(Some(other.id))).size(12),
+                text(&other.name).size(ui::BODY).width(Fill),
+                text(state.shown.count(Some(other.id))).size(ui::SMALL),
             ]
             .align_y(Alignment::Center),
         )
@@ -407,16 +408,16 @@ fn left_behind<'a>(state: &'a State) -> Vec<Element<'a, Message>> {
     if state.shown.left.is_empty() {
         return Vec::new();
     }
-    let head = container(text("No longer used").size(12).style(text::secondary)).padding([8, 10]);
+    let head = container(text("No longer used").size(ui::SMALL).style(text::secondary)).padding([8, 10]);
     let all = state.shown.left.iter().enumerate().map(|(at, left)| {
         let name = match &left.column {
             Some(column) => format!("{}.{column}", left.table),
             None => left.table.clone(),
         };
         row![
-            text(name).size(13).style(text::secondary).width(Fill),
-            text(left.count).size(12).style(text::secondary),
-            button(icon::x().size(12))
+            text(name).size(ui::BODY).style(text::secondary).width(Fill),
+            text(left.count).size(ui::SMALL).style(text::secondary),
+            button(icon::x().size(ui::SMALL))
                 .style(button::text)
                 .padding(4)
                 .on_press(Message::Ask(Some(Ask::Left(at)))),
@@ -432,15 +433,15 @@ fn left_behind<'a>(state: &'a State) -> Vec<Element<'a, Message>> {
 fn asks<'a>(what: impl text::IntoFragment<'a>, label: &'a str, yes: Message) -> Element<'a, Message> {
     container(
         row![
-            text(what).size(13).width(Fill),
-            button(text(label).size(13)).style(button::danger).on_press(yes),
-            button(text("Cancel").size(13)).style(button::text).on_press(Message::Ask(None)),
+            text(what).size(ui::BODY).width(Fill),
+            button(text(label).size(ui::BODY)).style(button::danger).on_press(yes),
+            button(text("Cancel").size(ui::BODY)).style(button::text).on_press(Message::Ask(None)),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
     )
     .padding(10)
-    .style(container::bordered_box)
+    .style(container::floating)
     .boxed()
 }
 
@@ -463,7 +464,7 @@ fn grid<'a>(state: &'a State, table: &'a Table) -> Element<'a, Message> {
         row(cells).spacing(12)
     };
     let names = table.columns.iter().map(|column| {
-        text(&column.name).size(12).font(Font::MONOSPACE).style(text::secondary).boxed()
+        text(&column.name).size(ui::SMALL).font(Font::MONOSPACE).style(text::secondary).boxed()
     });
     let mut all = column![container(line(names.collect())).padding([4, 10])];
     let key = key_place(table);
@@ -476,7 +477,7 @@ fn grid<'a>(state: &'a State, table: &'a Table) -> Element<'a, Message> {
             if column.kind == Kind::Uuid && words.len() == 36 {
                 words = format!("{}…", &words[..8]);
             }
-            text(words).size(13).wrapping(text::Wrapping::None).boxed()
+            text(words).size(ui::BODY).wrapping(text::Wrapping::None).boxed()
         });
         let picked = state
             .draft
@@ -484,7 +485,7 @@ fn grid<'a>(state: &'a State, table: &'a Table) -> Element<'a, Message> {
             .is_some_and(|draft| draft.key.is_some() && draft.key == one.0[key]);
         all = all.push(
             button(line(cells.collect()))
-                .style(if picked { button::secondary } else { button::text })
+                .style(button::choice(picked))
                 .padding([4, 10])
                 .on_press(Message::Pick(at))
                 .boxed(),
@@ -498,22 +499,22 @@ fn grid<'a>(state: &'a State, table: &'a Table) -> Element<'a, Message> {
         _ => format!("{} to {} of {count}", first + 1, count.min(first + PAGE)),
     };
     let turn = |icon: iced::widget::Text<'a>, to: Option<usize>| {
-        button(icon.size(14)).style(button::text).on_press_maybe(to.map(Message::Page))
+        button(icon.size(ui::BODY)).style(button::text).on_press_maybe(to.map(Message::Page))
     };
     let add: Element<'a, Message> = match table.owner.and_then(|id| state.schema.table(id)) {
-        None => button(row![icon::plus().size(13), text("Add row").size(13)].spacing(6))
+        None => button(row![icon::plus().size(ui::BODY), text("Add row").size(ui::BODY)].spacing(6))
             .style(button::secondary)
             .on_press(Message::New)
             .boxed(),
         Some(owner) => text(format!("These are part of the rows of {}, and are changed in the preview", owner.name))
-            .size(12)
+            .size(ui::SMALL)
             .style(text::secondary)
             .boxed(),
     };
     let foot = row![
         add,
         space::horizontal(),
-        text(words).size(12).style(text::secondary),
+        text(words).size(ui::SMALL).style(text::secondary),
         turn(icon::chevron_left(), state.page.checked_sub(1)),
         turn(icon::chevron_right(), (first + PAGE < count).then_some(state.page + 1)),
     ]
@@ -555,27 +556,27 @@ fn editor<'a>(state: &'a State, table: &'a Table, draft: &'a Draft) -> Element<'
                 },
             )
             .on_select(move |key| Message::Cell(at, Some(key)))
-            .text_size(13)
+            .text_size(ui::BODY)
             .width(Fill);
-            fields = fields.push(column![text(&column.name).size(12), list].spacing(4).boxed());
+            fields = fields.push(column![text(&column.name).size(ui::SMALL), list].spacing(4).boxed());
             continue;
         }
         let entry: Element<'a, Message> = match &column.kind {
             Kind::Uuid | Kind::Whole | Kind::Text if is_key && (draft.key.is_some() || column.kind != Kind::Text) => {
                 let words = cell.as_deref().unwrap_or("The next number");
-                text(words).size(12).font(Font::MONOSPACE).style(text::secondary).boxed()
+                text(words).size(ui::SMALL).font(Font::MONOSPACE).style(text::secondary).boxed()
             }
             Kind::Packed { .. } if column.kind.choices().is_empty() => {
                 let words = match readable(cell, &column.kind) {
                     words if words.is_empty() => "Nothing in it".to_string(),
                     words => words,
                 };
-                text(words).size(12).style(text::secondary).boxed()
+                text(words).size(ui::SMALL).style(text::secondary).boxed()
             }
             Kind::YesNo if !column.optional => checkbox(cell.as_deref() == Some("1"))
                 .label("Yes")
-                .size(16)
-                .text_size(13)
+                .size(ui::TITLE)
+                .text_size(ui::BODY)
                 .on_toggle(move |yes| {
                     Message::Cell(at, Some(if yes { "1" } else { "0" }.to_string()))
                 })
@@ -607,10 +608,10 @@ fn editor<'a>(state: &'a State, table: &'a Table, draft: &'a Draft) -> Element<'
                 };
                 let list = pick_list(chosen, nothing.into_iter().chain(names).collect::<Vec<_>>(), String::clone)
                     .on_select(move |name| Message::Cell(at, (name != NOTHING).then(|| packed(name))))
-                    .text_size(13)
+                    .text_size(ui::BODY)
                     .width(Fill);
                 column![list]
-                    .extend(with.map(|with| text(with).size(12).style(text::secondary).boxed()))
+                    .extend(with.map(|with| text(with).size(ui::SMALL).style(text::secondary).boxed()))
                     .spacing(4)
                     .boxed()
             }
@@ -619,14 +620,14 @@ fn editor<'a>(state: &'a State, table: &'a Table, draft: &'a Draft) -> Element<'
                 text_input(hint, cell.as_deref().unwrap_or_default())
                     .on_input(move |text| Message::Cell(at, Some(text)))
                     .on_submit(Message::Save)
-                    .size(13)
+                    .size(ui::BODY)
                     .boxed()
             }
         };
         let problem = draft.problem.as_ref().filter(|(place, _)| *place == at);
         fields = fields.push(
-            column![text(&column.name).size(12), entry]
-                .extend(problem.map(|(_, words)| text(words).size(12).style(text::danger).boxed()))
+            column![text(&column.name).size(ui::SMALL), entry]
+                .extend(problem.map(|(_, words)| text(words).size(ui::SMALL).style(text::danger).boxed()))
                 .spacing(4)
                 .boxed(),
         );
@@ -634,8 +635,8 @@ fn editor<'a>(state: &'a State, table: &'a Table, draft: &'a Draft) -> Element<'
 
     let mut panel = column![
         row![
-            text(if draft.key.is_some() { "Change a row" } else { "New row" }).size(15).width(Fill),
-            button(icon::x().size(14)).style(button::text).on_press(Message::Close),
+            text(if draft.key.is_some() { "Change a row" } else { "New row" }).size(ui::TITLE).width(Fill),
+            button(icon::x().size(ui::BODY)).style(button::text).on_press(Message::Close),
         ]
         .align_y(Alignment::Center),
         crate::controls::scroll_y(fields),
@@ -646,11 +647,11 @@ fn editor<'a>(state: &'a State, table: &'a Table, draft: &'a Draft) -> Element<'
         Some(Ask::Delete) => panel.push(asks("Delete this row?", "Delete", Message::Delete)),
         _ => panel.push(
             row![
-                button(text("Save").size(13)).on_press(Message::Save),
+                button(text("Save").size(ui::BODY)).on_press(Message::Save),
                 space::horizontal(),
             ]
             .extend(draft.key.is_some().then(|| {
-                button(text("Delete…").size(13))
+                button(text("Delete…").size(ui::BODY))
                     .style(button::text)
                     .on_press(Message::Ask(Some(Ask::Delete)))
                     .boxed()

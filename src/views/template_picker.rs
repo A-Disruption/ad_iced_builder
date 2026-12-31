@@ -1,6 +1,7 @@
 //! The `+` above the views: a new view, blank or from a template.
 
-use iced::widget::{button, column, container, row, rule, scrollable, text, text_input};
+use crate::ui;
+use crate::ui::widget::{button, column, container, row, rule, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Widget as _, padding};
 
 use uuid::Uuid;
@@ -92,13 +93,13 @@ fn content<'a>(templates: &'a [Template], types: &'a TypeSystem, state: &'a Stat
     }
     list = list.extend(structs.into_iter().map(|def| {
         let shapes = Shape::ALL.map(|shape| {
-            button(text(shape.label()).size(11))
+            button(text(shape.label()).size(ui::SMALL))
                 .style(button::secondary)
                 .padding([3, 6])
                 .on_press(Message::FromStruct(def.id, shape))
                 .boxed()
         });
-        row![text(&def.name).size(13).width(Length::Fill), row(shapes).spacing(3)]
+        row![text(&def.name).size(ui::BODY).width(Length::Fill), row(shapes).spacing(3)]
             .align_y(Alignment::Center)
             .padding([3, 6])
             .boxed()
@@ -111,12 +112,12 @@ fn content<'a>(templates: &'a [Template], types: &'a TypeSystem, state: &'a Stat
     list = list.extend(own.map(|template| {
         let id = template.id.clone();
         let remove = if state.removing.as_ref() == Some(&id) {
-            button(text("Remove for good").size(11))
+            button(text("Remove for good").size(ui::SMALL))
                 .style(button::danger)
                 .padding([3, 6])
                 .on_press(Message::Remove(id))
         } else {
-            button(icon::trash_2().size(13))
+            button(icon::trash_2().size(ui::BODY))
                 .style(button::text)
                 .padding(4)
                 .on_press(Message::AskToRemove(id))
@@ -129,7 +130,7 @@ fn content<'a>(templates: &'a [Template], types: &'a TypeSystem, state: &'a Stat
         .boxed()
     }));
     if let Some(problem) = &state.problem {
-        list = list.push(text(problem).size(11).style(text::danger).boxed());
+        list = list.push(text(problem).size(ui::SMALL).style(text::danger).boxed());
     }
 
     for (heading, places) in [
@@ -162,7 +163,7 @@ fn content<'a>(templates: &'a [Template], types: &'a TypeSystem, state: &'a Stat
 
 /// The button that saves the selected widget as a template.
 pub fn save<'a>(state: &'a State) -> Element<'a, Message> {
-    let trigger = button(icon::layout_template().size(14))
+    let trigger = button(icon::layout_template().size(ui::BODY))
         .style(button::text)
         .padding(4)
         .on_press(Message::TriggerPressed);
@@ -170,9 +171,9 @@ pub fn save<'a>(state: &'a State) -> Element<'a, Message> {
     let name = state.saving.as_deref().unwrap_or_default();
     let can_save = !name.trim().is_empty();
     let mut question = column![
-        text("Save as a template").size(13).boxed(),
+        text("Save as a template").size(ui::BODY).boxed(),
         text("With everything in it, for any project.")
-            .size(11)
+            .size(ui::SMALL)
             .style(text::secondary)
             .boxed(),
         row![
@@ -180,9 +181,9 @@ pub fn save<'a>(state: &'a State) -> Element<'a, Message> {
                 .id(SAVE_INPUT_ID)
                 .on_input(Message::SaveAs)
                 .on_submit_maybe(can_save.then_some(Message::Save))
-                .size(13)
+                .size(ui::BODY)
                 .padding(5),
-            button(text("Save").size(13))
+            button(text("Save").size(ui::BODY))
                 .padding([5, 10])
                 .on_press_maybe(can_save.then_some(Message::Save)),
         ]
@@ -191,7 +192,7 @@ pub fn save<'a>(state: &'a State) -> Element<'a, Message> {
     ]
     .spacing(6);
     if let Some(problem) = &state.problem {
-        question = question.push(text(problem).size(11).style(text::danger).boxed());
+        question = question.push(text(problem).size(ui::SMALL).style(text::danger).boxed());
     }
 
     popover(trigger, question)
@@ -206,14 +207,14 @@ pub fn save<'a>(state: &'a State) -> Element<'a, Message> {
 }
 
 fn title<'a>(heading: &'a str) -> Element<'a, Message> {
-    container(text(heading).size(10).style(text::secondary))
+    container(text(heading).size(ui::SMALL).style(text::secondary))
         .padding(padding::top(6).bottom(2))
         .boxed()
 }
 
 fn entry<'a>(name: &'a str, about: &'a str, message: Message) -> Element<'a, Message> {
     button(
-        column![text(name).size(13), text(about).size(11).style(text::secondary)].spacing(1),
+        column![text(name).size(ui::BODY), text(about).size(ui::SMALL).style(text::secondary)].spacing(1),
     )
     .style(button::text)
     .padding([4, 6])

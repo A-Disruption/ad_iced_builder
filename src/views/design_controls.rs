@@ -7,7 +7,7 @@
 //! a slider on screen whose value something else overrules.
 
 use iced::Widget as _;
-use iced::widget::{button, container, pick_list, row, text};
+use crate::ui::widget::{button, container, pick_list, row, text};
 use iced::{Alignment, Element, Length};
 use std::fmt;
 

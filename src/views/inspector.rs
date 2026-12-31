@@ -14,7 +14,8 @@
 use iced::Widget as _;
 use std::collections::BTreeMap;
 
-use iced::widget::{button, column, container, row, rule, space, text};
+use crate::ui;
+use crate::ui::widget::{button, column, container, row, rule, space, text};
 use iced::{Alignment, Element, Length, Theme, padding};
 use iced_split::horizontal_split;
 use uuid::Uuid;
@@ -135,7 +136,7 @@ pub fn view<'a>(
             // The name is the title: an unnamed widget shows its type as
             // placeholder, and naming it replaces that in place.
             let header = row![
-                icon::widget_type(widget.widget_type).size(15),
+                icon::widget_type(widget.widget_type).size(ui::TITLE),
                 crate::controls::widget_name(
                     widget_id,
                     &widget.properties.widget_name,
@@ -143,7 +144,7 @@ pub fn view<'a>(
                 )
                 .map(Message::Single),
                 text(widget.widget_type.label())
-                    .size(12)
+                    .size(ui::SMALL)
                     .style(text::secondary),
                 template_picker::save(template_state).map(Message::Template),
             ]
@@ -187,7 +188,7 @@ pub fn view<'a>(
 
         count => {
             let header = row![
-                text(format!("{count} widgets selected")).size(16),
+                text(format!("{count} widgets selected")).size(ui::TITLE),
                 space::horizontal(),
             ]
             .align_y(Alignment::Center)
@@ -207,7 +208,7 @@ pub fn view<'a>(
                 .boxed()
             } else {
                 text("No properties in common.")
-                    .size(13)
+                    .size(ui::BODY)
                     .style(text::secondary)
                     .boxed()
             };
@@ -227,8 +228,8 @@ fn wrap_controls<'a>(hierarchy: &'a WidgetHierarchy) -> Element<'a, Message> {
     let wrap_button = move |widget_type: WidgetType| {
         button(
             row![
-                icon::widget_type(widget_type).size(13),
-                text(widget_type.label()).size(13),
+                icon::widget_type(widget_type).size(ui::BODY),
+                text(widget_type.label()).size(ui::BODY),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -241,7 +242,7 @@ fn wrap_controls<'a>(hierarchy: &'a WidgetHierarchy) -> Element<'a, Message> {
     };
 
     column![
-        text("Wrap in").size(11).style(text::secondary),
+        text("Wrap in").size(ui::SMALL).style(text::secondary),
         row![
             wrap_button(WidgetType::Row),
             wrap_button(WidgetType::Column)
@@ -260,7 +261,7 @@ fn wrap_controls<'a>(hierarchy: &'a WidgetHierarchy) -> Element<'a, Message> {
 /// A small caption over a region of the panel.
 fn titled<'a>(label: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
     column![
-        text(label).size(11).style(text::secondary),
+        text(label).size(ui::SMALL).style(text::secondary),
         body,
     ]
     .spacing(4)
@@ -290,8 +291,8 @@ fn panel<'a>(header: Element<'a, Message>, body: Element<'a, Message>) -> Elemen
 fn empty<'a>(title: &'a str, detail: &'a str) -> Element<'a, Message> {
     container(
         column![
-            text(title).size(15),
-            text(detail).size(13).style(text::secondary),
+            text(title).size(ui::TITLE),
+            text(detail).size(ui::BODY).style(text::secondary),
         ]
         .spacing(6)
         .align_x(Alignment::Center),

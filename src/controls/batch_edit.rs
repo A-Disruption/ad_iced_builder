@@ -9,11 +9,12 @@ use crate::styles::container::*;
 use crate::views::design_controls::shows_own_control;
 use crate::views::add_widgets::Message;
 use crate::views::theme_and_stylefn_builder::{CustomThemes, ThemePaneEnum};
-use iced::widget::{
+use crate::ui;
+use crate::ui::widget::{
     button, column, container, pick_list, radio, row, rule, scrollable, slider, space, text,
     text_input,
 };
-use iced::{Alignment, Color, Element, Length, Padding, Theme};
+use iced::{Alignment, Element, Length, Padding};
 
 pub fn batch_editor_controls<'a>(
     hierarchy: &'a WidgetHierarchy,
@@ -27,10 +28,10 @@ pub fn batch_editor_controls<'a>(
         .expect("Should have Some() Common Properties");
 
     let mut content = column![
-        text(format!("Batch Editing {} Widgets", selected_count)).size(20),
+        text(format!("Batch Editing {} Widgets", selected_count)).size(ui::TITLE),
         text("Only common properties are shown. Changes apply to all selected widgets.")
-            .size(12)
-            .color(Color::from_rgb(0.6, 0.6, 0.6)),
+            .size(ui::SMALL)
+            .style(text::secondary),
         rule::horizontal(2),
     ]
     .spacing(10);
@@ -94,7 +95,7 @@ pub fn batch_editor_controls<'a>(
         content = content.push(
             text(format!("  ... and {} more", selected.len() - 10))
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.6, 0.6, 0.6))
+                .style(text::secondary)
                 .boxed(),
         );
     }
@@ -125,10 +126,10 @@ fn batch_style_controls<'a>(
             match &common.uniform_custom_style {
                 Some(style) => text(format!("Current: {style}"))
                     .size(LABEL_SIZE)
-                    .color(Color::from_rgb(0.5, 0.5, 0.5)),
+                    .style(text::secondary),
                 None => text("(mixed or unset)")
                     .size(LABEL_SIZE)
-                    .color(Color::from_rgb(0.8, 0.6, 0.3)),
+                    .style(text::warning),
             },
             pick_list(
                 common.uniform_custom_style.clone(),
@@ -162,20 +163,20 @@ fn batch_size_controls<'a>(
         if let Some(width) = common.uniform_width {
             text(format!("Current width: {}", length_to_string(width)))
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.5, 0.5, 0.5))
+                .style(text::secondary)
         } else {
             text("Width: (mixed values)")
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.8, 0.6, 0.3))
+                .style(text::warning)
         },
         if let Some(height) = common.uniform_height {
             text(format!("Current height: {}", length_to_string(height)))
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.5, 0.5, 0.5))
+                .style(text::secondary)
         } else {
             text("Height: (mixed values)")
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.8, 0.6, 0.3))
+                .style(text::warning)
         },
         // Width picker with draft support
         batch_length_picker(
@@ -242,8 +243,8 @@ fn batch_length_picker<'a>(
         Some(
             container(
                 text("⚠ Some widgets are in scrollables and cannot use Fill")
-                    .size(11)
-                    .color(Color::from_rgb(0.9, 0.6, 0.2)),
+                    .size(ui::SMALL)
+                    .style(text::warning),
             )
             .padding(Padding::from([2, 5]))
             .style(error_box),
@@ -280,7 +281,7 @@ fn batch_length_picker<'a>(
         LengthChoice::Fixed => {
             column![
                 text("Pixels").size(LABEL_SIZE),
-                text_input::<Message, Theme>("e.g. 120", draft_fixed)
+                text_input::<Message>("e.g. 120", draft_fixed)
                     .on_input(move |text| {
                         // Update draft field
                         if is_height {
@@ -297,7 +298,7 @@ fn batch_length_picker<'a>(
         LengthChoice::FillPortion => {
             column![
                 text("Portion").size(LABEL_SIZE),
-                text_input::<Message, Theme>("e.g. 1", draft_fill_portion)
+                text_input::<Message>("e.g. 1", draft_fill_portion)
                     .on_input(move |text| {
                         // Update draft field
                         if is_height {
@@ -520,11 +521,11 @@ fn batch_spacing_controls<'a>(common: &'a CommonProperties) -> Element<'a, Messa
         if common.uniform_spacing.is_some() {
             text(format!("Current: {:.0}px", current_spacing))
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.5, 0.5, 0.5))
+                .style(text::secondary)
         } else {
             text("(mixed values)")
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.8, 0.6, 0.3))
+                .style(text::warning)
         },
         column![
             text("Element spacing:").size(LABEL_SIZE),
@@ -572,11 +573,11 @@ fn batch_text_size_controls<'a>(common: &'a CommonProperties) -> Element<'a, Mes
         if common.uniform_text_size.is_some() {
             text(format!("Current size: {:.0}px", current_size))
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.5, 0.5, 0.5))
+                .style(text::secondary)
         } else {
             text("(mixed values)")
                 .size(LABEL_SIZE)
-                .color(Color::from_rgb(0.8, 0.6, 0.3))
+                .style(text::warning)
         },
         column![
             text("Font size:").size(LABEL_SIZE),

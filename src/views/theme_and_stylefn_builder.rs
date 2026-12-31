@@ -10,17 +10,19 @@ use crate::styles::style_enum::{
     RuleFillMode, SavedStyleDefinition, StatusColorOverride, evaluate_theme_expression,
 };
 use crate::data_structures::types::types::WidgetType;
-use crate::{icon, styles};
+use crate::icon;
 use iced::clipboard;
-use iced::widget::{
-    Space, button, checkbox, column, combo_box, container, pick_list, progress_bar, radio, row,
+use iced::widget as plain;
+use crate::ui;
+use crate::ui::widget::{hint, 
+    Space, button, checkbox, column, combo_box, container, pick_list, radio, row,
     rule, scrollable, slider, text, text_editor, text_input, toggler, tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Task, Theme};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use tree_sitter_highlighter::{TreeSitterIcedHighlighter, TsSettings, code_gen_text_editor_style};
+use tree_sitter_highlighter::{TreeSitterIcedHighlighter, TsSettings};
 use widgets::collapsible::collapsible;
 use widgets::color_picker_two::{SwatchGroup, color_picker_two};
 
@@ -118,7 +120,7 @@ fn color_button<'a>(
     };
 
     let swatch = button(
-        container(text(caption).size(12).color(caption_color))
+        container(text(caption).size(ui::SMALL).color(caption_color))
             .center(Length::Fill)
             .width(Length::Fill)
             .height(Length::Fixed(height)),
@@ -1150,113 +1152,49 @@ impl CustomThemes {
         };
 
         column![
-            container(text("Themes and Styles").size(20),).center_x(Length::Fill),
+            container(text("Themes and Styles").size(ui::TITLE),).center_x(Length::Fill),
             row![
-                button("Palette Viewer")
-                    .style(if self.selected_view == ThemePaneEnum::ExtendedPalette {
-                        styles::button::selected_text
-                    } else {
-                        button::text
-                    })
+                button(text("Palette Viewer"))
+                    .style(button::choice(self.selected_view == ThemePaneEnum::ExtendedPalette))
                     .on_press(Message::ChangeView(ThemePaneEnum::ExtendedPalette)),
-                button("Button")
-                    .style(if self.selected_view == ThemePaneEnum::Button {
-                        styles::button::selected_text
-                    } else {
-                        button::text
-                    })
+                button(text("Button"))
+                    .style(button::choice(self.selected_view == ThemePaneEnum::Button))
                     .on_press(Message::ChangeView(ThemePaneEnum::Button)),
-                button("Checkbox")
-                    .style(if self.selected_view == ThemePaneEnum::Checkbox {
-                        styles::button::selected_text
-                    } else {
-                        button::text
-                    })
+                button(text("Checkbox"))
+                    .style(button::choice(self.selected_view == ThemePaneEnum::Checkbox))
                     .on_press(Message::ChangeView(ThemePaneEnum::Checkbox)),
-                button("Container")
-                    .style(if self.selected_view == ThemePaneEnum::Container {
-                        styles::button::selected_text
-                    } else {
-                        button::text
-                    })
+                button(text("Container"))
+                    .style(button::choice(self.selected_view == ThemePaneEnum::Container))
                     .on_press(Message::ChangeView(ThemePaneEnum::Container)),
-                button("Menu")
-                    .style(if self.selected_view == ThemePaneEnum::Menu {
-                        styles::button::selected_text
-                    } else {
-                        button::text
-                    })
+                button(text("Menu"))
+                    .style(button::choice(self.selected_view == ThemePaneEnum::Menu))
                     .on_press(Message::ChangeView(ThemePaneEnum::Menu)),
-                button("Pane Grid").style(if self.selected_view == ThemePaneEnum::Panegrid {
-                    styles::button::selected_text
-                } else {
-                    button::text
-                }), //.on_press(Message::ChangeView(ThemePaneEnum::Panegrid)),
-                button("Picklist")
-                    .style(if self.selected_view == ThemePaneEnum::Picklist {
-                        styles::button::selected_text
-                    } else {
-                        button::text
-                    })
+                button(text("Pane Grid")).style(button::choice(self.selected_view == ThemePaneEnum::Panegrid)), //.on_press(Message::ChangeView(ThemePaneEnum::Panegrid)),
+                button(text("Picklist"))
+                    .style(button::choice(self.selected_view == ThemePaneEnum::Picklist))
                     .on_press(Message::ChangeView(ThemePaneEnum::Picklist)),
-                button("Progressbar")
-                    .style(if self.selected_view == ThemePaneEnum::Progressbar {
-                        styles::button::selected_text
-                    } else {
-                        button::text
-                    })
+                button(text("Progressbar"))
+                    .style(button::choice(self.selected_view == ThemePaneEnum::Progressbar))
                     .on_press(Message::ChangeView(ThemePaneEnum::Progressbar)),
-                button("QR Code").style(if self.selected_view == ThemePaneEnum::QRCode {
-                    styles::button::selected_text
-                } else {
-                    button::text
-                }), //.on_press(Message::ChangeView(ThemePaneEnum::QRCode)),
-                button("Radio")
-                    .style(if self.selected_view == ThemePaneEnum::Radio {
-                        styles::button::selected_text
-                    } else {
-                        button::text
-                    })
+                button(text("QR Code")).style(button::choice(self.selected_view == ThemePaneEnum::QRCode)), //.on_press(Message::ChangeView(ThemePaneEnum::QRCode)),
+                button(text("Radio"))
+                    .style(button::choice(self.selected_view == ThemePaneEnum::Radio))
                     .on_press(Message::ChangeView(ThemePaneEnum::Radio)),
-                button("Rule")
-                    .style(if self.selected_view == ThemePaneEnum::Rule {
-                        styles::button::selected_text
-                    } else {
-                        button::text
-                    })
+                button(text("Rule"))
+                    .style(button::choice(self.selected_view == ThemePaneEnum::Rule))
                     .on_press(Message::ChangeView(ThemePaneEnum::Rule)),
-                button("Slider")
-                    .style(if self.selected_view == ThemePaneEnum::Slider {
-                        styles::button::selected_text
-                    } else {
-                        button::text
-                    })
+                button(text("Slider"))
+                    .style(button::choice(self.selected_view == ThemePaneEnum::Slider))
                     .on_press(Message::ChangeView(ThemePaneEnum::Slider)),
-                button("Table").style(if self.selected_view == ThemePaneEnum::Table {
-                    styles::button::selected_text
-                } else {
-                    button::text
-                }), //.on_press(Message::ChangeView(ThemePaneEnum::Table)),
-                button("Text Editor")
-                    .style(if self.selected_view == ThemePaneEnum::TextEditor {
-                        styles::button::selected_text
-                    } else {
-                        button::text
-                    })
+                button(text("Table")).style(button::choice(self.selected_view == ThemePaneEnum::Table)), //.on_press(Message::ChangeView(ThemePaneEnum::Table)),
+                button(text("Text Editor"))
+                    .style(button::choice(self.selected_view == ThemePaneEnum::TextEditor))
                     .on_press(Message::ChangeView(ThemePaneEnum::TextEditor)),
-                button("Text Input")
-                    .style(if self.selected_view == ThemePaneEnum::TextInput {
-                        styles::button::selected_text
-                    } else {
-                        button::text
-                    })
+                button(text("Text Input"))
+                    .style(button::choice(self.selected_view == ThemePaneEnum::TextInput))
                     .on_press(Message::ChangeView(ThemePaneEnum::TextInput)),
-                button("Toggler")
-                    .style(if self.selected_view == ThemePaneEnum::Toggler {
-                        styles::button::selected_text
-                    } else {
-                        button::text
-                    })
+                button(text("Toggler"))
+                    .style(button::choice(self.selected_view == ThemePaneEnum::Toggler))
                     .on_press(Message::ChangeView(ThemePaneEnum::Toggler)),
             ]
             .spacing(10)
@@ -1334,7 +1272,7 @@ impl CustomThemes {
         };
 
         let content = column![
-            container(text(format!("{} Style", self.selected_view)).size(20))
+            container(text(format!("{} Style", self.selected_view)).size(ui::TITLE))
                 .center_x(Length::Fill),
             // Status tab row for widgets with Status variants
             if has_statuses {
@@ -1406,11 +1344,7 @@ impl CustomThemes {
                     };
                     r = r.push(
                         button(text(display))
-                            .style(if self.editing_status == s {
-                                styles::button::selected_text
-                            } else {
-                                button::text
-                            })
+                            .style(button::choice(self.editing_status == s))
                             .on_press(Message::SetEditingStatus(s)),
                     );
                 }
@@ -1421,7 +1355,7 @@ impl CustomThemes {
             if self.selected_view != ThemePaneEnum::Rule {
                 row![
                     column![
-                        container(text("text_color").size(16)).center_x(Length::Fill),
+                        container(text("text_color").size(ui::TITLE)).center_x(Length::Fill),
                         color_button(
                             if is_active_status {
                                 "text_color"
@@ -1449,7 +1383,7 @@ impl CustomThemes {
                     ]
                     .width(Length::FillPortion(1)),
                     column![
-                        container(text("background color").size(16)).center_x(Length::Fill),
+                        container(text("background color").size(ui::TITLE)).center_x(Length::Fill),
                         color_button(
                             if is_active_status {
                                 "background color"
@@ -1494,7 +1428,7 @@ impl CustomThemes {
             ) {
                 row![
                     column![
-                        container(text("icon_color").size(16)).center_x(Length::Fill),
+                        container(text("icon_color").size(ui::TITLE)).center_x(Length::Fill),
                         color_button(
                             if is_active_status {
                                 "icon_color"
@@ -1545,7 +1479,7 @@ impl CustomThemes {
                                 | ThemePaneEnum::Combobox
                         ) {
                             column![
-                                container(text("placeholder color").size(16))
+                                container(text("placeholder color").size(ui::TITLE))
                                     .center_x(Length::Fill),
                                 color_button(
                                     "placeholder color",
@@ -1571,7 +1505,7 @@ impl CustomThemes {
                                 | ThemePaneEnum::Combobox
                         ) {
                             column![
-                                container(text("selection color").size(16))
+                                container(text("selection color").size(ui::TITLE))
                                     .center_x(Length::Fill),
                                 color_button(
                                     "selection color",
@@ -1597,10 +1531,10 @@ impl CustomThemes {
                         ThemePaneEnum::Menu | ThemePaneEnum::Combobox
                     ) {
                         column![
-                            container(text("Menu Style").size(18)).center_x(Length::Fill),
+                            container(text("Menu Style").size(ui::TITLE)).center_x(Length::Fill),
                             row![
                                 column![
-                                    container(text("selected text color").size(16))
+                                    container(text("selected text color").size(ui::TITLE))
                                         .center_x(Length::Fill),
                                     color_button(
                                         "selected text color",
@@ -1616,7 +1550,7 @@ impl CustomThemes {
                                 ]
                                 .width(Length::FillPortion(1)),
                                 column![
-                                    container(text("selected bg color").size(16))
+                                    container(text("selected bg color").size(ui::TITLE))
                                         .center_x(Length::Fill),
                                     color_button(
                                         "selected background color",
@@ -1646,40 +1580,22 @@ impl CustomThemes {
             },
             if self.selected_view == ThemePaneEnum::Rule {
                 column![
-                    container(text("Fill Mode").size(20)).center_x(Length::Fill),
+                    container(text("Fill Mode").size(ui::TITLE)).center_x(Length::Fill),
                     row![
-                        button("Full")
-                            .style(if matches!(self.rule_fill_mode, RuleFillMode::Full) {
-                                styles::button::selected_text
-                            } else {
-                                button::text
-                            })
+                        button(text("Full"))
+                            .style(button::choice(matches!(self.rule_fill_mode, RuleFillMode::Full)))
                             .on_press(Message::UpdateRuleFillMode(RuleFillMode::Full)),
-                        button("Percent")
-                            .style(if matches!(self.rule_fill_mode, RuleFillMode::Percent(_)) {
-                                styles::button::selected_text
-                            } else {
-                                button::text
-                            })
+                        button(text("Percent"))
+                            .style(button::choice(matches!(self.rule_fill_mode, RuleFillMode::Percent(_))))
                             .on_press(Message::UpdateRuleFillMode(RuleFillMode::Percent(80.0))),
-                        button("Padded")
-                            .style(if matches!(self.rule_fill_mode, RuleFillMode::Padded(_)) {
-                                styles::button::selected_text
-                            } else {
-                                button::text
-                            })
+                        button(text("Padded"))
+                            .style(button::choice(matches!(self.rule_fill_mode, RuleFillMode::Padded(_))))
                             .on_press(Message::UpdateRuleFillMode(RuleFillMode::Padded(10))),
-                        button("Asymmetric")
-                            .style(
-                                if matches!(
+                        button(text("Asymmetric"))
+                            .style(button::choice(matches!(
                                     self.rule_fill_mode,
                                     RuleFillMode::AsymmetricPadding(_, _)
-                                ) {
-                                    styles::button::selected_text
-                                } else {
-                                    button::text
-                                }
-                            )
+                                )))
                             .on_press(Message::UpdateRuleFillMode(
                                 RuleFillMode::AsymmetricPadding(10, 20)
                             )),
@@ -1690,7 +1606,7 @@ impl CustomThemes {
                         RuleFillMode::Percent(p) => {
                             let p = *p;
                             column![
-                                text(format!("Percent: {:.0}%", p)).size(14),
+                                text(format!("Percent: {:.0}%", p)).size(ui::BODY),
                                 slider(1.0..=100.0, p, |v| Message::UpdateRuleFillMode(
                                     RuleFillMode::Percent(v)
                                 ))
@@ -1701,7 +1617,7 @@ impl CustomThemes {
                         RuleFillMode::Padded(pad) => {
                             let pad = *pad;
                             column![
-                                text(format!("Padding: {}", pad)).size(14),
+                                text(format!("Padding: {}", pad)).size(ui::BODY),
                                 slider(0.0..=100.0, pad as f32, |v| Message::UpdateRuleFillMode(
                                     RuleFillMode::Padded(v as u16)
                                 ))
@@ -1712,7 +1628,7 @@ impl CustomThemes {
                         RuleFillMode::AsymmetricPadding(a, b) => {
                             let (a, b) = (*a, *b);
                             column![
-                                text(format!("Left: {}  Right: {}", a, b)).size(14),
+                                text(format!("Left: {}  Right: {}", a, b)).size(ui::BODY),
                                 slider(
                                     0.0..=100.0,
                                     a as f32,
@@ -1740,17 +1656,17 @@ impl CustomThemes {
                 column![]
             },
             column![
-                container(text("Border").size(20)).center_x(Length::Fill),
+                container(text("Border").size(ui::TITLE)).center_x(Length::Fill),
                 row![
                     column![
-                        text("Width:").size(16),
+                        text("Width:").size(ui::TITLE),
                         slider(0.0..=30.0, self.border_width, Message::UpdateBorderWidth).step(1.0),
-                        text(format!("{:.0}", self.border_width)).size(12).center(),
+                        text(format!("{:.0}", self.border_width)).size(ui::SMALL).center(),
                     ]
                     .width(Length::FillPortion(1))
                     .align_x(Alignment::Center),
                     column![
-                        container(text("border color").size(16)).center_x(Length::Fill),
+                        container(text("border color").size(ui::TITLE)).center_x(Length::Fill),
                         color_button(
                             if is_active_status {
                                 "border color"
@@ -1778,7 +1694,7 @@ impl CustomThemes {
                     ]
                     .width(Length::FillPortion(1)),
                     if has_statuses && !is_active_status {
-                        button("Reset to auto")
+                        button(text("Reset to auto"))
                             .style(button::text)
                             .on_press(Message::ResetStatusOverride(status))
                             .boxed()
@@ -1788,10 +1704,10 @@ impl CustomThemes {
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
-                container(text("border radius").size(18)).center_x(Length::Fill),
+                container(text("border radius").size(ui::TITLE)).center_x(Length::Fill),
                 row![
                     column![
-                        text("Top left").size(16),
+                        text("Top left").size(ui::TITLE),
                         slider(
                             0.0..=30.0,
                             self.border_radius_top_left,
@@ -1799,12 +1715,12 @@ impl CustomThemes {
                         )
                         .step(1.0),
                         text(format!("{:.0}", self.border_radius_top_left))
-                            .size(12)
+                            .size(ui::SMALL)
                             .center(),
                     ]
                     .spacing(5),
                     column![
-                        text("Top right").size(16),
+                        text("Top right").size(ui::TITLE),
                         slider(
                             0.0..=30.0,
                             self.border_radius_top_right,
@@ -1812,7 +1728,7 @@ impl CustomThemes {
                         )
                         .step(1.0),
                         text(format!("{:.0}", self.border_radius_top_right))
-                            .size(12)
+                            .size(ui::SMALL)
                             .center(),
                     ]
                     .spacing(5),
@@ -1820,7 +1736,7 @@ impl CustomThemes {
                 .spacing(10),
                 row![
                     column![
-                        text("Bottom left").size(16),
+                        text("Bottom left").size(ui::TITLE),
                         slider(
                             0.0..=30.0,
                             self.border_radius_bottom_left,
@@ -1828,12 +1744,12 @@ impl CustomThemes {
                         )
                         .step(1.0),
                         text(format!("{:.0}", self.border_radius_bottom_left))
-                            .size(12)
+                            .size(ui::SMALL)
                             .center(),
                     ]
                     .spacing(5),
                     column![
-                        text("Bottom right").size(16),
+                        text("Bottom right").size(ui::TITLE),
                         slider(
                             0.0..=30.0,
                             self.border_radius_bottom_right,
@@ -1841,7 +1757,7 @@ impl CustomThemes {
                         )
                         .step(1.0),
                         text(format!("{:.0}", self.border_radius_bottom_right))
-                            .size(12)
+                            .size(ui::SMALL)
                             .center(),
                     ]
                     .spacing(5),
@@ -1857,7 +1773,7 @@ impl CustomThemes {
                     | ThemePaneEnum::Combobox
             ) {
                 column![
-                    container(text("Shadow").size(20)).center_x(Length::Fill),
+                    container(text("Shadow").size(ui::TITLE)).center_x(Length::Fill),
                     row![
                         column![
                             Space::new().width(Length::Fill).height(Length::Fixed(10.0)),
@@ -1869,7 +1785,7 @@ impl CustomThemes {
                         .height(Length::Fixed(50.0)),
                         if self.shadow_enabled {
                             column![
-                                container(text("shadow color").size(16)).center_x(Length::Fill),
+                                container(text("shadow color").size(ui::TITLE)).center_x(Length::Fill),
                                 color_button(
                                     "shadow color",
                                     self.shadow_color,
@@ -1892,7 +1808,7 @@ impl CustomThemes {
                         column![
                             row![
                                 column![
-                                    text("Offset X").size(12),
+                                    text("Offset X").size(ui::SMALL),
                                     slider(
                                         -20.0..=20.0,
                                         self.shadow_offset_x,
@@ -1900,11 +1816,11 @@ impl CustomThemes {
                                     )
                                     .step(1.0),
                                     text(format!("{:.0}", self.shadow_offset_x))
-                                        .size(12)
+                                        .size(ui::SMALL)
                                         .center(),
                                 ],
                                 column![
-                                    text("Offset Y").size(12),
+                                    text("Offset Y").size(ui::SMALL),
                                     slider(
                                         -20.0..=20.0,
                                         self.shadow_offset_y,
@@ -1912,13 +1828,13 @@ impl CustomThemes {
                                     )
                                     .step(1.0),
                                     text(format!("{:.0}", self.shadow_offset_y))
-                                        .size(12)
+                                        .size(ui::SMALL)
                                         .center(),
                                 ],
                             ]
                             .spacing(15),
                             column![
-                                text("Blur Radius").size(12),
+                                text("Blur Radius").size(ui::SMALL),
                                 slider(
                                     0.0..=50.0,
                                     self.shadow_blur_radius,
@@ -1926,7 +1842,7 @@ impl CustomThemes {
                                 )
                                 .step(1.0),
                                 text(format!("{:.0}", self.shadow_blur_radius))
-                                    .size(12)
+                                    .size(ui::SMALL)
                                     .center(),
                             ],
                         ]
@@ -1944,7 +1860,7 @@ impl CustomThemes {
                 ThemePaneEnum::Container | ThemePaneEnum::Button | ThemePaneEnum::Rule
             ) {
                 column![
-                    container(text("Snap").size(20)).center_x(Length::Fill),
+                    container(text("Snap").size(ui::TITLE)).center_x(Length::Fill),
                     checkbox(self.snap)
                         .label("Enable Snap")
                         .on_toggle(Message::UpdateSnap),
@@ -1975,7 +1891,7 @@ impl CustomThemes {
                             let preview_style = Self::preview_swatch_style(definition, &theme);
 
                             button(
-                                container(text(name).size(12).center())
+                                container(text(name).size(ui::SMALL).center())
                                     .center(Length::Fill)
                                     .width(Length::Fill)
                                     .height(Length::Fixed(30.0))
@@ -1997,6 +1913,7 @@ impl CustomThemes {
         let style_selection = column![
             // The list of saved styles
             collapsible("Saved Styles", saved_styles_list)
+                .style(ui::fold)
                 .title_alignment(Alignment::Center)
                 .collapse_icon(icon::chevron_down())
                 .expand_icon(icon::chevron_right()),
@@ -2007,10 +1924,10 @@ impl CustomThemes {
                         .on_input(Message::UpdateStyleName)
                         .padding(10),
                     row![
-                        button("Save Style")
+                        button(text("Save Style"))
                             .on_press(Message::SaveStyle)
                             .style(button::secondary),
-                        button("Reset to Default")
+                        button(text("Reset to Default"))
                             .on_press(Message::ResetToDefault)
                             .style(button::secondary),
                     ]
@@ -2026,14 +1943,14 @@ impl CustomThemes {
         let preview_content: Element<'_, Message> = match self.selected_view {
             ThemePaneEnum::Button => {
                 let definition = current_definition.clone();
-                button("Button Style Preview")
+                plain::button(plain::text("Button Style Preview"))
                     .style(move |theme, status| definition.to_button_style(theme, status))
                     .on_press(Message::Noop)
                     .boxed()
             }
             ThemePaneEnum::Checkbox => {
                 let definition = current_definition.clone();
-                checkbox(true)
+                plain::checkbox(true)
                     .label("Checkbox Style Preview")
                     .on_toggle(|_| Message::Noop)
                     .style(move |theme, status| definition.to_checkbox_style(theme, status))
@@ -2041,14 +1958,14 @@ impl CustomThemes {
             }
             ThemePaneEnum::TextInput => {
                 let definition = current_definition.clone();
-                text_input("Type to search...", &self.preview_value)
+                plain::text_input("Type to search...", &self.preview_value)
                     .on_input(Message::ComboboxSelected)
                     .style(move |theme, status| definition.to_text_input_style(theme, status))
                     .boxed()
             }
             ThemePaneEnum::TextEditor => {
                 let definition = current_definition.clone();
-                text_editor(&self.text_editor_preview_content)
+                plain::text_editor(&self.text_editor_preview_content)
                     .placeholder("Text editor style preview")
                     .height(180.0)
                     .width(260.0)
@@ -2067,12 +1984,12 @@ impl CustomThemes {
                 };
                 let selected_text_color = menu_style.selected_text_color;
                 let selected_background = menu_style.selected_background;
-                container(
-                    column![
-                        container(text("Menu Item 1"))
+                plain::container(
+                    plain::column![
+                        plain::container(plain::text("Menu Item 1"))
                             .padding(8)
                             .width(Length::Fill),
-                        container(text("Selected Item").color(selected_text_color))
+                        plain::container(plain::text("Selected Item").color(selected_text_color))
                             .padding(8)
                             .width(Length::Fill)
                             .style(move |_| container::Style {
@@ -2080,7 +1997,7 @@ impl CustomThemes {
                                 background: Some(selected_background),
                                 ..Default::default()
                             }),
-                        container(text("Menu Item 3"))
+                        plain::container(plain::text("Menu Item 3"))
                             .padding(8)
                             .width(Length::Fill),
                     ]
@@ -2102,7 +2019,7 @@ impl CustomThemes {
                     .iter()
                     .find(|option| **option == self.preview_value)
                     .cloned();
-                pick_list(
+                plain::pick_list(
                     selected,
                     options,
                     ToString::to_string,
@@ -2114,46 +2031,46 @@ impl CustomThemes {
             }
             ThemePaneEnum::Slider => {
                 let definition = current_definition.clone();
-                slider(0.0..=100.0, 42.0, |_| Message::Noop)
+                plain::slider(0.0..=100.0, 42.0, |_| Message::Noop)
                     .style(move |theme, status| definition.to_slider_style(theme, status))
                     .boxed()
             }
             ThemePaneEnum::Progressbar => {
                 let definition = current_definition.clone();
-                progress_bar(0.0..=100.0, 62.0)
+                plain::progress_bar(0.0..=100.0, 62.0)
                     .style(move |theme| definition.to_progress_bar_style(theme))
                     .boxed()
             }
             ThemePaneEnum::Radio => {
                 let definition = current_definition.clone();
-                radio("Radio Style Preview", 1, Some(1), |_| Message::Noop)
+                plain::radio("Radio Style Preview", 1, Some(1), |_| Message::Noop)
                     .style(move |theme, status| definition.to_radio_style(theme, status))
                     .boxed()
             }
             ThemePaneEnum::Rule => {
                 let rule_style = current_definition.to_rule_style(theme);
-                column![
-                    text("Rule Preview").size(16),
-                    rule::horizontal(2).style(move |_| rule_style),
+                plain::column![
+                    plain::text("Rule Preview").size(16),
+                    plain::rule::horizontal(2).style(move |_| rule_style),
                 ]
                 .spacing(10)
                 .boxed()
             }
             ThemePaneEnum::Container => {
                 let preview_style = current_definition.to_container_style(theme);
-                container(
-                    column![
-                        text("Preview").size(16),
-                        text("This is how your custom style looks!")
+                plain::container(
+                    plain::column![
+                        plain::text("Preview").size(16),
+                        plain::text("This is how your custom style looks!")
                             .size(14)
                             .center(),
-                        text("Lorem ipsum dolor sit amet, consectetur adipiscing elit.")
+                        plain::text("Lorem ipsum dolor sit amet, consectetur adipiscing elit.")
                             .size(12)
                             .center(),
-                        row![
-                            text("Sample text").size(10),
+                        plain::row![
+                            plain::text("Sample text").size(12),
                             Space::new().width(Length::Fill).height(Length::Fixed(1.0)),
-                            text("More text").size(10),
+                            plain::text("More text").size(12),
                         ]
                     ]
                     .spacing(5)
@@ -2165,7 +2082,7 @@ impl CustomThemes {
             }
             ThemePaneEnum::Toggler => {
                 let definition = current_definition.clone();
-                toggler(true)
+                plain::toggler(true)
                     .on_toggle(|_| Message::Noop)
                     .label("Toggler Style Preview")
                     .style(move |theme, status| definition.to_toggler_style(theme, status))
@@ -2174,7 +2091,7 @@ impl CustomThemes {
             ThemePaneEnum::Combobox => {
                 let input_definition = current_definition.clone();
                 let menu_definition = current_definition.clone();
-                combo_box(
+                plain::combo_box(
                     &self.combobox_state,
                     "Type to search...",
                     if self.preview_value.is_empty() {
@@ -2192,7 +2109,7 @@ impl CustomThemes {
             }
             _ => {
                 let preview_style = Self::preview_swatch_style(&current_definition, theme);
-                container(text("Preview"))
+                plain::container(plain::text("Preview"))
                     .center_x(Length::Fixed(220.0))
                     .padding(15)
                     .style(move |_| preview_style)
@@ -2224,13 +2141,13 @@ impl CustomThemes {
                         let element: Element<'_, Message> = text_editor(&self.style_code_content)
                             .highlight_with::<TreeSitterIcedHighlighter>(
                                 settings,
-                                TreeSitterIcedHighlighter::to_format,
+                                ui::code,
                             )
                             .on_action(Message::Edit)
                             .height(Length::Fill)
-                            .style(code_gen_text_editor_style)
+                            .style(text_editor::code)
                             .font(EDITOR_FONT)
-                            .size(14.0)
+                            .size(ui::BODY)
                             .boxed();
                         (element, code_string)
                     }
@@ -2242,14 +2159,14 @@ impl CustomThemes {
                 };
 
             column![
-                container(text("Style Code").size(18)).center_x(Length::Fill),
+                container(text("Style Code").size(ui::TITLE)).center_x(Length::Fill),
                 internal_overlay(
                     code_element,
-                    tooltip(
+                    hint(
                         button(icon::copy())
                             .style(button::text)
                             .on_press(Message::CopyCode(code_string)),
-                        text("Copy current file").size(12),
+                        "Copy current file",
                     )
                     .position(tooltip::Position::Left),
                 )
@@ -2262,7 +2179,7 @@ impl CustomThemes {
             crate::controls::scroll_y(column![style_selection, content].spacing(10))
                 .width(Length::Fixed(420.0)),
             column![
-                container(text("Live Preview").size(18)).center_x(Length::Fill),
+                container(text("Live Preview").size(ui::TITLE)).center_x(Length::Fill),
                 in_project_theme(
                     theme,
                     container(preview_content).center_x(Length::Fill).padding(20).boxed(),
@@ -2831,7 +2748,7 @@ impl CustomThemes {
             column![
                 container(
                     text("Palette")
-                        .size(24)
+                        .size(ui::HEADING)
                         .color(palette.background.strong.text)
                 )
                 .center(Length::Fill),
@@ -2921,13 +2838,13 @@ impl CustomThemes {
                 base_palette,
                 container(
                     text("Extended Palette")
-                        .size(24)
+                        .size(ui::HEADING)
                         .color(palette.background.strong.text)
                 )
                 .center(Length::Fill),
                 container(
                     text("Background")
-                        .size(16)
+                        .size(ui::TITLE)
                         .color(palette.background.base.text)
                 )
                 .center(Length::Fill),
@@ -3040,7 +2957,7 @@ impl CustomThemes {
                     .spacing(10),
                 ]
                 .spacing(10),
-                container(text("Primary").size(16).color(palette.background.base.text))
+                container(text("Primary").size(ui::TITLE).color(palette.background.base.text))
                     .center(Length::Fill),
                 row![
                     container(text("Base").center(),)
@@ -3077,7 +2994,7 @@ impl CustomThemes {
                 .spacing(10),
                 container(
                     text("Secondary")
-                        .size(16)
+                        .size(ui::TITLE)
                         .color(palette.background.base.text)
                 )
                 .center(Length::Fill),
@@ -3114,7 +3031,7 @@ impl CustomThemes {
                         .height(Length::Fixed(50.0)),
                 ]
                 .spacing(10),
-                container(text("Success").size(16).color(palette.background.base.text))
+                container(text("Success").size(ui::TITLE).color(palette.background.base.text))
                     .center(Length::Fill),
                 row![
                     container(text("Base").center(),)
@@ -3149,7 +3066,7 @@ impl CustomThemes {
                         .height(Length::Fixed(50.0)),
                 ]
                 .spacing(10),
-                container(text("Warning").size(16).color(palette.background.base.text))
+                container(text("Warning").size(ui::TITLE).color(palette.background.base.text))
                     .center(Length::Fill),
                 row![
                     container(text("Base").center(),)
@@ -3184,7 +3101,7 @@ impl CustomThemes {
                         .height(Length::Fixed(50.0)),
                 ]
                 .spacing(10),
-                container(text("Danger").size(16).color(palette.background.base.text))
+                container(text("Danger").size(ui::TITLE).color(palette.background.base.text))
                     .center(Length::Fill),
                 row![
                     container(text("Base").center(),)

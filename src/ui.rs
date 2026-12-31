@@ -8,9 +8,21 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use iced::Theme;
+use iced::advanced::text::highlighter;
 use serde::{Deserialize, Serialize};
 
 use crate::design_system::moonveil::host_theme;
+
+pub mod widget;
+
+/// Captions, labels and hints.
+pub const SMALL: f32 = 12.0;
+/// What is read and typed.
+pub const BODY: f32 = 14.0;
+/// The name of a group or of what is selected.
+pub const TITLE: f32 = 16.0;
+/// The name of a page.
+pub const HEADING: f32 = 22.0;
 
 /// Which of Moonveil's themes the builder is in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +52,54 @@ impl Look {
 
     pub fn theme(self) -> &'static Theme {
         &LOOKS[self as usize].host
+    }
+}
+
+/// The Moonveil theme that goes with the iced one a widget is drawn in. What
+/// is not one of the builder's own is drawn as in the dark.
+pub fn moon(theme: &Theme) -> &'static moonveil::Theme {
+    let surface = |theme: &Theme| theme.palette().background.base.color;
+    let dressed = LOOKS.iter().find(|look| surface(&look.host) == surface(theme));
+    &dressed.unwrap_or(&LOOKS[0]).moon
+}
+
+/// The color of a piece of code.
+pub fn code(kind: tree_sitter_highlighter::TokenKind, theme: &Theme) -> highlighter::Style {
+    use tree_sitter_highlighter::TokenKind::*;
+
+    let colors = moon(theme).colors();
+    let syntax = colors.syntax;
+    let color = match kind {
+        Comment => syntax.comment,
+        String => syntax.string,
+        Number => syntax.constant,
+        Keyword | SelfKeyword | Lifetime => syntax.keyword,
+        Type => syntax.type_name,
+        Function | Macro => syntax.function,
+        Error => colors.danger.foreground,
+        Namespace | ModulePath | Operator | Arrow | Reference | Punctuation => colors.content.secondary,
+        Rainbow1 | Rainbow2 | Rainbow3 | Rainbow4 | Rainbow5 | Rainbow6 => colors.content.secondary,
+        Constructor | Variable | Parameter | Field | Default => colors.content.primary,
+    };
+    highlighter::Style { color: Some(color.into()), style: None }
+}
+
+/// The header and content of something that folds.
+pub fn fold(theme: &Theme, status: widgets::collapsible::Status) -> widgets::collapsible::Style {
+    let moon = moon(theme);
+    let colors = moon.colors();
+    let header = match status {
+        widgets::collapsible::Status::Active => colors.surfaces.raised,
+        _ => colors.surfaces.overlay,
+    };
+    widgets::collapsible::Style {
+        title_text_color: Some(colors.content.primary.into()),
+        header_background: Some(iced::Color::from(header).into()),
+        content_text_color: Some(colors.content.primary.into()),
+        content_background: None,
+        border: iced::border::rounded(moon.appearance().radius.md),
+        shadow: Default::default(),
+        header_shadow: Default::default(),
     }
 }
 
@@ -96,6 +156,13 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_look_finds_its_moonveil() {
+        for (look, dressed) in Look::ALL.into_iter().zip(LOOKS.iter()) {
+            assert!(std::ptr::eq(moon(look.theme()), &dressed.moon), "{look}");
+        }
+    }
 
     #[test]
     fn settings_are_remembered() {

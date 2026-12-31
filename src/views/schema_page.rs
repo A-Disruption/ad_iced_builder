@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use iced::Widget as _;
-use iced::widget::{
+use crate::ui;
+use crate::ui::widget::{hint, 
     button, checkbox, column, container, pick_list, responsive, row, rule, space, stack, text, text_input,
     tooltip,
 };
@@ -349,19 +350,19 @@ pub fn view<'a>(
             text_input("Find a table, field or type", &state.search)
                 .on_input(Message::Search)
                 .on_submit(Message::Go)
-                .size(13)
+                .size(ui::BODY)
                 .width(260),
-            button(text("New struct").size(13))
+            button(text("New struct").size(ui::BODY))
                 .style(button::secondary)
                 .on_press(Message::Edit(Edit::AddStruct)),
-            button(text("New enum").size(13))
+            button(text("New enum").size(ui::BODY))
                 .style(button::secondary)
                 .on_press(Message::Edit(Edit::AddEnum)),
             space::horizontal(),
-            button(text("Show all").size(13))
+            button(text("Show all").size(ui::BODY))
                 .style(button::text)
                 .on_press(Message::ShowAll),
-            button(text("Arrange").size(13))
+            button(text("Arrange").size(ui::BODY))
                 .style(button::text)
                 .on_press(Message::Arrange),
         ]
@@ -493,13 +494,13 @@ fn table<'a>(state: &'a State, table: &'a Table) -> Element<'a, Message> {
     });
 
     let header = row![
-        glyph.size(14),
-        text(&table.name).size(14).font(iced::Font {
+        glyph.size(ui::BODY),
+        text(&table.name).size(ui::BODY).font(iced::Font {
             weight: iced::font::Weight::Semibold,
             ..iced::Font::DEFAULT
         }),
         space::horizontal(),
-        text(kind).size(11).style(text::secondary),
+        text(kind).size(ui::SMALL).style(text::secondary),
     ]
     .extend(pin)
     .spacing(8)
@@ -544,7 +545,7 @@ fn table<'a>(state: &'a State, table: &'a Table) -> Element<'a, Message> {
     }
     if table.rows.is_empty() {
         rows.push(
-            container(text("Nothing yet").size(12).style(text::secondary))
+            container(text("Nothing yet").size(ui::SMALL).style(text::secondary))
                 .padding([0, 10])
                 .center_y(ROW)
                 .boxed(),
@@ -564,7 +565,7 @@ fn field<'a>(table: TableId, row: &'a Row, found: bool, problem: bool) -> Elemen
         _ => 10.0,
     };
 
-    let name = text(&row.name).size(13).wrapping(text::Wrapping::None);
+    let name = text(&row.name).size(ui::BODY).wrapping(text::Wrapping::None);
     let name = if made { name.style(text::secondary) } else { name };
     // A widget's types are Rust, where the path is the least of it.
     let label = match made {
@@ -572,7 +573,7 @@ fn field<'a>(table: TableId, row: &'a Row, found: bool, problem: bool) -> Elemen
         false => row.type_label.clone(),
     };
     let ty = text(label)
-        .size(12)
+        .size(ui::SMALL)
         .font(iced::Font::MONOSPACE)
         .wrapping(text::Wrapping::None)
         .style(text::secondary);
@@ -648,7 +649,7 @@ pub fn table_editor<'a>(
     };
     content = content.push(
         button(
-            iced::widget::row![icon::plus().size(12), text(add).size(12)]
+            iced::widget::row![icon::plus().size(ui::SMALL), text(add).size(ui::SMALL)]
                 .spacing(6)
                 .align_y(Alignment::Center),
         )
@@ -663,9 +664,9 @@ pub fn table_editor<'a>(
                 return None;
             };
             let line = iced::widget::row![
-                text(&row.name).size(12).width(Fill),
+                text(&row.name).size(ui::SMALL).width(Fill),
                 text(short(&row.type_label))
-                    .size(11)
+                    .size(ui::SMALL)
                     .font(iced::Font::MONOSPACE)
                     .style(text::secondary),
             ]
@@ -680,7 +681,7 @@ pub fn table_editor<'a>(
         });
         content = content
             .push(rule::horizontal(1).boxed())
-            .push(text("From widgets").size(12).style(text::secondary).boxed())
+            .push(text("From widgets").size(ui::SMALL).style(text::secondary).boxed())
             .push(column(rows).boxed());
     }
 
@@ -697,7 +698,7 @@ fn row_editor<'a>(
     let place = (table_id, Some(id));
 
     let small = |glyph: text::Text<'a>, edit: Edit| {
-        button(glyph.size(12).style(text::secondary))
+        button(glyph.size(ui::SMALL).style(text::secondary))
             .padding(3)
             .style(button::text)
             .on_press(Message::Edit(edit))
@@ -706,7 +707,7 @@ fn row_editor<'a>(
     let mut name = iced::widget::row![
         text_input("name", state.typed(place).unwrap_or(&row.name))
             .on_input(move |name| Message::Edit(Edit::RenameRow(table_id, id, name)))
-            .size(12)
+            .size(ui::SMALL)
             .padding(4)
             .width(Fill),
     ]
@@ -715,11 +716,9 @@ fn row_editor<'a>(
 
     if let (TableId::Enum(of), RowId::Variant(variant)) = (table_id, id) {
         name = name.push(
-            tooltip(
+            hint(
                 small(icon::plus(), Edit::AddVariantField(of, variant)),
-                container(text("Give it a field").size(12))
-                    .padding(6)
-                    .style(container::rounded_box),
+                "Give it a field",
             )
             .position(tooltip::Position::Bottom)
             .boxed(),
@@ -745,14 +744,14 @@ fn row_editor<'a>(
                     let field_type = current.with_base(&choice.field_type);
                     Message::Edit(Edit::SetType(table_id, id, field_type))
                 })
-                .text_size(12)
+                .text_size(ui::SMALL)
                 .padding(4)
                 .width(Fill),
             pick_list(Some(many), Many::ALL, ToString::to_string)
                 .on_select(move |many: Many| {
                     Message::Edit(Edit::SetType(table_id, id, many.of_base(base.clone())))
                 })
-                .text_size(12)
+                .text_size(ui::SMALL)
                 .padding(4)
                 .width(112),
         ]
@@ -762,7 +761,7 @@ fn row_editor<'a>(
             line = line.push(
                 text_input(&initial.of_type, &initial.own)
                     .on_input(move |value| Message::Edit(Edit::SetInitial(table_id, id, value)))
-                    .size(12)
+                    .size(ui::SMALL)
                     .padding(4)
                     .width(110)
                     .boxed(),
@@ -776,13 +775,13 @@ fn row_editor<'a>(
             checkbox(kept)
                 .label("Keep in the database")
                 .on_toggle(move |kept| Message::Edit(Edit::KeepList(table_id, id, kept)))
-                .size(14)
-                .text_size(12)
+                .size(ui::BODY)
+                .text_size(ui::SMALL)
                 .boxed(),
         );
     }
     if let Some(problem) = state.problem(place).or(row.problem.as_deref()) {
-        content = content.push(text(problem).size(12).style(text::danger).boxed());
+        content = content.push(text(problem).size(ui::SMALL).style(text::danger).boxed());
     }
 
     let inset = match id {
@@ -800,17 +799,17 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
     let place = (id, None);
 
     let title: Element<'a, Message> = match id {
-        TableId::State(_) => text(&table.name).size(15).width(Fill).boxed(),
+        TableId::State(_) => text(&table.name).size(ui::TITLE).width(Fill).boxed(),
         _ => text_input("Name", state.typed(place).unwrap_or(&table.name))
             .on_input(move |name| Message::Edit(Edit::RenameTable(id, name)))
-            .size(14)
+            .size(ui::BODY)
             .padding(5)
             .boxed(),
     };
     let mut head = iced::widget::row![title].spacing(6).align_y(Alignment::Center);
     if id.type_id().is_some() {
         head = head.push(
-            button(icon::trash_2().size(14))
+            button(icon::trash_2().size(ui::BODY))
                 .padding(5)
                 .style(button::text)
                 .on_press(Message::Edit(Edit::RemoveTable(id)))
@@ -820,7 +819,7 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
 
     let mut content = column![head].spacing(10);
     if let Some(problem) = state.problem(place) {
-        content = content.push(text(problem).size(12).style(text::danger).boxed());
+        content = content.push(text(problem).size(ui::SMALL).style(text::danger).boxed());
     }
     if let TableId::Struct(struct_id) = id {
         let kept = types.get_struct(struct_id).is_some_and(|def| def.table.is_some());
@@ -828,8 +827,8 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
             checkbox(kept)
                 .label("Keep in the database")
                 .on_toggle(move |kept| Message::Edit(Edit::Keep(struct_id, kept)))
-                .size(14)
-                .text_size(12)
+                .size(ui::BODY)
+                .text_size(ui::SMALL)
                 .boxed(),
         );
         if kept {
@@ -847,7 +846,7 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
                          view's state"
                     .to_string(),
             };
-            content = content.push(text(words).size(12).style(text::secondary).boxed());
+            content = content.push(text(words).size(ui::SMALL).style(text::secondary).boxed());
             if types.linked().contains(&struct_id)
                 && let Some(def) = types.get_struct(struct_id)
             {
@@ -863,10 +862,10 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
                         let id = field.map(|field| field.id).unwrap_or_default();
                         Message::Edit(Edit::ShownAs(struct_id, id))
                     })
-                    .text_size(12)
+                    .text_size(ui::SMALL)
                     .width(Fill);
                 content = content.push(
-                    row![text("A link to it shows").size(12), choose]
+                    row![text("A link to it shows").size(ui::SMALL), choose]
                         .spacing(8)
                         .align_y(Alignment::Center)
                         .boxed(),
@@ -874,19 +873,19 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
             }
         }
         let shapes = Shape::ALL.map(|shape| {
-            button(text(shape.label()).size(12))
+            button(text(shape.label()).size(ui::SMALL))
                 .padding([4, 10])
                 .style(button::secondary)
                 .on_press(Message::MakePage(struct_id, shape))
                 .boxed()
         });
-        let all = button(text("All").size(12))
+        let all = button(text("All").size(ui::SMALL))
             .padding([4, 10])
             .style(button::secondary)
             .on_press(Message::MakePages(struct_id))
             .boxed();
         content = content.push(
-            row![text("Make a page").size(12).width(Fill), row(shapes).push(all).spacing(4)]
+            row![text("Make a page").size(ui::SMALL).width(Fill), row(shapes).push(all).spacing(4)]
                 .align_y(Alignment::Center)
                 .boxed(),
         );
@@ -906,7 +905,7 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
         container(content)
             .padding(12)
             .width(360)
-            .style(container::bordered_box),
+            .style(container::floating),
     )
     .boxed()
 }
@@ -914,7 +913,7 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
 /// Says which fields a page lacks and offers to add them.
 pub fn missing_note<'a>(missing: &'a Missing, name_page: bool) -> Element<'a, Message> {
     let choice = |label, add| {
-        button(text(label).size(12))
+        button(text(label).size(ui::SMALL))
             .padding([3, 8])
             .style(if add { button::primary } else { button::text })
             .on_press(Message::SettleMissing(missing.view, add))
@@ -926,14 +925,14 @@ pub fn missing_note<'a>(missing: &'a Missing, name_page: bool) -> Element<'a, Me
 
     container(
         column![
-            text(about).size(12),
+            text(about).size(ui::SMALL),
             row![choice("Add", true), choice("Ignore", false)].spacing(4),
         ]
         .spacing(6),
     )
     .padding(8)
     .width(Fill)
-    .style(container::bordered_box)
+    .style(container::floating)
     .boxed()
 }
 

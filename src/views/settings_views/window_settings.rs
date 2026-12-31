@@ -6,7 +6,8 @@ use crate::controls::{FIELD_WIDTH, field, field_grid, float_input, nothing, togg
 use crate::data_structures::types::types::NativeFrameSettings;
 use crate::icon;
 use crate::ui::Look;
-use iced::widget::{
+use crate::ui;
+use crate::ui::widget::{
     button, checkbox, column, container, pick_list, row, space, text, text_input,
 };
 use iced::{
@@ -470,7 +471,7 @@ pub fn view<'a>(
 
             let content = column![
                 // Header
-                text(format!("{} Settings", window.config.title)).size(24),
+                text(format!("{} Settings", window.config.title)).size(ui::HEADING),
                 // Basic Settings Section
                 section_header("Basic Settings"),
                 labeled_input("Window Title", &window.config.title, move |title| {
@@ -485,13 +486,13 @@ pub fn view<'a>(
                 // Size Settings Section
                 section_header("Size Settings"),
                 row![
-                    button("4k")
+                    button(text("4k"))
                         .on_press(Message::Preset4K(*id))
                         .style(button::secondary),
-                    button("1440p")
+                    button(text("1440p"))
                         .on_press(Message::Preset1440p(*id))
                         .style(button::secondary),
-                    button("1080p")
+                    button(text("1080p"))
                         .on_press(Message::Preset1080p(*id))
                         .style(button::secondary),
                 ]
@@ -515,7 +516,7 @@ pub fn view<'a>(
                         &window.config.draft_min_height,
                         move |height| Message::MinHeight(*id, height)
                     ),
-                    button("Clear")
+                    button(text("Clear"))
                         .on_press(Message::ClearMinSize(*id))
                         .padding(5),
                 ]
@@ -531,7 +532,7 @@ pub fn view<'a>(
                         &window.config.draft_max_height,
                         move |height| Message::MaxHeight(*id, height)
                     ),
-                    button("Clear")
+                    button(text("Clear"))
                         .on_press(Message::ClearMaxSize(*id))
                         .padding(5),
                 ]
@@ -589,6 +590,8 @@ pub fn view<'a>(
                 window.title(),
                 crate::controls::scroll_y(content).height(Length::Fill),
             )
+                .style(ui::fold)
+                .text_size(ui::BODY)
                 .expand_icon(icon::chevron_right())
                 .collapse_icon(icon::chevron_down())
                 .boxed()
@@ -598,7 +601,7 @@ pub fn view<'a>(
 
     column![
         row![
-            text("The builder's look").size(14),
+            text("The builder's look").size(ui::BODY),
             space::horizontal(),
             pick_list(Some(look), Look::ALL, ToString::to_string)
                 .on_select(Message::UpdateLook)
@@ -607,7 +610,7 @@ pub fn view<'a>(
         .align_y(Alignment::Center)
         .padding(5),
         row![
-            text("The project's theme").size(14),
+            text("The project's theme").size(ui::BODY),
             space::horizontal(),
             pick_list(
                 Some(theme.clone()),
@@ -811,7 +814,7 @@ impl std::fmt::Display for TitleBarChoice<'_> {
 fn section_header<'a>(title: &'a str) -> Element<'a, Message> {
     column![
         space::vertical().height(10),
-        text(title).size(18),
+        text(title).size(ui::TITLE),
         container(space::vertical().height(1))
             .width(Length::Fill)
             .style(|theme: &iced::Theme| {
@@ -833,7 +836,7 @@ fn labeled_text_input<'a>(
     on_input: impl Fn(String) -> Message + 'a,
 ) -> Element<'a, Message> {
     column![
-        text(label).size(12),
+        text(label).size(ui::SMALL),
         text_input("", value).on_input(on_input).padding(5),
     ]
     .spacing(3)
@@ -848,7 +851,7 @@ fn labeled_input<'a>(
     on_input: impl Fn(String) -> Message + 'a,
 ) -> Element<'a, Message> {
     column![
-        text(label).size(14),
+        text(label).size(ui::BODY),
         text_input("", value)
             .on_input(on_input)
             .padding(8)
@@ -898,7 +901,7 @@ fn labeled_picklist<'a>(
         .unwrap_or(ViewOption::None);
 
     column![
-        text(label).size(14),
+        text(label).size(ui::BODY),
         pick_list(
             Some(current_selection),
             options,
@@ -929,25 +932,17 @@ fn position_controls<'a>(
 
     column![
         row![
-            button("Default")
+            button(text("Default"))
                 .on_press(Message::PositionDefault(*id))
                 .padding(8)
-                .style(if matches!(position, Position::Default) {
-                    button::primary
-                } else {
-                    button::secondary
-                }),
-            button("Centered")
+                .style(button::choice(matches!(position, Position::Default))),
+            button(text("Centered"))
                 .on_press(Message::PositionCentered(*id))
                 .padding(8)
-                .style(if matches!(position, Position::Centered) {
-                    button::primary
-                } else {
-                    button::secondary
-                }),
+                .style(button::choice(matches!(position, Position::Centered))),
         ]
         .spacing(10),
-        text("Or set specific position:").size(12),
+        text("Or set specific position:").size(ui::SMALL),
         row![
             labeled_text_input("X Position", &x, move |pos_x| Message::PositionX(
                 *id, pos_x
@@ -959,7 +954,7 @@ fn position_controls<'a>(
         .spacing(10),
         if is_specific {
             text("Note: Specific position is relative to the screen")
-                .size(11)
+                .size(ui::SMALL)
                 .style(text::secondary)
         } else {
             text("")

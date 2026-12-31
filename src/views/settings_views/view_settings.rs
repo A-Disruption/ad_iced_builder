@@ -5,7 +5,8 @@ use crate::icon;
 use crate::schema::TableId;
 use crate::views::add_views::Message;
 use crate::views::schema_page;
-use iced::widget::{button, checkbox, column, container, rule, text, text_input};
+use crate::ui;
+use crate::ui::widget::{button, checkbox, column, container, rule, text, text_input};
 use iced::{Element, Length, padding};
 use widgets::anchor::{Align, Side};
 use widgets::popover::popover;
@@ -27,7 +28,7 @@ pub fn view<'a>(
     .spacing(3);
 
     let state_col = column![
-        text("State").size(13),
+        text("State").size(ui::BODY),
         schema_page::table_editor(schema, type_system, TableId::State(vid)).map(Message::Schema),
     ]
     .spacing(8);

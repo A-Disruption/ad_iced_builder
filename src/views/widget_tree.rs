@@ -1,6 +1,7 @@
 use iced::Widget as _;
 use iced::clipboard;
-use iced::widget::{button, column, container, mouse_area, row, space, text, text_editor};
+use crate::ui;
+use crate::ui::widget::{button, column, container, mouse_area, row, space, text, text_editor};
 use iced::{Alignment, Element, Length, Task, Theme, padding};
 use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
@@ -14,7 +15,6 @@ use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
 use crate::enum_builder::TypeSystem;
 use crate::icon;
-use crate::styles;
 use crate::views::theme_and_stylefn_builder::CustomThemes;
 use crate::views::add_widgets::get_available_types;
 use crate::views::widget_picker::{self, PickerState};
@@ -314,7 +314,7 @@ fn row_content<'a>(
     // unnamed one is already called `Button`, and repeating that is noise.
     let type_label: Option<Element<'a, Message>> = is_named.then(|| {
         text(widget.widget_type.label())
-            .size(11)
+            .size(ui::SMALL)
             .style(text::secondary)
             .boxed()
     });
@@ -343,17 +343,17 @@ fn row_content<'a>(
             .map(|element| element.map(Message::Picker));
 
         let swap = can_swap.then(|| {
-            button(icon::arrow_right_left().size(13))
+            button(icon::arrow_right_left().size(ui::BODY))
                 .padding(3)
                 .on_press(Message::SwapKind(widget.id))
                 .style(button::text)
         });
 
         let delete = can_delete.then(|| {
-            button(icon::trash_2().size(13))
+            button(icon::trash_2().size(ui::BODY))
                 .padding(3)
                 .on_press(Message::DeleteWidget(widget.id))
-                .style(styles::button::cancel)
+                .style(button::danger_text)
         });
 
         row![add, swap, delete]
@@ -370,9 +370,9 @@ fn row_content<'a>(
         container(
             row![
                 icon::widget_type(widget.widget_type)
-                    .size(14)
+                    .size(ui::BODY)
                     .style(text::secondary),
-                text(display_name).size(13),
+                text(display_name).size(ui::BODY),
                 type_label,
                 space::horizontal(),
                 actions,

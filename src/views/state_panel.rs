@@ -6,7 +6,8 @@ use crate::logic::run::Problem;
 use crate::logic::script::Origin;
 use crate::views::preview::Message;
 use iced::Widget as _;
-use iced::widget::{button, column, container, row, rule, scrollable, space, text};
+use crate::ui;
+use crate::ui::widget::{button, column, container, row, rule, scrollable, space, text};
 use iced::{Alignment, Element, Font, Length};
 
 const HEIGHT: f32 = 190.0;
@@ -35,8 +36,8 @@ pub fn view(run: &Run) -> Element<'_, Message> {
     let bar = row![
         button(
             row![
-                if run.panel_open { icon::chevron_down() } else { icon::chevron_up() }.size(12),
-                text("State").size(12),
+                if run.panel_open { icon::chevron_down() } else { icon::chevron_up() }.size(ui::SMALL),
+                text("State").size(ui::SMALL),
             ]
             .spacing(6)
             .align_y(Alignment::Center)
@@ -44,12 +45,12 @@ pub fn view(run: &Run) -> Element<'_, Message> {
         .style(button::text)
         .padding([4, 8])
         .on_press(Message::PanelToggled),
-        text(note).size(12).style(match problems.is_empty() {
+        text(note).size(ui::SMALL).style(match problems.is_empty() {
             true => text::secondary,
             false => text::danger,
         }),
         space::horizontal(),
-        button(text("Restart").size(12))
+        button(text("Restart").size(ui::SMALL))
             .style(button::subtle)
             .padding([4, 8])
             .on_press(Message::Restart),
@@ -68,14 +69,14 @@ pub fn view(run: &Run) -> Element<'_, Message> {
             Some(place) => format!("{place}: {}", problem.text),
             None => problem.text.clone(),
         };
-        content = content.push(text(words).size(12).style(text::danger).boxed());
+        content = content.push(text(words).size(ui::SMALL).style(text::danger).boxed());
     }
 
     let views = run.state();
     if views.is_empty() {
         content = content.push(
             text("Nothing to keep yet. Add an input, or a field to a page's state.")
-                .size(12)
+                .size(ui::SMALL)
                 .style(text::secondary)
                 .boxed(),
         );
@@ -83,19 +84,19 @@ pub fn view(run: &Run) -> Element<'_, Message> {
     let several = views.len() > 1;
     for (view, fields) in views {
         if several {
-            content = content.push(text(view.to_string()).size(12).style(text::secondary).boxed());
+            content = content.push(text(view.to_string()).size(ui::SMALL).style(text::secondary).boxed());
         }
         for field in fields {
             content = content.push(
                 row![
-                    text(field.name).size(12).font(Font::MONOSPACE).width(Length::FillPortion(3)),
+                    text(field.name).size(ui::SMALL).font(Font::MONOSPACE).width(Length::FillPortion(3)),
                     text(field.ty)
-                        .size(12)
+                        .size(ui::SMALL)
                         .font(Font::MONOSPACE)
                         .style(text::secondary)
                         .width(Length::FillPortion(2)),
                     text(field.value)
-                        .size(12)
+                        .size(ui::SMALL)
                         .font(Font::MONOSPACE)
                         .width(Length::FillPortion(5)),
                 ]
