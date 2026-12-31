@@ -19,8 +19,14 @@ pub fn text() -> String {
         .replace("{widgets}", &describe::widgets())
 }
 
+/// Set for an AI that the builder started: this program is found by its name.
+pub const BY_NAME: &str = "AD_ICED_BUILDER_BY_NAME";
+
 /// This program, the way it is started in a terminal.
 fn program() -> String {
+    if let Some(name) = std::env::var_os(BY_NAME) {
+        return name.to_string_lossy().into_owned();
+    }
     let path = std::env::current_exe().map(|path| path.to_string_lossy().replace('\\', "/"));
     match path {
         Ok(path) if path.contains(' ') => format!("\"{path}\""),
@@ -40,7 +46,8 @@ pub fn write_beside(project: &Path) -> Result<String, String> {
          The `.adui` files here are desktop applications, made with ad_iced_builder. \
          Each is one text file that you can change; do not write Rust for them.\n\n\
          Before you change or make one, read all of what this prints:\n\n    {program} guide\n\n\
-         After every change:\n\n    {program} check <project>.adui\n\n\
+         The person may be watching in the builder: work in the project they have open, in small steps that each work.\n\n\
+         After every step:\n\n    {program} check <project>.adui\n\n\
          The program also uses (`press`) and draws (`picture`) an application, so you can try what you made.\n"
     );
     let files = [("AGENTS.md", agents.as_str()), ("CLAUDE.md", "@AGENTS.md\n")];
@@ -85,6 +92,7 @@ mod tests {
         for left in ["{books}", "{hours}", "{press}", "{program}", "{example}", "{types}", "{design}", "{steps}", "{widgets}"] {
             assert!(!text.contains(left), "{left}");
         }
+        assert!(text.contains("Build in small steps"));
         assert!(text.contains("pick_list: one of several") && text.contains("- for each: tickets"));
         // The example in it is one that works.
         let example = text.split("```yaml\n").nth(1).unwrap().split("```").next().unwrap();

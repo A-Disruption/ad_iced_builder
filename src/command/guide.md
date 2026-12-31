@@ -7,11 +7,18 @@ A project is one text file, `name.adui`, in YAML. It becomes a desktop applicati
 
 ## How to work
 
-1. Write or change the file. Write it in one go where you can: a file that is half done shows up as mistakes in the builder.
-2. `PROGRAM check shop.adui` says what is wrong, with line numbers. Do this after every change. `hint` lines do not stop anything, but are usually right.
-3. `PROGRAM press shop.adui title="No light" add` uses the application and says what changed in the state and what was saved (more below). This is how you find out that a flow does what it should. Try what should fail as well.
-4. `PROGRAM picture shop.adui page.png title="No light" add` draws it. Look at the picture: it shows what `check` cannot, such as text that does not fit or a gap that looks wrong.
-5. `PROGRAM describe pick_list` says everything about one kind of widget; `describe shop.adui` lists what is in a project, with the state each page has. Look things up rather than guess: there are many settings.
+1. Work in the project the person has open, or the one they named. Make a new file only if they ask for one: they see nothing of a file that is not open in the builder.
+2. Build in small steps, because the person is watching. Every step is one change to the file that leaves a project without mistakes, and shows something new:
+   1. the page with its frame: the container with `role: page`, the title, and a menu if there is one
+   2. each section by itself, from top to bottom, with its state and with sample content where it would be empty
+   3. the flows, one or a few that belong together at a time
+   4. the looks, and what is left to put right
+
+   A new page of some size takes four to ten steps; a small change takes one. Change only the part of the file that a step is about, rather than write the whole file again. Refer to a page, a field or a type only once it is there. Say in a few words what each step is before you make it.
+3. `PROGRAM check shop.adui` says what is wrong, with line numbers. Do this after every step, and put it right before the next. `hint` lines do not stop anything, but are usually right.
+4. `PROGRAM press shop.adui title="No light" add` uses the application and says what changed in the state and what was saved (more below). This is how you find out that a flow does what it should. Try what should fail as well.
+5. `PROGRAM picture shop.adui page.png title="No light" add` draws it. Look at the picture: it shows what `check` cannot, such as text that does not fit or a gap that looks wrong.
+6. `PROGRAM describe pick_list` says everything about one kind of widget; `describe shop.adui` lists what is in a project, with the state each page has. Look things up rather than guess: there are many settings.
 
 Never touch `name.test.db`, the person's own test data. `press` and `picture` do not use it.
 
