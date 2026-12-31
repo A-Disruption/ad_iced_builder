@@ -344,7 +344,7 @@ pub fn design(design: &Design) -> String {
     writeln!(out, "Steps for text: {}", text.join(", ")).unwrap();
     writeln!(
         out,
-        "Roles. Give a container one with `role:`, and what is in it follows, until a container with \
+        "Roles. Give a container or a scrollable one with `role:`, and what is in it follows, until one with \
          another role. `lead: true` marks the title and the main button."
     )
     .unwrap();

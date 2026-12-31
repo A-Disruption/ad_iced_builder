@@ -521,12 +521,16 @@ rule
   toast_variant in a toast
   toast_without_icon in a toast
 scrollable
+  custom_style_name
   height
+  max_height
+  max_width
   menu_item_enabled in a menu
   menu_item_icon_enabled
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
   menu_item_kind in a menu
+  padding
   scroll_dir
   toast_timeout_secs in a toast
   toast_variant in a toast

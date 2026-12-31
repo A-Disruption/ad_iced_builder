@@ -363,6 +363,24 @@ fn a_combo_box_wears_its_own_style() {
     assert!(split.contains("styles::menu::mine"), "{split}");
 }
 
+/// Styles of the widgets that are not iced's own are worn by them, and the
+/// menu of a pick list looks like the pick list.
+#[test]
+fn every_widget_wears_its_style() {
+    let files = styled_project();
+    let code = files.iter().find(|(name, _)| name.ends_with("main.rs")).unwrap().1;
+    for style in [
+        "pick_list::my_brand_menu",
+        "collapsible::my_brand",
+        "popover::my_brand",
+        "menu_widget::my_brand",
+        "layer::my_brand",
+        "toast::my_brand",
+    ] {
+        assert!(code.contains(&format!("styles::{style}")), "{style}\n{code}");
+    }
+}
+
 /// Every kind of custom style, on every widget that takes one.
 fn styled_project() -> Files {
     let mut styles = CustomThemes::new(&iced::Theme::Dark);
@@ -379,7 +397,7 @@ fn styled_project() -> Files {
         ),
         (ThemePaneEnum::Checkbox, &[WidgetType::Checkbox]),
         (ThemePaneEnum::Combobox, &[WidgetType::ComboBox]),
-        (ThemePaneEnum::Container, &[WidgetType::Container]),
+        (ThemePaneEnum::Container, &[WidgetType::Container, WidgetType::Scrollable]),
         (ThemePaneEnum::Picklist, &[WidgetType::PickList]),
         (ThemePaneEnum::Progressbar, &[WidgetType::ProgressBar]),
         (ThemePaneEnum::Radio, &[WidgetType::Radio]),
@@ -391,6 +409,13 @@ fn styled_project() -> Files {
         (ThemePaneEnum::TextEditor, &[WidgetType::TextEditor]),
         (ThemePaneEnum::TextInput, &[WidgetType::TextInput]),
         (ThemePaneEnum::Toggler, &[WidgetType::Toggler]),
+        (ThemePaneEnum::Menu, &[]),
+        (ThemePaneEnum::Panegrid, &[]),
+        (ThemePaneEnum::Collapsible, &[WidgetType::Collapsible]),
+        (ThemePaneEnum::Popover, &[WidgetType::Popover]),
+        (ThemePaneEnum::MenuWidget, &[WidgetType::Menu]),
+        (ThemePaneEnum::Layer, &[WidgetType::Layer]),
+        (ThemePaneEnum::Toast, &[WidgetType::Toast]),
     ] {
         let _ = styles.update(StyleMessage::ChangeView(pane));
         let _ = styles.update(StyleMessage::UpdateStyleName("My Brand".to_string()));
@@ -424,11 +449,15 @@ fn styled_project() -> Files {
 
         for &kind in kinds {
             let id = add(&mut view, column, kind);
-            view.hierarchy
-                .get_widget_by_id_mut(id)
-                .expect("just added")
-                .properties
-                .custom_style_name = Some("My Brand".to_string());
+            let widget = view.hierarchy.get_widget_by_id_mut(id).expect("just added");
+            let is_overlay = matches!(
+                kind,
+                WidgetType::Popover | WidgetType::Menu | WidgetType::Layer | WidgetType::Toast
+            );
+            *match is_overlay {
+                true => &mut widget.properties.overlay_style_name,
+                false => &mut widget.properties.custom_style_name,
+            } = Some("My Brand".to_string());
         }
     }
 
@@ -606,7 +635,10 @@ pub(crate) fn roles_view(design: &Design) -> AppView {
     }
 
     for (index, role) in design.current().roles.iter().enumerate() {
-        let section = add(&mut view, column, WidgetType::Container);
+        // The last one scrolls, which is the other thing that can have a role.
+        let is_last = index + 1 == design.current().roles.len();
+        let kind = if is_last { WidgetType::Scrollable } else { WidgetType::Container };
+        let section = add(&mut view, column, kind);
         set(&mut view, section, |widget| {
             widget.design.role = Some(role.id.clone());
             // Five sections share one window, so none may take all of it.

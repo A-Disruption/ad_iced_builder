@@ -1863,15 +1863,29 @@ pub fn rule_controls<'a>(
 pub fn scrollable_controls<'a>(
     hierarchy: &'a WidgetHierarchy,
     widget_id: WidgetId,
-    _theme: &Theme,
+    theme: &Theme,
     _type_system: &'a TypeSystem,
-    _custom_styles: &CustomThemes,
+    custom_styles: &'a CustomThemes,
     _preview_content: &'a text_editor::Content,
 ) -> Element<'a, Message> {
     let widget = hierarchy.get_widget_by_id(widget_id).unwrap();
     let props = &widget.properties;
+    let own = |prop| shows_own_control(hierarchy.looks(), widget, prop);
 
     let content = column![
+        // It has a container's styles, and only one at a time.
+        if hierarchy.looks().moon().is_none() && own(Prop::Style) {
+            let names = style_options_for_widget_type(custom_styles, ThemePaneEnum::Container);
+            let style = pick_list(props.custom_style_name.clone(), names, ToString::to_string)
+                .on_select(move |name| {
+                    Message::PropertyChanged(widget_id, PropertyChange::CustomStyle(Some(name)))
+                })
+                .placeholder("Default")
+                .width(Length::Fill);
+            section("Style", field("Style", style))
+        } else {
+            nothing()
+        },
         size_controls_scrollable_aware(
             props.width,
             move |l| Message::PropertyChanged(widget_id, PropertyChange::Width(l)),
@@ -1880,6 +1894,21 @@ pub fn scrollable_controls<'a>(
             hierarchy,
             widget_id,
         ),
+        section(
+            "Bounds",
+            field_grid(vec![
+                match own(Prop::MaxWidth) {
+                    true => max_width_control(widget_id, props.max_width),
+                    false => nothing(),
+                },
+                max_height_control(widget_id, props.max_height),
+            ]),
+        ),
+        if own(Prop::PadY) || own(Prop::PadX) {
+            padding_controls(props.padding, widget_id, props.padding_mode, theme)
+        } else {
+            nothing()
+        },
         section(
             "Scrolling",
             field_grid(vec![
@@ -2568,14 +2597,14 @@ pub fn collapsible_controls<'a>(
     widget_id: WidgetId,
     theme: &Theme,
     type_system: &'a TypeSystem,
-    _custom_styles: &'a CustomThemes,
+    custom_styles: &'a CustomThemes,
     _preview_content: &'a text_editor::Content,
     views: &'a BTreeMap<Uuid, AppView>,
     view_id: Uuid,
 ) -> Element<'a, Message> {
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
-    let style_options = collapsible_style_options();
+    let style_options = style_options_for_widget_type(custom_styles, ThemePaneEnum::Collapsible);
 
     let content = column![
         text(
@@ -2810,11 +2839,19 @@ pub fn overlay_controls<'a>(
     // it — one colour for every toast would flatten error, success and
     // warning into each other. Only the M3 style, which keeps them apart,
     // is offered.
-    let style_options = if is_toast {
+    let presets = if is_toast {
         vec![MATERIAL_STYLE.to_string()]
     } else {
         overlay_style_options()
     };
+    let pane = match widget.widget_type {
+        WidgetType::Popover => ThemePaneEnum::Popover,
+        WidgetType::Menu => ThemePaneEnum::MenuWidget,
+        WidgetType::Layer => ThemePaneEnum::Layer,
+        _ => ThemePaneEnum::Toast,
+    };
+    let mut style_options = style_options_for_widget_type(custom_styles, pane);
+    style_options.extend(presets);
 
     let mut appearance = vec![
         field(
@@ -5859,6 +5896,11 @@ pub(crate) fn style_options_for_widget_type(
         | ThemePaneEnum::Radio
         | ThemePaneEnum::Toggler => {
             push_style_option(&mut style_options, "Default");
+        }
+        ThemePaneEnum::Collapsible => {
+            for name in collapsible_style_options() {
+                push_style_option(&mut style_options, &name);
+            }
         }
         ThemePaneEnum::Rule => {
             for name in ["Default", "Weak"] {

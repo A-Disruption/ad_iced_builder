@@ -111,7 +111,7 @@ impl SavedStyleDefinition {
         }
     }
 
-    fn resolved_border(&self, theme: &Theme) -> Border {
+    pub(super) fn resolved_border(&self, theme: &Theme) -> Border {
         Border {
             color: self.resolve_color(theme, self.border_color, &self.border_color_source),
             width: self.border_width,
@@ -124,7 +124,7 @@ impl SavedStyleDefinition {
         }
     }
 
-    fn resolved_shadow(&self, theme: &Theme) -> Shadow {
+    pub(super) fn resolved_shadow(&self, theme: &Theme) -> Shadow {
         if self.shadow_enabled {
             Shadow {
                 color: self.resolve_color(theme, self.shadow_color, &self.shadow_color_source),
@@ -1321,194 +1321,55 @@ impl SavedStyleDefinition {
     }
 }
 
-/// Evaluates theme path expressions like "theme.palette().primary.strong.color"
+/// The color a path into the palette stands for: `palette.primary.weak.text`,
+/// with `theme.palette()` in front or with nothing, and fainter by a
+/// `.scale_alpha(0.5)` at the end.
 pub fn evaluate_theme_expression(theme: &Theme, expression: &str) -> Option<Color> {
     let palette = theme.palette();
+    let path = expression.strip_prefix("theme.").unwrap_or(expression);
+    let path = path
+        .strip_prefix("palette().")
+        .or_else(|| path.strip_prefix("palette."))
+        .unwrap_or(path);
+    let (path, alpha) = match path.split_once(".scale_alpha(") {
+        Some((path, alpha)) => (path, alpha.strip_suffix(')')?.parse().ok()?),
+        None => (path, 1.0),
+    };
+    let mut parts = path.split('.');
+    let (family, shade, part) = (parts.next()?, parts.next()?, parts.next()?);
 
-    // Parse the expression and navigate the theme structure
-    let expression = expression.replace("theme.palette().", "");
-    let parts: Vec<&str> = expression.split('.').collect();
-
-    if parts.is_empty() {
-        return None;
-    }
-
-    // Navigate the palette structure based on the path
-    let mut color = None;
-    let mut alpha_scale = 1.0;
-
-    // First part is the color family: primary, secondary, success, warning, danger, background
-    match parts.get(0) {
-        Some(&"primary") => {
-            color = match parts.get(1) {
-                Some(&"base") => match parts.get(2) {
-                    Some(&"color") => Some(palette.primary.base.color),
-                    Some(&"text") => Some(palette.primary.base.text),
-                    _ => None,
-                },
-                Some(&"weak") => match parts.get(2) {
-                    Some(&"color") => Some(palette.primary.weak.color),
-                    Some(&"text") => Some(palette.primary.weak.text),
-                    _ => None,
-                },
-                Some(&"strong") => match parts.get(2) {
-                    Some(&"color") => Some(palette.primary.strong.color),
-                    Some(&"text") => Some(palette.primary.strong.text),
-                    _ => None,
-                },
-                _ => None,
-            };
-        }
-        Some(&"secondary") => {
-            color = match parts.get(1) {
-                Some(&"base") => match parts.get(2) {
-                    Some(&"color") => Some(palette.secondary.base.color),
-                    Some(&"text") => Some(palette.secondary.base.text),
-                    _ => None,
-                },
-                Some(&"weak") => match parts.get(2) {
-                    Some(&"color") => Some(palette.secondary.weak.color),
-                    Some(&"text") => Some(palette.secondary.weak.text),
-                    _ => None,
-                },
-                Some(&"strong") => match parts.get(2) {
-                    Some(&"color") => Some(palette.secondary.strong.color),
-                    Some(&"text") => Some(palette.secondary.strong.text),
-                    _ => None,
-                },
-                _ => None,
-            };
-        }
-        Some(&"success") => {
-            color = match parts.get(1) {
-                Some(&"base") => match parts.get(2) {
-                    Some(&"color") => Some(palette.success.base.color),
-                    Some(&"text") => Some(palette.success.base.text),
-                    _ => None,
-                },
-                Some(&"weak") => match parts.get(2) {
-                    Some(&"color") => Some(palette.success.weak.color),
-                    Some(&"text") => Some(palette.success.weak.text),
-                    _ => None,
-                },
-                Some(&"strong") => match parts.get(2) {
-                    Some(&"color") => Some(palette.success.strong.color),
-                    Some(&"text") => Some(palette.success.strong.text),
-                    _ => None,
-                },
-                _ => None,
-            };
-        }
-        Some(&"warning") => {
-            color = match parts.get(1) {
-                Some(&"base") => match parts.get(2) {
-                    Some(&"color") => Some(palette.warning.base.color),
-                    Some(&"text") => Some(palette.warning.base.text),
-                    _ => None,
-                },
-                Some(&"weak") => match parts.get(2) {
-                    Some(&"color") => Some(palette.warning.weak.color),
-                    Some(&"text") => Some(palette.warning.weak.text),
-                    _ => None,
-                },
-                Some(&"strong") => match parts.get(2) {
-                    Some(&"color") => Some(palette.warning.strong.color),
-                    Some(&"text") => Some(palette.warning.strong.text),
-                    _ => None,
-                },
-                _ => None,
-            };
-        }
-        Some(&"danger") => {
-            color = match parts.get(1) {
-                Some(&"base") => match parts.get(2) {
-                    Some(&"color") => Some(palette.danger.base.color),
-                    Some(&"text") => Some(palette.danger.base.text),
-                    _ => None,
-                },
-                Some(&"weak") => match parts.get(2) {
-                    Some(&"color") => Some(palette.danger.weak.color),
-                    Some(&"text") => Some(palette.danger.weak.text),
-                    _ => None,
-                },
-                Some(&"strong") => match parts.get(2) {
-                    Some(&"color") => Some(palette.danger.strong.color),
-                    Some(&"text") => Some(palette.danger.strong.text),
-                    _ => None,
-                },
-                _ => None,
-            };
-        }
-        Some(&"background") => {
-            color = match parts.get(1) {
-                Some(&"base") => match parts.get(2) {
-                    Some(&"color") => Some(palette.background.base.color),
-                    Some(&"text") => Some(palette.background.base.text),
-                    _ => None,
-                },
-                Some(&"weak") => match parts.get(2) {
-                    Some(&"color") => Some(palette.background.weak.color),
-                    Some(&"text") => Some(palette.background.weak.text),
-                    _ => None,
-                },
-                Some(&"strong") => match parts.get(2) {
-                    Some(&"color") => Some(palette.background.strong.color),
-                    Some(&"text") => Some(palette.background.strong.text),
-                    _ => None,
-                },
-                Some(&"weaker") => match parts.get(2) {
-                    Some(&"color") => Some(palette.background.weaker.color),
-                    Some(&"text") => Some(palette.background.weaker.text),
-                    _ => None,
-                },
-                Some(&"weakest") => match parts.get(2) {
-                    Some(&"color") => Some(palette.background.weakest.color),
-                    Some(&"text") => Some(palette.background.weakest.text),
-                    _ => None,
-                },
-                Some(&"stronger") => match parts.get(2) {
-                    Some(&"color") => Some(palette.background.stronger.color),
-                    Some(&"text") => Some(palette.background.stronger.text),
-                    _ => None,
-                },
-                Some(&"strongest") => match parts.get(2) {
-                    Some(&"color") => Some(palette.background.strongest.color),
-                    Some(&"text") => Some(palette.background.strongest.text),
-                    _ => None,
-                },
-                Some(&"neutral") => match parts.get(2) {
-                    Some(&"color") => Some(palette.background.neutral.color),
-                    Some(&"text") => Some(palette.background.neutral.text),
-                    _ => None,
-                },
-                _ => None,
-            };
-        }
-        _ => {}
-    }
-
-    if parts.len() == 5 {
-        let part4 = parts.get(3).unwrap().strip_prefix("scale_alpha(").unwrap();
-        let part5 = parts.get(4).unwrap().strip_suffix(")").unwrap();
-        let alpha = part4.to_string() + "." + part5;
-        if let Ok(value) = alpha.parse::<f32>() {
-            alpha_scale = value;
-        }
-    }
-
-    // Apply alpha scaling if present
-    color.map(|c| {
-        if (alpha_scale - 1.0).abs() > 0.001 {
-            let color = Color {
-                a: c.a * alpha_scale,
-                ..c
-            };
-            println!("Color: {}", color);
-            color
-        } else {
-            c
-        }
-    })
+    let pair = match (family, shade) {
+        ("primary", "base") => palette.primary.base,
+        ("primary", "weak") => palette.primary.weak,
+        ("primary", "strong") => palette.primary.strong,
+        ("secondary", "base") => palette.secondary.base,
+        ("secondary", "weak") => palette.secondary.weak,
+        ("secondary", "strong") => palette.secondary.strong,
+        ("success", "base") => palette.success.base,
+        ("success", "weak") => palette.success.weak,
+        ("success", "strong") => palette.success.strong,
+        ("warning", "base") => palette.warning.base,
+        ("warning", "weak") => palette.warning.weak,
+        ("warning", "strong") => palette.warning.strong,
+        ("danger", "base") => palette.danger.base,
+        ("danger", "weak") => palette.danger.weak,
+        ("danger", "strong") => palette.danger.strong,
+        ("background", "base") => palette.background.base,
+        ("background", "weakest") => palette.background.weakest,
+        ("background", "weaker") => palette.background.weaker,
+        ("background", "weak") => palette.background.weak,
+        ("background", "neutral") => palette.background.neutral,
+        ("background", "strong") => palette.background.strong,
+        ("background", "stronger") => palette.background.stronger,
+        ("background", "strongest") => palette.background.strongest,
+        _ => return None,
+    };
+    let color = match part {
+        "color" => pair.color,
+        "text" => pair.text,
+        _ => return None,
+    };
+    Some(Color { a: color.a * alpha, ..color })
 }
 
 #[cfg(test)]
@@ -1562,6 +1423,18 @@ mod tests {
             status_disabled: None,
             status_focused: None,
         }
+    }
+
+    #[test]
+    fn a_path_is_read_however_it_is_written() {
+        let theme = Theme::Dark;
+        let color = theme.palette().primary.weak.color;
+        for path in ["primary.weak.color", "palette.primary.weak.color", "theme.palette().primary.weak.color"] {
+            assert_eq!(evaluate_theme_expression(&theme, path), Some(color), "{path}");
+        }
+        let faint = evaluate_theme_expression(&theme, "palette.primary.weak.color.scale_alpha(0.5)");
+        assert_eq!(faint.unwrap().a, color.a * 0.5);
+        assert_eq!(evaluate_theme_expression(&theme, "palette.nothing.weak.color"), None);
     }
 
     #[test]

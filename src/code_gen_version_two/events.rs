@@ -528,6 +528,13 @@ pub fn generate_imports(
 ) -> ImportTracker {
     let mut tracker = ImportTracker::new();
     tracker.scan_widget(root);
+    crate::schema::each_widget(root, &mut |widget| {
+        if widget.widget_type == WidgetType::Scrollable
+            && super::widgets::scrollable_needs_container(&b.looks, widget)
+        {
+            tracker.used_widgets.insert("container");
+        }
+    });
 
     b.push("use iced::{");
     b.newline();

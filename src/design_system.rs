@@ -148,7 +148,7 @@ impl Prop {
         let style = Self::style_in(system);
 
         match kind {
-            WidgetType::Container => vec![
+            WidgetType::Container | WidgetType::Scrollable => vec![
                 style,
                 Self::PadY,
                 Self::PadX,
@@ -482,7 +482,7 @@ impl Design {
 /// What a widget itself says about its design.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct WidgetDesign {
-    /// The section this container is. Containers only.
+    /// The section this container or scrollable is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<RoleId>,
 

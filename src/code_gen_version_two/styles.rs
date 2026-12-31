@@ -1,5 +1,6 @@
 use super::helpers::{format_color_with_source, format_radius, format_shadow, style_fn_name};
-use crate::styles::style_enum::{RuleFillMode, StatusColorOverride};
+use crate::styles::more;
+use crate::styles::style_enum::{RuleFillMode, SavedStyleDefinition, StatusColorOverride};
 use crate::views::theme_and_stylefn_builder::{CustomThemes, ThemePaneEnum};
 use iced::Color;
 
@@ -1026,6 +1027,34 @@ pub fn generate_menu_style_code(
     code
 }
 
+/// The menu of a pick list, from the style of the pick list itself.
+pub fn generate_pick_list_menu_code(def: &SavedStyleDefinition) -> String {
+    generate_menu_style_code(
+        &format!("{}_menu", style_fn_name(&def.name)),
+        def.background_color,
+        &def.background_color_source,
+        def.border_color,
+        &def.border_color_source,
+        def.border_width,
+        def.border_radius_top_left,
+        def.border_radius_top_right,
+        def.border_radius_bottom_right,
+        def.border_radius_bottom_left,
+        def.text_color,
+        &def.text_color_source,
+        def.selected_text_color,
+        &def.selected_text_color_source,
+        def.selected_background_color,
+        &def.selected_background_color_source,
+        def.shadow_enabled,
+        def.shadow_color,
+        &def.shadow_color_source,
+        def.shadow_offset_x,
+        def.shadow_offset_y,
+        def.shadow_blur_radius,
+    )
+}
+
 pub fn generate_pick_list_style_code(
     function_name: &str,
     text_color: Color,
@@ -1971,6 +2000,11 @@ pub fn generate_all_styles_file(custom_styles: &CustomThemes) -> Option<String> 
         .map(|m| !m.is_empty())
         .unwrap_or(false);
 
+    let others: String = more::PANES
+        .into_iter()
+        .filter_map(|pane| more::module(pane, styles.get(&pane)?.values()))
+        .collect();
+
     if !has_button
         && !has_container
         && !has_checkbox
@@ -1984,6 +2018,7 @@ pub fn generate_all_styles_file(custom_styles: &CustomThemes) -> Option<String> 
         && !has_toggler
         && !has_combobox
         && !has_rule
+        && others.is_empty()
     {
         return None;
     }
@@ -2242,6 +2277,7 @@ pub fn generate_all_styles_file(custom_styles: &CustomThemes) -> Option<String> 
     if has_picklist {
         out.push_str("pub mod pick_list {\n");
         out.push_str("    use super::*;\n");
+        out.push_str("    use iced::widget::overlay::menu;\n");
         out.push_str("    use iced::widget::pick_list;\n");
         if let Some(map) = styles.get(&ThemePaneEnum::Picklist) {
             for (_, def) in map {
@@ -2266,6 +2302,7 @@ pub fn generate_all_styles_file(custom_styles: &CustomThemes) -> Option<String> 
                     def.status_hovered.as_ref(),
                     def.status_focused.as_ref(),
                 );
+                let fn_code = format!("{fn_code}\n\n{}", generate_pick_list_menu_code(def));
                 for line in fn_code.lines() {
                     out.push_str("    ");
                     out.push_str(line);
@@ -2485,8 +2522,9 @@ pub fn generate_all_styles_file(custom_styles: &CustomThemes) -> Option<String> 
                 }
             }
         }
-        out.push_str("}\n");
+        out.push_str("}\n\n");
     }
+    out.push_str(&others);
 
     Some(out)
 }

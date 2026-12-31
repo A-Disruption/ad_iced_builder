@@ -1,11 +1,13 @@
 use iced::Widget as _;
 use crate::code_gen_version_two::{
     generate_button_style_code, generate_checkbox_style_code, generate_combo_box_style_code,
-    generate_container_style_code, generate_menu_style_code, generate_pick_list_style_code,
+    generate_container_style_code, generate_menu_style_code, generate_pick_list_menu_code,
+    generate_pick_list_style_code,
     generate_progress_bar_style_code, generate_radio_style_code, generate_rule_style_code,
     generate_slider_style_code, generate_text_editor_style_code, generate_text_input_style_code,
     generate_toggler_style_code, helpers::internal_overlay,
 };
+use crate::styles::more::{self, Slot};
 use crate::styles::style_enum::{
     RuleFillMode, SavedStyleDefinition, StatusColorOverride, evaluate_theme_expression,
 };
@@ -189,17 +191,25 @@ pub enum ThemePaneEnum {
     TextEditor,
     TextInput,
     Toggler,
+    // Not iced's own.
+    Collapsible,
+    Popover,
+    /// The menu that is a widget. `Menu` is what a pick list opens.
+    MenuWidget,
+    Layer,
+    Toast,
 }
 
 impl ThemePaneEnum {
     /// What there is a page for.
-    const TABS: [Self; 14] = [
+    const TABS: [Self; 15] = [
         Self::ExtendedPalette,
         Self::Button,
         Self::Checkbox,
         Self::Combobox,
         Self::Container,
         Self::Menu,
+        Self::Panegrid,
         Self::Picklist,
         Self::Progressbar,
         Self::Radio,
@@ -210,6 +220,10 @@ impl ThemePaneEnum {
         Self::Toggler,
     ];
 
+    /// The same for widgets that are not iced's own.
+    const OTHERS: [Self; 5] =
+        [Self::Collapsible, Self::Layer, Self::MenuWidget, Self::Popover, Self::Toast];
+
     fn label(self) -> &'static str {
         match self {
             Self::ExtendedPalette => "Palette",
@@ -217,7 +231,7 @@ impl ThemePaneEnum {
             Self::Checkbox => "Checkbox",
             Self::Combobox => "Combo box",
             Self::Container => "Container",
-            Self::Menu => "Menu",
+            Self::Menu => "List menu",
             Self::Panegrid => "Pane grid",
             Self::Picklist => "Pick list",
             Self::Progressbar => "Progress bar",
@@ -229,6 +243,11 @@ impl ThemePaneEnum {
             Self::TextEditor => "Text editor",
             Self::TextInput => "Text input",
             Self::Toggler => "Toggler",
+            Self::Collapsible => "Collapsible",
+            Self::Popover => "Popover",
+            Self::MenuWidget => "Menu",
+            Self::Layer => "Layer",
+            Self::Toast => "Toast",
         }
     }
 
@@ -242,8 +261,8 @@ impl ThemePaneEnum {
             WidgetType::Button | WidgetType::DatePicker => Self::Button,
             WidgetType::Checkbox => Self::Checkbox,
             WidgetType::ComboBox => Self::Combobox,
-            WidgetType::Container => Self::Container,
-            WidgetType::Menu => Self::Menu,
+            WidgetType::Container | WidgetType::Scrollable => Self::Container,
+            WidgetType::Collapsible => Self::Collapsible,
             WidgetType::PickList => Self::Picklist,
             WidgetType::ProgressBar => Self::Progressbar,
             WidgetType::QRCode => Self::QRCode,
@@ -282,6 +301,11 @@ impl std::fmt::Display for ThemePaneEnum {
                 ThemePaneEnum::TextEditor => "TextEditor",
                 ThemePaneEnum::TextInput => "TextInput",
                 ThemePaneEnum::Toggler => "Toggler",
+                ThemePaneEnum::Collapsible => "Collapsible",
+                ThemePaneEnum::Popover => "Popover",
+                ThemePaneEnum::MenuWidget => "MenuWidget",
+                ThemePaneEnum::Layer => "Layer",
+                ThemePaneEnum::Toast => "Toast",
             }
         )
     }
@@ -367,7 +391,28 @@ pub struct CustomThemes {
     text_editor_preview_content: text_editor::Content,
 
     preview_value: String,
+    preview_on: bool,
+    preview_number: f32,
+    preview_open: bool,
+    preview_panes: plain::pane_grid::State<&'static str>,
     combobox_state: combo_box::State<String>,
+}
+
+/// What the page of the pane grid tries its styles on.
+fn three_panes() -> plain::pane_grid::Configuration<&'static str> {
+    use plain::pane_grid::{Axis, Configuration};
+
+    Configuration::Split {
+        axis: Axis::Vertical,
+        ratio: 0.4,
+        a: Box::new(Configuration::Pane("First")),
+        b: Box::new(Configuration::Split {
+            axis: Axis::Horizontal,
+            ratio: 0.5,
+            a: Box::new(Configuration::Pane("Second")),
+            b: Box::new(Configuration::Pane("Third")),
+        }),
+    }
 }
 
 impl CustomThemes {
@@ -433,6 +478,10 @@ impl CustomThemes {
                 "Text editor preview\nSecond line of content",
             ),
             preview_value: String::new(),
+            preview_on: true,
+            preview_number: 42.0,
+            preview_open: false,
+            preview_panes: plain::pane_grid::State::with_configuration(three_panes()),
             combobox_state: combo_box::State::new(vec![
                 "Option 1".to_string(),
                 "Option 2".to_string(),
@@ -499,6 +548,7 @@ impl CustomThemes {
             Message::ChangeView(view) => {
                 if self.selected_view != view {
                     self.selected_view = view;
+                    self.preview_open = false;
                     self.reset_style_editor(view);
                 } else {
                     return Task::none();
@@ -825,6 +875,33 @@ impl CustomThemes {
             Message::Noop => {}
             Message::ComboboxSelected(value) => {
                 self.preview_value = value;
+                return Task::none();
+            }
+            Message::PreviewSwitched(on) => {
+                self.preview_on = on;
+                return Task::none();
+            }
+            Message::PreviewMoved(number) => {
+                self.preview_number = number;
+                return Task::none();
+            }
+            Message::PreviewOpened(open) => {
+                self.preview_open = open;
+                return Task::none();
+            }
+            Message::PreviewTyped(action) => {
+                self.text_editor_preview_content.perform(action);
+                return Task::none();
+            }
+            Message::PreviewResized(event) => {
+                self.preview_panes.resize(event.split, event.ratio);
+                return Task::none();
+            }
+            Message::PreviewDragged(event) => {
+                if let plain::pane_grid::DragEvent::Dropped { pane, target } = event {
+                    self.preview_panes.drop(pane, target);
+                }
+                return Task::none();
             }
         }
         match self.selected_view {
@@ -867,7 +944,11 @@ impl CustomThemes {
             ThemePaneEnum::Rule => {
                 self.regenerate_rule_code();
             }
-            _ => {}
+            pane => {
+                if let Some(code) = more::code(pane, &self.current_style_definition()) {
+                    self.style_code_content = text_editor::Content::with_text(&code);
+                }
+            }
         }
 
         Task::none()
@@ -1029,7 +1110,7 @@ impl CustomThemes {
     }
 
     fn regenerate_pick_list_code(&mut self) {
-        let code = generate_pick_list_style_code(
+        let field = generate_pick_list_style_code(
             &self.style_name,
             self.text_color,
             &self.text_color_source,
@@ -1049,6 +1130,8 @@ impl CustomThemes {
             self.status_hovered_override.as_ref(),
             self.status_focused_override.as_ref(),
         );
+        let menu = generate_pick_list_menu_code(&self.current_style_definition());
+        let code = format!("{field}\n\n{menu}");
         self.style_code_content = text_editor::Content::with_text(&code);
     }
 
@@ -1191,13 +1274,22 @@ impl CustomThemes {
             _ => self.show_style_builder(theme),
         };
 
-        let tabs = ThemePaneEnum::TABS.map(|pane| {
+        let tab = |pane: ThemePaneEnum| {
             button(text(pane.label()).size(ui::BODY))
                 .style(button::choice(self.selected_view == pane))
                 .on_press(Message::ChangeView(pane))
                 .boxed()
-        });
-        column![row(tabs).spacing(4).wrap(), rule::horizontal(1), content].spacing(10).boxed()
+        };
+        let others = std::iter::once(text("Not iced's own:").size(ui::BODY).boxed())
+            .chain(ThemePaneEnum::OTHERS.into_iter().map(tab));
+        column![
+            row(ThemePaneEnum::TABS.map(tab)).spacing(4).wrap(),
+            row(others).spacing(4).align_y(iced::Alignment::Center).wrap(),
+            rule::horizontal(1),
+            content
+        ]
+        .spacing(10)
+        .boxed()
     }
 
     pub fn show_style_builder<'a>(&'a self, theme: &'a Theme) -> Element<'a, Message> {
@@ -1355,7 +1447,34 @@ impl CustomThemes {
             is_active_status && matches!(pane, Pane::TextInput | Pane::TextEditor | Pane::Combobox);
         let has_placeholder = has_selection || is_active_status && pane == Pane::Picklist;
         let mut colors = Vec::new();
-        if pane != Pane::Rule {
+        let own = more::page(pane);
+        if let Some(page) = &own {
+            colors.extend(page.colors.iter().map(|(slot, label)| {
+                let (now, change): (Color, fn(Color, Option<String>) -> Message) = match slot {
+                    Slot::Text => (self.text_color, |color, source| {
+                        Message::UpdateTextColor { color, source }
+                    }),
+                    Slot::Background => (self.background_color, |color, source| {
+                        Message::UpdateBackgroundColor { color, source }
+                    }),
+                    Slot::Icon => (self.icon_color, |color, source| {
+                        Message::UpdateIconColor { color, source }
+                    }),
+                    Slot::Selection => (self.selection_color, |color, source| {
+                        Message::UpdateSelectionColor { color, source }
+                    }),
+                    Slot::PickedText => (self.selected_text_color, |color, source| {
+                        Message::UpdateSelectedTextColor { color, source }
+                    }),
+                    Slot::PickedBackground => {
+                        (self.selected_background_color, |color, source| {
+                            Message::UpdateSelectedBackgroundColor { color, source }
+                        })
+                    }
+                };
+                color(label, now, change)
+            }));
+        } else if pane != Pane::Rule {
             colors.push(state_color("Text", StatusColorField::Text, current_text_color));
             colors.push(state_color(
                 "Background",
@@ -1378,9 +1497,9 @@ impl CustomThemes {
         }
         let colors = (!colors.is_empty()).then(|| section("Colors", field_grid(colors)));
 
-        let picked = (is_active_status && matches!(pane, Pane::Menu | Pane::Combobox)).then(|| {
+        let picked = (is_active_status && matches!(pane, Pane::Menu | Pane::Combobox | Pane::Picklist)).then(|| {
             section(
-                "Selected item",
+                if pane == Pane::Menu { "Selected item" } else { "Selected item in the menu" },
                 field_grid(vec![
                     color("Item text", self.selected_text_color, |color, source| {
                         Message::UpdateSelectedTextColor { color, source }
@@ -1454,6 +1573,9 @@ impl CustomThemes {
         let mut border = vec![
             state_color("Border color", StatusColorField::Border, current_border_color),
             slider_field("Width", 0.0..=30.0, self.border_width, Message::UpdateBorderWidth),
+        ];
+        if own.as_ref().is_none_or(|page| page.corners) {
+            border.extend([
             corner("Top left", self.border_radius_top_left, Message::UpdateBorderRadiusTopLeft),
             corner("Top right", self.border_radius_top_right, Message::UpdateBorderRadiusTopRight),
             corner(
@@ -1466,14 +1588,18 @@ impl CustomThemes {
                 self.border_radius_bottom_right,
                 Message::UpdateBorderRadiusBottomRight,
             ),
-        ];
+            ]);
+        } else {
+            border.push(note("The corners are set on the widget itself.").boxed());
+        }
         if matches!(pane, Pane::Container | Pane::Button | Pane::Rule) {
             border.push(toggle_field("Snap to pixels", self.snap, Message::UpdateSnap));
         }
         let border = section("Border", field_grid(border));
 
         let has_shadow =
-            matches!(pane, Pane::Container | Pane::Button | Pane::Menu | Pane::Combobox);
+            matches!(pane, Pane::Container | Pane::Button | Pane::Menu | Pane::Combobox | Pane::Picklist)
+                || own.is_some_and(|page| page.shadow);
         let shadow = has_shadow.then(|| {
             let mut fields =
                 vec![toggle_field("Shadow", self.shadow_enabled, Message::UpdateShadowEnabled)];
@@ -1561,9 +1687,9 @@ impl CustomThemes {
             }
             ThemePaneEnum::Checkbox => {
                 let definition = current_definition.clone();
-                plain::checkbox(true)
+                plain::checkbox(self.preview_on)
                     .label("Checkbox Style Preview")
-                    .on_toggle(|_| Message::Noop)
+                    .on_toggle(Message::PreviewSwitched)
                     .style(move |theme, status| definition.to_checkbox_style(theme, status))
                     .boxed()
             }
@@ -1578,6 +1704,7 @@ impl CustomThemes {
                 let definition = current_definition.clone();
                 plain::text_editor(&self.text_editor_preview_content)
                     .placeholder("Text editor style preview")
+                    .on_action(Message::PreviewTyped)
                     .height(180.0)
                     .width(260.0)
                     .padding(10)
@@ -1638,11 +1765,12 @@ impl CustomThemes {
                 .on_select(Message::ComboboxSelected)
                     .placeholder("Choose an option...")
                     .style(move |theme, status| definition.to_pick_list_style(theme, status))
+                    .menu_style(move |theme| current_definition.to_menu_style(theme))
                     .boxed()
             }
             ThemePaneEnum::Slider => {
                 let definition = current_definition.clone();
-                plain::slider(0.0..=100.0, 42.0, |_| Message::Noop)
+                plain::slider(0.0..=100.0, self.preview_number, Message::PreviewMoved)
                     .style(move |theme, status| definition.to_slider_style(theme, status))
                     .boxed()
             }
@@ -1654,9 +1782,12 @@ impl CustomThemes {
             }
             ThemePaneEnum::Radio => {
                 let definition = current_definition.clone();
-                plain::radio("Radio Style Preview", 1, Some(1), |_| Message::Noop)
-                    .style(move |theme, status| definition.to_radio_style(theme, status))
-                    .boxed()
+                let one = |label, value: bool| {
+                    let definition = definition.clone();
+                    plain::radio(label, value, Some(self.preview_on), Message::PreviewSwitched)
+                        .style(move |theme, status| definition.to_radio_style(theme, status))
+                };
+                plain::column![one("This one", true), one("Or this one", false)].spacing(8).boxed()
             }
             ThemePaneEnum::Rule => {
                 let rule_style = current_definition.to_rule_style(theme);
@@ -1693,8 +1824,8 @@ impl CustomThemes {
             }
             ThemePaneEnum::Toggler => {
                 let definition = current_definition.clone();
-                plain::toggler(true)
-                    .on_toggle(|_| Message::Noop)
+                plain::toggler(self.preview_on)
+                    .on_toggle(Message::PreviewSwitched)
                     .label("Toggler Style Preview")
                     .style(move |theme, status| definition.to_toggler_style(theme, status))
                     .boxed()
@@ -1716,6 +1847,90 @@ impl CustomThemes {
                     input_definition.to_combo_box_input_style(theme, status)
                 })
                 .menu_style(move |theme| menu_definition.to_combo_box_menu_style(theme))
+                .boxed()
+            }
+            ThemePaneEnum::Panegrid => {
+                let edge = |theme: &Theme| container::Style {
+                    border: iced::border::rounded(4)
+                        .width(1)
+                        .color(theme.palette().background.strong.color),
+                    ..Default::default()
+                };
+                plain::PaneGrid::new(&self.preview_panes, move |_, name, _| {
+                    let title = plain::pane_grid::TitleBar::new(plain::text(*name)).padding(8);
+                    plain::pane_grid::Content::new(
+                        plain::container(plain::text("Drag the title, or the space between.").size(12))
+                            .padding(8),
+                    )
+                    .title_bar(title)
+                    .style(edge)
+                })
+                .height(260)
+                .spacing(8)
+                .on_resize(8, Message::PreviewResized)
+                .on_drag(Message::PreviewDragged)
+                .style(move |theme| current_definition.to_pane_grid_style(theme))
+                .boxed()
+            }
+            ThemePaneEnum::Collapsible => widgets::collapsible::collapsible(
+                "Press to fold",
+                plain::text("What is inside").boxed(),
+            )
+            .expanded(true)
+            .width(260)
+            .style(move |theme, _| current_definition.to_collapsible_style(theme))
+            .boxed(),
+            ThemePaneEnum::Popover => widgets::popover::popover(
+                plain::button("Open the popover"),
+                plain::text("What is inside"),
+            )
+            .open(self.preview_open)
+            .on_toggle(Message::PreviewOpened)
+            .style(move |theme| current_definition.to_popover_style(theme))
+            .boxed(),
+            ThemePaneEnum::MenuWidget => {
+                use widgets::menu::{item, submenu};
+
+                let more = submenu(plain::text("More"), vec![item(plain::text("Nested"))]);
+                let items = vec![
+                    item(plain::text("Copy")),
+                    item(plain::text("Paste")),
+                    item(plain::text("Not now")).enabled(false),
+                    more,
+                ];
+                widgets::menu::menu(plain::text("Open the menu"), items)
+                    .on_toggle(|_| Message::Noop)
+                    .style(move |theme| current_definition.to_menu_widget_style(theme))
+                    .boxed()
+            }
+            ThemePaneEnum::Layer => plain::row![
+                plain::button("Open the layer").on_press(Message::PreviewOpened(true)),
+                widgets::layer::layer(plain::text("What is inside"))
+                    .open(self.preview_open)
+                    .title("Layer")
+                    .close_button(true)
+                    .backdrop(0.5)
+                    .on_dismiss(Message::PreviewOpened(false))
+                    .style(move |theme| current_definition.to_layer_style(theme)),
+            ]
+            .boxed(),
+            ThemePaneEnum::Toast => {
+                use widgets::toast::{Variant, toast, toasts};
+
+                let all = [
+                    (Variant::Info, "Something to know"),
+                    (Variant::Success, "Saved"),
+                    (Variant::Danger, "Not saved"),
+                ];
+                let shown = all.into_iter().enumerate().filter(|_| self.preview_open);
+                let shown = shown
+                    .map(|(at, (variant, label))| toast(at as u64, plain::text(label)).variant(variant));
+                let label = if self.preview_open { "Hide the toasts" } else { "Show toasts" };
+                plain::row![
+                    plain::button(label).on_press(Message::PreviewOpened(!self.preview_open)),
+                    toasts(shown.collect::<Vec<_>>())
+                        .style(move |theme, variant| current_definition.to_toast_style(theme, variant)),
+                ]
                 .boxed()
             }
             _ => {
@@ -1744,6 +1959,12 @@ impl CustomThemes {
                     | ThemePaneEnum::Radio
                     | ThemePaneEnum::Toggler
                     | ThemePaneEnum::Combobox
+                    | ThemePaneEnum::Panegrid
+                    | ThemePaneEnum::Collapsible
+                    | ThemePaneEnum::Popover
+                    | ThemePaneEnum::MenuWidget
+                    | ThemePaneEnum::Layer
+                    | ThemePaneEnum::Toast
                     | ThemePaneEnum::Rule => {
                         let code_string = self.style_code_content.text();
                         let settings = TsSettings {
@@ -1981,7 +2202,7 @@ impl CustomThemes {
                     snap: false,
                 }
             }
-            _ => container::Style::default(),
+            _ => container::Style { snap: false, ..definition.to_container_style(theme) },
         }
     }
 
@@ -2220,6 +2441,14 @@ impl CustomThemes {
                 self.border_radius_top_right = radius;
                 self.border_radius_bottom_right = radius;
                 self.border_radius_bottom_left = radius;
+                self.selected_text_color_source = Some("palette.primary.base.text".to_string());
+                self.selected_background_color_source =
+                    Some("palette.primary.base.color".to_string());
+                self.shadow_enabled = true;
+                self.shadow_color = palette.background.strong.color;
+                self.shadow_color_source = Some("palette.background.strong.color".to_string());
+                self.shadow_offset_y = 2.0;
+                self.shadow_blur_radius = 8.0;
                 self.snap = false;
             }
             ThemePaneEnum::Slider => {
@@ -2332,6 +2561,48 @@ impl CustomThemes {
                 self.border_radius_bottom_left = 0.0;
                 self.rule_fill_mode = RuleFillMode::Full;
                 self.snap = true;
+            }
+            pane if more::page(pane).is_some() => {
+                for (slot, path) in more::starts_with(pane) {
+                    let (color, source) = match slot {
+                        Slot::Text => (&mut self.text_color, &mut self.text_color_source),
+                        Slot::Background => {
+                            (&mut self.background_color, &mut self.background_color_source)
+                        }
+                        Slot::Icon => (&mut self.icon_color, &mut self.icon_color_source),
+                        Slot::Selection => {
+                            (&mut self.selection_color, &mut self.selection_color_source)
+                        }
+                        Slot::PickedText => {
+                            (&mut self.selected_text_color, &mut self.selected_text_color_source)
+                        }
+                        Slot::PickedBackground => (
+                            &mut self.selected_background_color,
+                            &mut self.selected_background_color_source,
+                        ),
+                    };
+                    *color = evaluate_theme_expression(&self.theme, path).unwrap_or(*color);
+                    *source = Some(path.to_string());
+                }
+                let (line, width, radius) = match pane {
+                    ThemePaneEnum::Panegrid => ("palette.primary.strong.color", 2.0, 0.0),
+                    ThemePaneEnum::Collapsible => ("palette.background.strong.color", 0.0, 4.0),
+                    _ => ("palette.background.strong.color", 1.0, 0.0),
+                };
+                self.border_color =
+                    evaluate_theme_expression(&self.theme, line).unwrap_or(self.border_color);
+                self.border_color_source = Some(line.to_string());
+                self.border_width = width;
+                self.border_radius_top_left = radius;
+                self.border_radius_top_right = radius;
+                self.border_radius_bottom_right = radius;
+                self.border_radius_bottom_left = radius;
+                self.shadow_enabled =
+                    !matches!(pane, ThemePaneEnum::Panegrid | ThemePaneEnum::Collapsible);
+                self.shadow_color = Color { a: 0.35, ..Color::BLACK };
+                self.shadow_offset_y = 4.0;
+                self.shadow_blur_radius = 16.0;
+                self.snap = false;
             }
             _ => {}
         }
@@ -2528,5 +2799,11 @@ pub enum Message {
     // Messages to handle widget previews
     Noop,
     ComboboxSelected(String),
+    PreviewSwitched(bool),
+    PreviewMoved(f32),
+    PreviewOpened(bool),
+    PreviewTyped(text_editor::Action),
+    PreviewResized(plain::pane_grid::ResizeEvent),
+    PreviewDragged(plain::pane_grid::DragEvent),
 }
 

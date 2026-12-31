@@ -1865,12 +1865,15 @@ fn build_pick_list_preview<'a>(
         });
     }
 
-    if let Some(style_name) = &props.menu_style_name {
-        if let Some(definition) =
-            custom_style_definition(custom_themes, ThemePaneEnum::Menu, style_name)
-        {
-            content = content.menu_style(move |theme: &Theme| definition.to_menu_style(theme));
-        }
+    // As in the generated code: a pick list's style is for its menu too, and a
+    // menu's own goes first.
+    let styled = |kind, name: &Option<String>| {
+        custom_style_definition(custom_themes, kind, name.as_deref()?)
+    };
+    let menu = styled(ThemePaneEnum::Menu, &props.menu_style_name)
+        .or_else(|| styled(ThemePaneEnum::Picklist, &look.style));
+    if let Some(menu) = menu {
+        content = content.menu_style(move |theme: &Theme| menu.to_menu_style(theme));
     }
 
     content.boxed()
@@ -1903,12 +1906,31 @@ fn build_scrollable_preview<'a>(
         None => column((1..=10).map(|i| text(format!("Scrollable Item {i}")).boxed())).boxed(),
     };
 
+    let look = hierarchy.look(widget);
+    // iced's scrollable has no room inside of its own.
+    let content = match look.padding == iced::Padding::ZERO {
+        true => content,
+        false => container(content).padding(look.padding).boxed(),
+    };
+    let moon = hierarchy.looks().moon();
+    let style_name = look.style;
+
     scrollable(content)
+        .style(move |theme: &Theme, status| {
+            if let Some(moon) = moon {
+                return moonveil::scrollable_style(moon, status, style_name.as_deref());
+            }
+            let usual = scrollable::default(theme, status);
+            let surface = style_name
+                .as_deref()
+                .and_then(|name| resolve_container_style(custom_themes, theme, name));
+            scrollable::Style { container: surface.unwrap_or(usual.container), ..usual }
+        })
         .direction(props.scroll_dir)
         .anchor_x(props.anchor_x)
         .anchor_y(props.anchor_y)
-        .width(props.width)
-        .height(props.height)
+        .width(bound_max(look.width, look.max_width))
+        .height(bound_max(look.height, props.max_height))
         .boxed()
 }
 
@@ -2448,7 +2470,11 @@ fn build_collapsible_preview<'a>(
 
     if let Some(style_name) = selected_widget_style_name(widget, current_view_id, all_views) {
         let style_name = style_name.to_string();
+        let own = custom_style_definition(custom_themes, ThemePaneEnum::Collapsible, &style_name);
         collapsible = collapsible.style(move |theme: &Theme, status| {
+            if let Some(own) = &own {
+                return own.to_collapsible_style(theme);
+            }
             resolve_collapsible_style(theme, status, &style_name)
                 .unwrap_or_else(|| collapsible_widget::default(theme, status))
         });
@@ -2969,11 +2995,15 @@ fn build_popover_preview<'a>(
     if let Some(name) = props.overlay_style_name.as_deref() {
         let name = name.to_string();
 
+        let own = custom_style_definition(custom_themes, ThemePaneEnum::Popover, &name);
         popover = popover.style(move |theme: &Theme| {
             // An M3 style maps every field of the widget's `Style` onto a
             // role, so it replaces the default rather than recolouring it.
             if name == crate::controls::MATERIAL_STYLE {
                 return widgets::m3::popover::material(theme);
+            }
+            if let Some(own) = &own {
+                return own.to_popover_style(theme);
             }
 
             let base = widgets::popover::default(theme);
@@ -3147,11 +3177,15 @@ fn build_menu_preview<'a>(
     if let Some(name) = props.overlay_style_name.as_deref() {
         let name = name.to_string();
 
+        let own = custom_style_definition(custom_themes, ThemePaneEnum::MenuWidget, &name);
         menu = menu.style(move |theme: &Theme| {
             // An M3 style maps every field of the widget's `Style` onto a
             // role, so it replaces the default rather than recolouring it.
             if name == crate::controls::MATERIAL_STYLE {
                 return widgets::m3::menu::material(theme);
+            }
+            if let Some(own) = &own {
+                return own.to_menu_widget_style(theme);
             }
 
             let base = widgets::menu::default(theme);
@@ -3248,11 +3282,15 @@ fn build_layer_preview<'a>(
     if let Some(name) = props.overlay_style_name.as_deref() {
         let name = name.to_string();
 
+        let own = custom_style_definition(custom_themes, ThemePaneEnum::Layer, &name);
         layer = layer.style(move |theme: &Theme| {
             // An M3 style maps every field of the widget's `Style` onto a
             // role, so it replaces the default rather than recolouring it.
             if name == crate::controls::MATERIAL_STYLE {
                 return widgets::m3::layer::material(theme);
+            }
+            if let Some(own) = &own {
+                return own.to_layer_style(theme);
             }
 
             let base = widgets::layer::default(theme);
@@ -3354,6 +3392,12 @@ fn build_toast_preview<'a>(
     // toast look the same.
     if props.overlay_style_name.as_deref() == Some(crate::controls::MATERIAL_STYLE) {
         toasts = toasts.style(widgets::m3::toast::material);
+    } else if let Some(own) = props
+        .overlay_style_name
+        .as_deref()
+        .and_then(|name| custom_style_definition(custom_themes, ThemePaneEnum::Toast, name))
+    {
+        toasts = toasts.style(move |theme: &Theme, variant| own.to_toast_style(theme, variant));
     }
 
     // A toast stack draws over the viewport and takes no space in the layout,

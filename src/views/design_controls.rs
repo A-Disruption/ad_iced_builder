@@ -41,7 +41,7 @@ pub enum Message {
 pub fn update(message: Message, hierarchy: &mut WidgetHierarchy) {
     match message {
         Message::SetRole(ids, role) => each(hierarchy, ids, |widget| {
-            if widget.widget_type == WidgetType::Container {
+            if widget.widget_type.takes_role() {
                 widget.design.role = role.clone();
             }
         }),
@@ -174,7 +174,7 @@ pub fn style_names(
     let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
 
     match (system, kind) {
-        (DesignSystem::Iced, WidgetType::Container) => {
+        (DesignSystem::Iced, WidgetType::Container | WidgetType::Scrollable) => {
             style_options_for_widget_type(custom_styles, ThemePaneEnum::Container)
         }
         (DesignSystem::Iced, WidgetType::Button) => {
@@ -244,7 +244,7 @@ pub fn view<'a>(
 
     let mut fields = Vec::new();
 
-    if kind == WidgetType::Container {
+    if kind.takes_role() {
         fields.push(role_field(design, widgets, ids.clone()));
     }
 

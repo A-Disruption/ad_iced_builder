@@ -811,8 +811,8 @@ impl Reader<'_> {
                 "role" => {
                     let word = self.text(value);
                     match self.book.role(&word) {
-                        _ if kind != WidgetType::Container => {
-                            self.troubles.add(entry.line, "Only a container can have a role");
+                        _ if !kind.takes_role() => {
+                            self.troubles.add(entry.line, "Only a container or a scrollable can have a role");
                         }
                         Ok(role) => widget.design.role = Some(role),
                         Err(problem) => self.troubles.add(entry.line, problem),

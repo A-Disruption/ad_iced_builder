@@ -319,7 +319,9 @@ impl Looks {
             self.in_section.insert(widget.id);
         }
 
-        let role = (widget.widget_type == WidgetType::Container)
+        let role = widget
+            .widget_type
+            .takes_role()
             .then_some(widget.design.role.as_ref())
             .flatten()
             .and_then(|id| design.current().role(id));
@@ -331,7 +333,7 @@ impl Looks {
 
         for prop in Prop::governed(widget.widget_type, design.system) {
             let auto = match widget.widget_type {
-                WidgetType::Container => container_key(prop)
+                WidgetType::Container | WidgetType::Scrollable => container_key(prop)
                     .and_then(|key| Some((role?, role?.values.get(&key)?)))
                     .map(|(role, value)| Auto {
                         value: value.clone(),
@@ -700,6 +702,25 @@ mod tests {
 
         assert_eq!(tree.look(page).height, Length::Fit);
         assert_eq!(tree.look(page).width, Length::Fill);
+    }
+
+    #[test]
+    fn a_scrollable_can_be_a_section() {
+        let mut tree = Tree::new();
+        let column = tree.add(WidgetId(0), WidgetType::Column);
+        let (card, _) = tree.section(column, "card");
+        let scrollable = tree.add(column, WidgetType::Scrollable);
+        let inner = tree.add(scrollable, WidgetType::Column);
+        let label = tree.add(inner, WidgetType::Text);
+        assert!(!Looks::resolve(tree.view.root(), &tree.design).in_section(label));
+
+        tree.widget(scrollable).design.role = Some(RoleId("card".to_string()));
+
+        let (scrollable, card) = (tree.look(scrollable), tree.look(card));
+        assert!(scrollable.style.is_some());
+        assert_eq!(scrollable.style, card.style);
+        assert_eq!(scrollable.padding, card.padding);
+        assert!(Looks::resolve(tree.view.root(), &tree.design).in_section(label));
     }
 
     #[test]

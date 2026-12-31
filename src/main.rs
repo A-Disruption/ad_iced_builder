@@ -5124,10 +5124,20 @@ flows:
             ("rule", theme_and_stylefn_builder::ThemePaneEnum::Rule),
             ("input", theme_and_stylefn_builder::ThemePaneEnum::TextInput),
             ("combo", theme_and_stylefn_builder::ThemePaneEnum::Combobox),
+            ("picklist", theme_and_stylefn_builder::ThemePaneEnum::Picklist),
+            ("panes", theme_and_stylefn_builder::ThemePaneEnum::Panegrid),
+            ("collapsible", theme_and_stylefn_builder::ThemePaneEnum::Collapsible),
+            ("popover", theme_and_stylefn_builder::ThemePaneEnum::Popover),
+            ("menu", theme_and_stylefn_builder::ThemePaneEnum::MenuWidget),
+            ("layer", theme_and_stylefn_builder::ThemePaneEnum::Layer),
+            ("toast", theme_and_stylefn_builder::ThemePaneEnum::Toast),
         ] {
             let _ = app
                 .custom_styles
                 .update(theme_and_stylefn_builder::Message::ChangeView(pane));
+            let _ = app
+                .custom_styles
+                .update(theme_and_stylefn_builder::Message::PreviewOpened(true));
             shoot(&format!("style_{name}_{look}"), [1500.0, 950.0], app.view(editor), &app);
         }
     }

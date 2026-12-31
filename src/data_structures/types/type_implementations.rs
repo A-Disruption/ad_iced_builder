@@ -95,6 +95,11 @@ impl WidgetType {
         }
     }
 
+    /// Whether it can be a section, which has a role: a box with a surface.
+    pub fn takes_role(self) -> bool {
+        matches!(self, WidgetType::Container | WidgetType::Scrollable)
+    }
+
     /// Which section of the picker this type belongs to.
     pub fn category(&self) -> WidgetCategory {
         match self {

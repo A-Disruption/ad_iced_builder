@@ -5,7 +5,7 @@
 //! iced's theme, so it asks Moonveil for the finished appearance; a generated
 //! project runs on Moonveil's own theme and only names the variant.
 
-use iced::widget::{button, checkbox, container, pick_list, rule, text, text_input};
+use iced::widget::{button, checkbox, container, pick_list, rule, scrollable, text, text_input};
 use moonveil::token::Intent;
 use moonveil::widget::button::Variant as ButtonVariant;
 use moonveil::widget::checkbox::Variant as CheckboxVariant;
@@ -109,7 +109,7 @@ pub fn style_names(kind: WidgetType) -> Vec<String> {
     }
 
     match kind {
-        WidgetType::Container => names(CONTAINERS),
+        WidgetType::Container | WidgetType::Scrollable => names(CONTAINERS),
         WidgetType::Text => names(TEXTS),
         WidgetType::Button => names(BUTTONS),
         WidgetType::TextInput => names(INPUTS),
@@ -127,6 +127,20 @@ pub fn container_style(theme: &moonveil::Theme, name: Option<&str>) -> container
         Some((variant, _)) if name == Some(FLOATING) => floating_appearance(theme, variant),
         Some((variant, _)) => appearance(theme, variant),
         None => appearance(theme, ContainerVariant::default()),
+    }
+}
+
+/// The bars are always Moonveil's; the box around what scrolls only has a
+/// surface if it was given one.
+pub fn scrollable_style(
+    theme: &moonveil::Theme,
+    status: scrollable::Status,
+    name: Option<&str>,
+) -> scrollable::Style {
+    let bars = moonveil::widget::scrollable::appearance(theme, status, Default::default());
+    match name {
+        Some(_) => scrollable::Style { container: container_style(theme, name), ..bars },
+        None => bars,
     }
 }
 
@@ -186,7 +200,7 @@ pub fn rule_style(theme: &moonveil::Theme, name: Option<&str>) -> rule::Style {
 /// What a generated project passes to `.class(..)`, or nothing for a default.
 pub fn class_code(kind: WidgetType, name: Option<&str>) -> Option<String> {
     let (module, code) = match kind {
-        WidgetType::Container => ("container", find(CONTAINERS, name)?.1),
+        WidgetType::Container | WidgetType::Scrollable => ("container", find(CONTAINERS, name)?.1),
         WidgetType::Text => ("text", find(TEXTS, name)?.1),
         WidgetType::Button => ("button", find(BUTTONS, name)?.1),
         WidgetType::TextInput => ("text_input", find(INPUTS, name)?.1),

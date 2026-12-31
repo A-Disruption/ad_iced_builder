@@ -4,6 +4,7 @@ use super::events::ViewRefInfo;
 use crate::data_structures::types::type_implementations::*;
 use crate::data_structures::properties::properties::Properties;
 use crate::data_structures::types::types::{Widget, WidgetId, WidgetType};
+use crate::design_system::resolve::Looks;
 use crate::design_system::{Weight, moonveil};
 use crate::enum_builder::TypeSystem;
 use crate::views::theme_and_stylefn_builder::{CustomThemes, ThemePaneEnum};
@@ -37,6 +38,7 @@ pub fn generate_widget_code(
     // whatever is inside it switches back.
     let wants_host = match widget.widget_type {
         WidgetType::Container
+        | WidgetType::Scrollable
         | WidgetType::Row
         | WidgetType::Column
         | WidgetType::Text
@@ -573,6 +575,20 @@ fn resolve_custom_style_fn(
         .then(|| format!("{}::{}", module, style_fn_name(style_name)))
 }
 
+fn resolve_container_style_fn(custom_styles: &CustomThemes, style: &str) -> Option<String> {
+    if has_custom_style(custom_styles, ThemePaneEnum::Container, style) {
+        return Some(format!("styles::container::{}", style_fn_name(style)));
+    }
+    Some(match ContainerStyleType::get(style)? {
+        // The one that takes a color rather than the theme.
+        ContainerStyleType::Background => {
+            "|theme: &Theme| container::background(theme.palette().background.base.color)"
+                .to_string()
+        }
+        _ => format!("container::{}", to_snake_case(style)),
+    })
+}
+
 fn resolve_checkbox_style_fn(custom_styles: &CustomThemes, style_name: &str) -> Option<String> {
     resolve_custom_style_fn(
         custom_styles,
@@ -667,8 +683,9 @@ fn resolve_text_editor_style_fn(custom_styles: &CustomThemes, style_name: &str) 
     )
 }
 
-fn resolve_collapsible_style_fn(style_name: &str) -> Option<String> {
-    match style_name {
+fn resolve_collapsible_style_fn(custom_styles: &CustomThemes, style_name: &str) -> Option<String> {
+    let own = own_style_fn(custom_styles, ThemePaneEnum::Collapsible, style_name);
+    own.or_else(|| match style_name {
         "Default" => Some("widgets::collapsible::default".to_string()),
         "Primary" => Some("widgets::collapsible::primary".to_string()),
         "Success" => Some("widgets::collapsible::success".to_string()),
@@ -678,7 +695,14 @@ fn resolve_collapsible_style_fn(style_name: &str) -> Option<String> {
             Some("widgets::m3::collapsible::material".to_string())
         }
         _ => None,
-    }
+    })
+}
+
+/// A saved style of a widget that is not iced's own, or of the pane grid.
+fn own_style_fn(custom_styles: &CustomThemes, pane: ThemePaneEnum, name: &str) -> Option<String> {
+    let module = crate::styles::more::styles_module(pane)?;
+    has_custom_style(custom_styles, pane, name)
+        .then(|| format!("styles::{module}::{}", style_fn_name(name)))
 }
 
 /// A style closure for one of the overlay widgets, from a preset name.
@@ -686,8 +710,16 @@ fn resolve_collapsible_style_fn(style_name: &str) -> Option<String> {
 /// The widgets crate dropped `generic_overlay`'s named `primary` / `success` /
 /// `danger` / `warning` / `blank` helpers when it split that widget in three,
 /// so the generated code builds the same five over the widget's own default,
-/// the way the preview does. `module` is `popover`, `menu` or `layer`.
-fn resolve_overlay_style_fn(module: &str, style_name: &str) -> Option<String> {
+/// the way the preview does.
+fn resolve_overlay_style_fn(
+    custom_styles: &CustomThemes,
+    pane: ThemePaneEnum,
+    style_name: &str,
+) -> Option<String> {
+    if let Some(own) = own_style_fn(custom_styles, pane, style_name) {
+        return Some(own);
+    }
+    let module = crate::styles::more::page(pane)?.module;
     // The M3 styles are real functions in the widgets crate rather than
     // something built here, so they are named rather than derived.
     if style_name == crate::controls::MATERIAL_STYLE {
@@ -1688,10 +1720,14 @@ fn generate_picklist(
         _ => {}
     }
 
-    if let Some(style_name) = props.menu_style_name.as_deref() {
-        if has_custom_style(custom_styles, ThemePaneEnum::Menu, style_name) {
-            b.add_menu_style("styles::menu", &style_fn_name(style_name));
-        }
+    // The style of a pick list is for its menu too, and a menu's own goes first.
+    let has = |pane, name: &&str| has_custom_style(custom_styles, pane, name);
+    let menu = props.menu_style_name.as_deref().filter(|name| has(ThemePaneEnum::Menu, name));
+    let whole = look.style.as_deref().filter(|name| has(ThemePaneEnum::Picklist, name));
+    if let Some(name) = menu {
+        b.add_menu_style("styles::menu", &style_fn_name(name));
+    } else if let Some(name) = whole {
+        b.add_menu_style("styles::pick_list", &format!("{}_menu", style_fn_name(name)));
     }
 }
 
@@ -2636,25 +2672,7 @@ fn generate_container(
     }
 
     // Style generation — only when a named style has been explicitly assigned
-    let resolve_container_style = |style: &str| -> Option<String> {
-        let is_custom = custom_styles
-            .styles()
-            .get(&ThemePaneEnum::Container)
-            .map(|m| m.contains_key(style))
-            .unwrap_or(false);
-        if is_custom {
-            Some(format!("styles::container::{}", style_fn_name(style)))
-        } else {
-            Some(match ContainerStyleType::get(style)? {
-                // The one that takes a color rather than the theme.
-                ContainerStyleType::Background => {
-                    "|theme: &Theme| container::background(theme.palette().background.base.color)"
-                        .to_string()
-                }
-                _ => format!("container::{}", to_snake_case(style)),
-            })
-        }
-    };
+    let resolve_container_style = |style: &str| resolve_container_style_fn(custom_styles, style);
 
     let default_style = look
         .style
@@ -2695,11 +2713,20 @@ fn generate_scrollable(
     view_refs: &[ViewRefInfo],
 ) {
     let props = &widget.properties;
+    let look = b.looks.look(widget);
+    // iced's scrollable has no room inside of its own.
+    let is_padded = look.padding != Padding::ZERO;
 
     b.indent();
     b.push("scrollable(");
     b.newline();
     b.increase_indent();
+    if is_padded {
+        b.indent();
+        b.push("container(");
+        b.newline();
+        b.increase_indent();
+    }
 
     if use_self {
         if widget.children.is_empty() {
@@ -2736,6 +2763,15 @@ fn generate_scrollable(
         b.push("// child widgets");
     }
 
+    if is_padded {
+        b.newline();
+        b.decrease_indent();
+        b.indent();
+        b.push(")");
+        b.increase_indent();
+        b.add_padding(&look.padding, look.padding_mode);
+        b.decrease_indent();
+    }
     b.newline();
     b.decrease_indent();
     b.indent();
@@ -2762,15 +2798,57 @@ fn generate_scrollable(
         }
     }
 
-    if !matches!(props.width, Length::Shrink) {
-        b.add_width(props.width);
+    let width = bound_max(look.width, look.max_width);
+    if width != Length::Shrink {
+        b.add_width(width);
     }
-
-    if !matches!(props.height, Length::Shrink) {
-        b.add_height(props.height);
+    let height = bound_max(look.height, props.max_height);
+    if height != Length::Shrink {
+        b.add_height(height);
+    }
+    if let Some(style) = scrollable_style_code(&b.looks, widget, custom_styles) {
+        b.dot_method("style", &style);
     }
 
     b.decrease_indent();
+}
+
+/// The surface behind what scrolls. The bars stay what they are.
+fn scrollable_style_code(
+    looks: &Looks,
+    widget: &Widget,
+    custom_styles: &CustomThemes,
+) -> Option<String> {
+    let style = looks.look(widget).style?;
+    // On Moonveil the theme is Moonveil's, which `Theme` does not name.
+    let (theme, surface, usual) = if looks.moon().is_some() {
+        let class = moonveil::class_code(widget.widget_type, Some(&style))?;
+        let (variant, appearance) = match class.strip_suffix(".floating()") {
+            Some(variant) => (variant, "floating_appearance"),
+            None => (class.as_str(), "appearance"),
+        };
+        (
+            "theme",
+            format!("moonveil::widget::container::{appearance}(theme, {variant})"),
+            "moonveil::widget::scrollable::appearance(theme, status, Default::default())",
+        )
+    } else {
+        let surface = match resolve_container_style_fn(custom_styles, &style)? {
+            closure if closure.starts_with('|') => format!("({closure})(theme)"),
+            function => format!("{function}(theme)"),
+        };
+        ("theme: &Theme", surface, "scrollable::default(theme, status)")
+    };
+    Some(format!(
+        "|{theme}, status| scrollable::Style {{ container: {surface}, ..{usual} }}"
+    ))
+}
+
+/// Whether the code of a scrollable names iced's `container`.
+pub fn scrollable_needs_container(looks: &Looks, widget: &Widget) -> bool {
+    let look = looks.look(widget);
+    let named = look.style.as_deref().and_then(ContainerStyleType::get);
+    look.padding != Padding::ZERO || (looks.moon().is_none() && named.is_some())
 }
 
 fn generate_stack(
@@ -2835,7 +2913,7 @@ fn generate_collapsible(
     b: &mut CodeBuilder,
     widget: &Widget,
     names: &HashMap<WidgetId, String>,
-    _custom_styles: &CustomThemes,
+    custom_styles: &CustomThemes,
     use_self: bool,
     type_system: &TypeSystem,
     view_refs: &[ViewRefInfo],
@@ -2864,7 +2942,7 @@ fn generate_collapsible(
                 child,
                 names,
                 use_self,
-                _custom_styles,
+                custom_styles,
                 type_system,
                 view_refs,
             );
@@ -2924,11 +3002,11 @@ fn generate_collapsible(
     let default_style = props
         .custom_style_name
         .as_deref()
-        .and_then(resolve_collapsible_style_fn);
+        .and_then(|name| resolve_collapsible_style_fn(custom_styles, name));
     let alternate_style = props
         .active_style_name
         .as_deref()
-        .and_then(resolve_collapsible_style_fn);
+        .and_then(|name| resolve_collapsible_style_fn(custom_styles, name));
     let (uses_condition, condition) = style_condition_code(widget);
 
     match (&default_style, &alternate_style, &condition, uses_condition) {
@@ -3272,7 +3350,7 @@ fn generate_popover(
     }
 
     if let Some(ref style_name) = props.overlay_style_name
-        && let Some(style_fn) = resolve_overlay_style_fn("popover", style_name)
+        && let Some(style_fn) = resolve_overlay_style_fn(custom_styles, ThemePaneEnum::Popover, style_name)
     {
         b.dot_method("style", &style_fn);
     }
@@ -3490,7 +3568,7 @@ fn generate_menu(
     }
 
     if let Some(ref style_name) = props.overlay_style_name
-        && let Some(style_fn) = resolve_overlay_style_fn("menu", style_name)
+        && let Some(style_fn) = resolve_overlay_style_fn(custom_styles, ThemePaneEnum::MenuWidget, style_name)
     {
         b.dot_method("style", &style_fn);
     }
@@ -3632,7 +3710,7 @@ fn generate_layer(
     }
 
     if let Some(ref style_name) = props.overlay_style_name
-        && let Some(style_fn) = resolve_overlay_style_fn("layer", style_name)
+        && let Some(style_fn) = resolve_overlay_style_fn(custom_styles, ThemePaneEnum::Layer, style_name)
     {
         b.dot_method("style", &style_fn);
     }
@@ -3766,6 +3844,12 @@ fn generate_toast(
     // which keeps the variants apart.
     if props.overlay_style_name.as_deref() == Some(crate::controls::MATERIAL_STYLE) {
         b.dot_method("style", "widgets::m3::toast::material");
+    } else if let Some(own) = props
+        .overlay_style_name
+        .as_deref()
+        .and_then(|name| own_style_fn(custom_styles, ThemePaneEnum::Toast, name))
+    {
+        b.dot_method("style", &own);
     }
 
     let _ = (name, has_custom_name);
