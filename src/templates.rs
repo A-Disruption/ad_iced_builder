@@ -11,6 +11,7 @@
 pub mod builtin;
 pub mod from_struct;
 pub mod own;
+pub mod whole;
 mod wiring;
 
 use iced::Length;
@@ -292,9 +293,8 @@ pub struct TemplateId(pub String);
 pub enum Content {
     /// One that comes with the builder.
     Built(Node),
-    /// One the user saved: what the widget is, and the widget as it is in a
-    /// project file.
-    Saved(WidgetType, serde_json::Value),
+    /// One the user saved.
+    Saved(Box<own::Saved>),
 }
 
 #[derive(Debug, Clone)]
@@ -310,7 +310,7 @@ impl Template {
     pub fn kind(&self) -> WidgetType {
         match &self.content {
             Content::Built(node) => node.kind,
-            Content::Saved(kind, _) => *kind,
+            Content::Saved(saved) => saved.kind,
         }
     }
 
@@ -319,12 +319,20 @@ impl Template {
         matches!(self.content, Content::Saved(..))
     }
 
+    /// What makes it work, if it was saved with that.
+    pub fn whole(&self) -> Option<&whole::Whole> {
+        match &self.content {
+            Content::Saved(saved) => saved.whole.as_ref(),
+            Content::Built(_) => None,
+        }
+    }
+
     /// The widget, ready to go into a project with these types and roles.
     pub fn widget(&self, types: &TypeSystem, design: &Design) -> Result<Widget, String> {
         match &self.content {
             Content::Built(node) => Ok(node.widget()),
-            Content::Saved(_, json) => {
-                let mut widget: Widget = serde_json::from_value(json.clone())
+            Content::Saved(saved) => {
+                let mut widget: Widget = serde_json::from_value(saved.widget.clone())
                     .map_err(|error| format!("{} can't be read: {error}", self.name))?;
                 own::settle_in(&mut widget, types, design);
                 Ok(widget)
@@ -374,7 +382,7 @@ pub fn insert_page(
 }
 
 /// Adds a blank view after the others.
-fn add_view(views: &mut BTreeMap<Uuid, AppView>, name: &str) -> Uuid {
+pub fn add_view(views: &mut BTreeMap<Uuid, AppView>, name: &str) -> Uuid {
     let order = views.values().map(|view| view.order + 1).max().unwrap_or(0);
     let mut view = AppView::new(free_name(views, name), order);
     view.is_main = views.is_empty();
@@ -396,6 +404,17 @@ fn free_name(views: &BTreeMap<Uuid, AppView>, name: &str) -> String {
         })
         .find(|name| !taken.contains(&to_snake_case(name)))
         .expect("some number is free")
+}
+
+/// A name for a page that is no type's either: both become a struct.
+pub fn page_name(views: &BTreeMap<Uuid, AppView>, types: &[&TypeSystem], name: &str) -> String {
+    let structs = types.iter().flat_map(|types| types.structs.values()).map(|def| &def.name);
+    let enums = types.iter().flat_map(|types| types.enums.values()).map(|def| &def.name);
+    let taken: HashSet<_> = structs.chain(enums).map(|name| to_snake_case(name)).collect();
+    match taken.contains(&to_snake_case(name)) {
+        true => free_name(views, &format!("{name} page")),
+        false => free_name(views, name),
+    }
 }
 
 /// Puts a frame around the project's pages and returns the flow that switches
@@ -485,10 +504,22 @@ pub fn insert_shell(
 
 /// Has flows that show a page in the whole window show it in the page switcher
 /// it is in now. Returns the flows this changed, as they were.
-pub fn into_switchers(views: &BTreeMap<Uuid, AppView>, flows: &mut [AppFlow]) -> Vec<AppFlow> {
+///
+/// `was_main` is the view that was the main one before the frame, which flows
+/// that do not name one are about.
+pub fn into_switchers(
+    views: &BTreeMap<Uuid, AppView>,
+    flows: &mut [AppFlow],
+    was_main: Option<Uuid>,
+) -> Vec<AppFlow> {
+    let was_main = was_main.filter(|id| views.get(id).is_some_and(|view| !view.is_main));
     let mut before = Vec::new();
     for flow in flows {
         let old = flow.clone();
+        let names_view = matches!(&flow.trigger, Trigger::Events(rows) if !rows.is_empty());
+        if !names_view && flow.page.is_none() {
+            flow.page = was_main;
+        }
         for node in &mut flow.nodes {
             if let NodeKind::GoTo(Some(Destination::Page(page))) = node.kind {
                 node.kind = wiring::go_to(views, page);
@@ -520,9 +551,14 @@ fn switch_pages(
     flow
 }
 
+/// A page for something to go on.
+pub fn page_with_nothing() -> Widget {
+    builtin::page([]).widget()
+}
+
 /// A page with one section on it, for a section chosen without a place to go.
 pub fn page_with(section: Widget) -> Widget {
-    let mut page = builtin::page([]).widget();
+    let mut page = page_with_nothing();
     page.children[0].children.push(section);
     page
 }

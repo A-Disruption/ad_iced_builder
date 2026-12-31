@@ -1,7 +1,7 @@
 //! The `+` above the views: a new view, blank or from a template.
 
 use crate::ui;
-use crate::ui::widget::{button, column, container, row, rule, scrollable, text, text_input};
+use crate::ui::widget::{button, checkbox, column, container, row, rule, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Widget as _, padding};
 
 use uuid::Uuid;
@@ -11,6 +11,7 @@ use widgets::popover::popover;
 use crate::icon;
 use crate::enum_builder::TypeSystem;
 use crate::templates::from_struct::Shape;
+use crate::templates::whole::Brings;
 use crate::templates::{Place, Template, TemplateId};
 
 pub const SAVE_INPUT_ID: &str = "template-name";
@@ -24,6 +25,12 @@ pub struct State {
     removing: Option<TemplateId>,
     /// What the selected widget would be saved as, while that is being asked.
     pub saving: Option<String>,
+    /// What comes along with it.
+    pub brings: Brings,
+    /// The names of the pages it leads to, whether they come along or not.
+    pub leads_to: Vec<String>,
+    /// Whether those stay behind.
+    pub alone: bool,
     /// Why the user's templates could not be read or saved.
     pub problem: Option<String>,
 }
@@ -55,6 +62,8 @@ pub enum Message {
     /// Opens or closes the question what to save the selected widget as.
     SaveToggled(bool),
     SaveAs(String),
+    /// Whether the pages it leads to come along.
+    WithPages(bool),
     Save,
 }
 
@@ -172,10 +181,7 @@ pub fn save<'a>(state: &'a State) -> Element<'a, Message> {
     let can_save = !name.trim().is_empty();
     let mut question = column![
         text("Save as a template").size(ui::BODY).boxed(),
-        text("With everything in it, for any project.")
-            .size(ui::SMALL)
-            .style(text::secondary)
-            .boxed(),
+        text(brings(&state.brings)).size(ui::SMALL).style(text::secondary).boxed(),
         row![
             text_input("Name", name)
                 .id(SAVE_INPUT_ID)
@@ -191,6 +197,12 @@ pub fn save<'a>(state: &'a State) -> Element<'a, Message> {
         .boxed(),
     ]
     .spacing(6);
+    if !state.leads_to.is_empty() {
+        let label = format!("With the pages it leads to: {}", state.leads_to.join(", "));
+        question = question.push(
+            checkbox(!state.alone).label(label).text_size(ui::SMALL).on_toggle(Message::WithPages).boxed(),
+        );
+    }
     if let Some(problem) = &state.problem {
         question = question.push(text(problem).size(ui::SMALL).style(text::danger).boxed());
     }
@@ -204,6 +216,28 @@ pub fn save<'a>(state: &'a State) -> Element<'a, Message> {
         .dismiss_on_outside_press(true)
         .on_toggle(Message::SaveToggled)
         .boxed()
+}
+
+/// What a template takes along, in words.
+fn brings(brings: &Brings) -> String {
+    let count = |number: usize, one: &str| match number {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        _ => Some(format!("{number} {one}s")),
+    };
+    let all: Vec<String> = [
+        count(brings.flows, "flow"),
+        count(brings.state, "field of state").map(|text| text.replace("states", "state").replace("field ", if brings.state == 1 { "field " } else { "fields " })),
+        count(brings.types, "type"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    match &all[..] {
+        [] => "With everything in it, for any project.".to_string(),
+        [one] => format!("With everything in it and {one}."),
+        [first @ .., last] => format!("With everything in it, {} and {last}.", first.join(", ")),
+    }
 }
 
 fn title<'a>(heading: &'a str) -> Element<'a, Message> {

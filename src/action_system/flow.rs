@@ -23,6 +23,10 @@ pub struct AppFlow {
     pub name: String,
     pub enabled: bool,
     pub trigger: Trigger,
+    /// The view it is about, where its trigger does not say and that is not
+    /// the main one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<Uuid>,
     #[serde(with = "crate::persistence::serde_iced::point")]
     pub trigger_position: Point,
     /// In the order they are drawn.
@@ -425,6 +429,7 @@ impl AppFlow {
             name: name.into(),
             enabled: true,
             trigger,
+            page: None,
             trigger_position: Point::new(60.0, 80.0),
             nodes: Vec::new(),
             wires: Vec::new(),

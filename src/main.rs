@@ -127,7 +127,7 @@ struct AdUiBuilder {
 
     /// The tree row under the cursor, which is the only row that shows its
     /// actions.
-    hovered_row: Option<WidgetId>,
+    hovered_row: Option<(Uuid, WidgetId)>,
 
     /// Where the inspector's two dividers sit.
     inspector_splits: views::inspector::Splits,
@@ -788,6 +788,48 @@ impl AdUiBuilder {
                         // `ViewMessage::WidgetTree` — the add-widget picker's
                         // included.
                         let msg = match msg {
+                            // Hover is only ever about which row draws its
+                            // actions, so it stops here rather than travelling
+                            // down into the hierarchy.
+                            add_views::Message::InTree(
+                                view,
+                                widget_tree::Message::RowEntered(row),
+                            ) => {
+                                self.hovered_row = Some((view, row));
+                                return Task::none();
+                            }
+                            add_views::Message::InTree(view, widget_tree::Message::RowLeft(row)) => {
+                                // Leaving A and entering B publish in no
+                                // guaranteed order, so a late exit must not
+                                // clear the hover B has already claimed.
+                                if self.hovered_row == Some((view, row)) {
+                                    self.hovered_row = None;
+                                }
+                                return Task::none();
+                            }
+                            // The picker of a view that was just left, which
+                            // is closed already.
+                            add_views::Message::InTree(
+                                view,
+                                widget_tree::Message::Picker(
+                                    views::widget_picker::Message::Toggled(_, false),
+                                ),
+                            ) if view != self.selected_view_id => {
+                                return Task::none();
+                            }
+                            // Rows go by a number that other views have, too, so
+                            // the view has to be the selected one first.
+                            add_views::Message::InTree(view, msg) => {
+                                self.select_view(view);
+                                add_views::Message::TreeMessage(msg)
+                            }
+                            add_views::Message::ViewSelected(view) => {
+                                self.select_view(view);
+                                return Task::none();
+                            }
+                            other => other,
+                        };
+                        let msg = match msg {
                             add_views::Message::Schema(msg) => {
                                 return self
                                     .update(Message::ViewMessages(ViewMessage::SchemaPage(msg)));
@@ -800,15 +842,6 @@ impl AdUiBuilder {
                             )) => {
                                 return self.handle_picker(picker_msg);
                             }
-                            // Hover is only ever about which row draws its
-                            // actions, so it stops here rather than travelling
-                            // down into the hierarchy.
-                            add_views::Message::TreeMessage(widget_tree::Message::RowEntered(
-                                row,
-                            )) => {
-                                self.hovered_row = Some(row);
-                                return Task::none();
-                            }
                             add_views::Message::TreeMessage(widget_tree::Message::RowFocused(
                                 row,
                             )) => {
@@ -819,18 +852,6 @@ impl AdUiBuilder {
                                 widget_tree::Message::IconGridScrolled(widget_id, start, snap),
                             ) => {
                                 return self.slide_icon_grid(widget_id, start, snap);
-                            }
-                            add_views::Message::TreeMessage(widget_tree::Message::RowLeft(
-                                row,
-                            )) => {
-                                // Leaving A and entering B publish in no
-                                // guaranteed order, so a late exit must not
-                                // clear the hover B has already claimed.
-                                if self.hovered_row == Some(row) {
-                                    self.hovered_row = None;
-                                }
-
-                                return Task::none();
                             }
                             other => other,
                         };
@@ -844,6 +865,9 @@ impl AdUiBuilder {
                         ) = &msg
                         {
                             if let (1, Some(&id)) = (ids.len(), ids.iter().next()) {
+                                // A tree says nothing of a focus that is where
+                                // it was before another view had it.
+                                self.focused_row = Some(WidgetId(id));
                                 self.update_widget_preview_content_for(WidgetId(id));
                             }
                         }
@@ -1773,6 +1797,8 @@ impl AdUiBuilder {
 
     fn regenerate_code(&mut self) {
         self.unsaved_changes = true;
+        // Pasting can make one.
+        schema::break_loops(&mut self.views);
 
         for view in self.views.values_mut() {
             view.hierarchy.refresh_looks(&self.design);
@@ -2066,6 +2092,16 @@ impl AdUiBuilder {
         Task::none()
     }
 
+    /// Goes to another view. What is known of rows is about the one before.
+    fn select_view(&mut self, view: Uuid) {
+        if self.selected_view_id != view && self.views.contains_key(&view) {
+            self.selected_view_id = view;
+            self.focused_row = None;
+            self.widget_picker.dismiss();
+            self.update_widget_preview_content();
+        }
+    }
+
     /// The one widget the inspector is showing.
     fn selected_widget(&self) -> Option<&data_structures::types::types::Widget> {
         let hierarchy = &self.views.get(&self.selected_view_id)?.hierarchy;
@@ -2074,6 +2110,38 @@ impl AdUiBuilder {
             (Some(id), None) => hierarchy.get_widget_by_id(*id),
             _ => None,
         }
+    }
+
+    /// A widget of the selected view with what makes it work.
+    fn template_of(&self, widget: WidgetId, others: bool) -> Result<templates::whole::Whole, String> {
+        let from = templates::whole::From {
+            views: &self.views,
+            types: &self.type_system,
+            flows: &self.flows,
+            design: &self.design,
+        };
+        templates::whole::Whole::take(from, self.selected_view_id, widget, others)
+    }
+
+    /// What to suggest calling a template made from a widget.
+    fn template_name(&self, widget: &data_structures::types::types::Widget) -> String {
+        let page = &self.views[&self.selected_view_id];
+        title_of(widget).unwrap_or_else(|| match page.hierarchy.root().id == widget.id {
+            true => page.name.clone(),
+            false => widget.widget_type.label().to_string(),
+        })
+    }
+
+    /// Looks up what the selected widget would take along as a template.
+    fn look_what_comes_along(&mut self) {
+        let Some(id) = self.selected_widget().map(|widget| widget.id) else {
+            return;
+        };
+        let is_page = self.views[&self.selected_view_id].hierarchy.root().id == id;
+        let all = self.template_of(id, is_page).map(|whole| whole.brings()).unwrap_or_default();
+        let alone = self.template_of(id, false).map(|whole| whole.brings()).unwrap_or_default();
+        self.template_state.leads_to = all.pages.clone();
+        self.template_state.brings = if self.template_state.alone { alone } else { all };
     }
 
     /// Saves the selected widget as a template, for every project.
@@ -2085,7 +2153,14 @@ impl AdUiBuilder {
             return;
         };
 
-        let saved = templates::own::from_widget(&name, widget).and_then(|template| {
+        let whole = match self.template_of(widget.id, !self.template_state.alone) {
+            Ok(whole) => whole,
+            Err(problem) => {
+                self.template_state.problem = Some(problem);
+                return;
+            }
+        };
+        let saved = templates::own::from_widget(&name, widget, Some(whole)).and_then(|template| {
             if let Some(path) = templates::own::path() {
                 templates::own::add(&path, &template)?;
             }
@@ -2159,14 +2234,21 @@ impl AdUiBuilder {
             }
             Picker::SaveToggled(open) => {
                 self.template_state.saving =
-                    open.then(|| self.selected_widget().map(template_name)).flatten();
+                    open.then(|| self.selected_widget().map(|widget| self.template_name(widget))).flatten();
                 if self.template_state.saving.is_some() {
+                    self.template_state.alone = false;
+                    self.look_what_comes_along();
                     return iced::widget::operation::focus(views::template_picker::SAVE_INPUT_ID);
                 }
                 return Task::none();
             }
             Picker::SaveAs(name) => {
                 self.template_state.saving = Some(name);
+                return Task::none();
+            }
+            Picker::WithPages(with) => {
+                self.template_state.alone = !with;
+                self.look_what_comes_along();
                 return Task::none();
             }
             Picker::Save => {
@@ -2192,6 +2274,29 @@ impl AdUiBuilder {
             return Task::none();
         };
 
+        if let Some(whole) = template.whole() {
+            self.push_undo();
+            let into = templates::whole::Into {
+                views: &mut self.views,
+                types: &mut self.type_system,
+                design: &mut self.design,
+                flows: &self.flows,
+            };
+            let selected = &mut self.selected_view_id;
+            let made = match template.place {
+                templates::Place::Section => {
+                    let page = templates::page_with_nothing();
+                    let name = templates::page_name(into.views, &[&*into.types, &whole.types], &template.name);
+                    templates::insert_page(into.views, selected, &name, page);
+                    let place = into.views[selected].hierarchy.root().children[0].id;
+                    whole.insert_section(into, *selected, place)
+                }
+                _ => whole.insert_pages(into, selected, &template.name),
+            };
+            self.finish_template(made);
+            return Task::none();
+        }
+
         let widget = match template.widget(&self.type_system, &self.design) {
             Ok(widget) => widget,
             Err(problem) => {
@@ -2210,6 +2315,7 @@ impl AdUiBuilder {
                     .values()
                     .find(|window| window.windowtype == WindowEnum::Visualizer)
                     .and_then(|window| window.config.title_bar_view_id);
+                let was_main = views.values().find(|view| view.is_main).map(|view| view.id);
                 let flow = templates::insert_shell(views, selected, shell, title_bar);
 
                 self.undo_stack
@@ -2218,7 +2324,7 @@ impl AdUiBuilder {
                     .flows
                     .extend(flow.clone());
                 self.flows.extend(flow);
-                let changed = templates::into_switchers(&self.views, &mut self.flows);
+                let changed = templates::into_switchers(&self.views, &mut self.flows, was_main);
                 self.undo_stack.last_mut().expect("just pushed").changed = changed;
             }
             (Place::Section, _) => {
@@ -2233,6 +2339,27 @@ impl AdUiBuilder {
         self.focused_row = None;
         self.regenerate_code();
         Task::none()
+    }
+
+    /// Adds the flows of a template that was put in, or takes back the step
+    /// if it could not be.
+    fn finish_template(&mut self, made: Result<Vec<action_system::flow::AppFlow>, String>) -> bool {
+        self.focused_row = None;
+        match made {
+            Ok(flows) => {
+                self.undo_stack.last_mut().expect("just pushed").flows.extend(flows.clone());
+                self.flows.extend(flows);
+                self.regenerate_code();
+                true
+            }
+            Err(problem) => {
+                if let Some(step) = self.undo_stack.pop() {
+                    self.restore(step);
+                }
+                self.template_state.problem = Some(problem);
+                false
+            }
+        }
     }
 
     /// Moves the icon grid's window of results, and puts the view back.
@@ -2441,6 +2568,27 @@ impl AdUiBuilder {
 
         self.push_undo();
 
+        let whole = match &pick {
+            Pick::Template(id) => {
+                let template = self.templates.iter().find(|it| it.id == *id);
+                template.and_then(|template| template.whole()).cloned()
+            }
+            Pick::Widget(_) => None,
+        };
+        if let Some(whole) = whole {
+            let into = templates::whole::Into {
+                views: &mut self.views,
+                types: &mut self.type_system,
+                design: &mut self.design,
+                flows: &self.flows,
+            };
+            let made = whole.insert_section(into, self.selected_view_id, parent_id);
+            if !self.finish_template(made) {
+                return Task::none();
+            }
+            return self.after_adding(parent_id);
+        }
+
         let view = self
             .views
             .get_mut(&self.selected_view_id)
@@ -2464,7 +2612,11 @@ impl AdUiBuilder {
         }
 
         self.regenerate_code();
+        self.after_adding(parent_id)
+    }
 
+    /// Leaves the picker open for more, if there can be more.
+    fn after_adding(&mut self, parent_id: WidgetId) -> Task<Message> {
         let view = self
             .views
             .get(&self.selected_view_id)
@@ -2942,19 +3094,20 @@ fn load_templates() -> (Vec<templates::Template>, views::template_picker::State)
     (all, state)
 }
 
-/// What to suggest calling a template made from a widget.
-fn template_name(widget: &data_structures::types::types::Widget) -> String {
+/// What a widget is called, or what it says at the top.
+fn title_of(widget: &data_structures::types::types::Widget) -> Option<String> {
     fn title(widget: &data_structures::types::types::Widget) -> Option<&str> {
         let is_text = widget.widget_type == data_structures::types::types::WidgetType::Text;
-        if is_text && widget.design.lead {
+        // A title that is worked out is no name.
+        if is_text && widget.design.lead && !widget.properties.text_content.contains('{') {
             return Some(&widget.properties.text_content);
         }
         widget.children.iter().find_map(title)
     }
 
     match widget.properties.widget_name.trim() {
-        "" => title(widget).unwrap_or(widget.widget_type.label()).to_string(),
-        name => templates::from_struct::in_words(name),
+        "" => title(widget).map(str::to_string),
+        name => Some(templates::from_struct::in_words(name)),
     }
 }
 
@@ -3559,6 +3712,254 @@ mod tests {
         assert_eq!(app.generated_files["main.rs"], main);
         let _ = app.update(Message::Undo);
         assert_eq!((app.views.len(), app.flows.len()), (1, 1));
+    }
+
+    #[test]
+    fn a_tree_that_is_not_of_the_selected_view_selects_there() {
+        use add_views::Message as Views;
+        use widget_tree::Message as Tree;
+
+        fn send(app: &mut AdUiBuilder, msg: Views) {
+            let _ = app.update(Message::ViewMessages(ViewMessage::AddViews(msg)));
+        }
+
+        let mut app = orders_app();
+        let orders = app.selected_view_id;
+        let column = app.views[&orders].hierarchy.root().children[0].id;
+        send(&mut app, Views::Template(views::template_picker::Message::Blank));
+        let blank = app.selected_view_id;
+        assert_ne!(orders, blank);
+
+        // The pointer alone changes nothing.
+        send(&mut app, Views::InTree(orders, Tree::RowEntered(column)));
+        assert_eq!((app.selected_view_id, app.hovered_row), (blank, Some((orders, column))));
+
+        send(&mut app, Views::InTree(orders, Tree::SelectWidgets([column.0].into())));
+        assert_eq!(app.selected_view_id, orders);
+        let selected = app.selected_widget().map(|widget| (widget.id, widget.widget_type));
+        assert_eq!(selected, Some((column, WidgetType::Column)));
+        assert_eq!(app.focused_row, Some(column));
+
+        // A picker that closes because something else was pressed.
+        let closed = views::widget_picker::Message::Toggled(column, false);
+        send(&mut app, Views::InTree(blank, Tree::Picker(closed)));
+        assert_eq!(app.selected_view_id, orders);
+
+        // The row that had the focus is of another view now.
+        send(&mut app, Views::ViewSelected(blank));
+        assert_eq!((app.selected_view_id, app.focused_row), (blank, None));
+    }
+
+    #[test]
+    fn a_view_is_not_shown_inside_itself() {
+        let mut app = orders_app();
+        let outer = app.selected_view_id;
+        let blank = add_views::Message::Template(views::template_picker::Message::Blank);
+        let _ = app.update(Message::ViewMessages(ViewMessage::AddViews(blank)));
+        let inner = app.selected_view_id;
+        let show = |app: &mut AdUiBuilder, page: Uuid, shown: &[Uuid]| {
+            let hierarchy = &mut app.views.get_mut(&page).unwrap().hierarchy;
+            let root = hierarchy.root().id;
+            let column = match hierarchy.root().children.first() {
+                Some(column) => column.id,
+                None => hierarchy.add_child(root, WidgetType::Column).unwrap(),
+            };
+            let id = hierarchy.add_child(column, WidgetType::ViewReference).unwrap();
+            let widget = hierarchy.get_widget_by_id_mut(id).unwrap();
+            widget.properties.referenced_view_id = Some(shown[0]);
+            widget.properties.extra_view_ids = shown[1..].to_vec();
+        };
+        show(&mut app, outer, &[inner]);
+        app.regenerate_code();
+        assert!(schema::is_in(&app.views, outer, inner) && !schema::is_in(&app.views, inner, outer));
+
+        // Itself, and what shows it: both go, and the outer one stays.
+        show(&mut app, inner, &[inner, outer]);
+        app.regenerate_code();
+        assert!(schema::is_in(&app.views, outer, inner) && !schema::is_in(&app.views, inner, outer));
+        assert!(schema::break_loops(&mut app.views).is_empty());
+    }
+
+    fn opened(text: &str) -> AdUiBuilder {
+        AdUiBuilder::from_project_data(persistence::deserialize_project(text).unwrap())
+    }
+
+    /// The selected view, or a widget of it, saved as a template.
+    fn saved(app: &mut AdUiBuilder, name: &str, widget: Option<WidgetId>) -> templates::Template {
+        use views::template_picker::Message as Picker;
+
+        let hierarchy = &mut app.views.get_mut(&app.selected_view_id).unwrap().hierarchy;
+        let widget = widget.unwrap_or(hierarchy.root().id);
+        hierarchy.set_selected_ids([widget].into());
+        for msg in [Picker::SaveToggled(true), Picker::SaveAs(name.to_string()), Picker::Save] {
+            let msg = add_views::Message::Template(msg);
+            let _ = app.update(Message::ViewMessages(ViewMessage::AddViews(msg)));
+        }
+        assert_eq!(app.template_state.problem, None);
+        app.templates.last().unwrap().clone()
+    }
+
+    fn put_in(app: &mut AdUiBuilder, template: &templates::Template) {
+        if !app.templates.iter().any(|other| other.id == template.id) {
+            app.templates.push(template.clone());
+        }
+        add_template(app, &template.id.0);
+        assert_eq!(app.template_state.problem, None);
+    }
+
+    /// What the project says as a file, once it is known to work.
+    fn working(app: &mut AdUiBuilder) -> String {
+        app.refresh_run();
+        assert_eq!(app.run.problems().map(|it| it.text.clone()).collect::<Vec<_>>(), [""; 0]);
+        let text = project_file::write(&app.project_data());
+        if let Err(troubles) = project_file::read(&text) {
+            panic!("{troubles:#?}\n{text}");
+        }
+        text
+    }
+
+    #[test]
+    fn pages_saved_as_templates_bring_what_makes_them_work() {
+        let mut app = opened(include_str!("command/books.adui"));
+        let books = saved(&mut app, "Library", None);
+        let brings = books.whole().unwrap().brings();
+        assert_eq!(brings.flows, app.flows.len());
+        assert_eq!(brings.pages, ["Book details", "On the shelf", "Lent out"]);
+        let mut app = opened(include_str!("command/hours.adui"));
+        let hours = saved(&mut app, "Timesheet", None);
+        assert_eq!(hours.whole().unwrap().brings().flows, app.flows.len());
+
+        let (mut app, _) = AdUiBuilder::new();
+        let first = app.selected_view_id;
+        put_in(&mut app, &books);
+        assert_eq!((app.selected_view_id, app.views.len(), app.flows.len()), (first, 4, 10));
+        assert!(app.views[&first].is_main);
+        working(&mut app);
+        put_in(&mut app, &hours);
+        assert_eq!((app.views.len(), app.flows.len(), app.type_system.structs.len()), (7, 15, 4));
+        let once = working(&mut app);
+
+        // Again: pages and flows of its own, but the same types.
+        put_in(&mut app, &books);
+        assert_eq!((app.views.len(), app.flows.len(), app.type_system.structs.len()), (11, 25, 4));
+        working(&mut app);
+        let _ = app.update(Message::Undo);
+        assert_eq!(working(&mut app), once);
+    }
+
+    #[test]
+    fn a_type_of_the_same_name_that_differs_gets_another_name() {
+        let mut app = opened(include_str!("command/books.adui"));
+        let books = saved(&mut app, "Library", None);
+        let changed = include_str!("command/books.adui").replace("lent_on: Option<Date>", "lent_on: Option<Date>\n      shelf: String");
+        let mut app = opened(&changed);
+        put_in(&mut app, &books);
+        let names: Vec<&str> = app.type_system.structs.values().map(|def| def.name.as_str()).collect();
+        assert!(names.contains(&"Book") && names.contains(&"Book2"), "{names:?}");
+        assert!(working(&mut app).contains("make: Book2"));
+    }
+
+    #[test]
+    fn a_section_brings_its_flows_and_state() {
+        let mut app = opened(include_str!("../examples/order_screen.adui"));
+        let page = app.selected_view_id;
+        let inside = app.views[&page].hierarchy.root().children[0].id;
+        let (flows, state) = (app.flows.len(), app.views[&page].custom_state.len());
+        let button = {
+            let mut found = None;
+            schema::each_widget(app.views[&page].hierarchy.root(), &mut |widget| {
+                found = found.or((widget.widget_type == WidgetType::Button).then_some(widget.id));
+            });
+            found.unwrap()
+        };
+        let section = saved(&mut app, "Order", Some(inside));
+        let small = saved(&mut app, "One button", Some(button)).whole().unwrap().brings();
+        assert!(small.flows < flows && small.pages.is_empty(), "{small:?}");
+        let brings = section.whole().unwrap().brings();
+        assert!(brings.flows > 0 && brings.state > 0, "{brings:?}");
+
+        let (mut other, _) = AdUiBuilder::new();
+        put_in(&mut other, &section);
+        assert_eq!(other.flows.len(), brings.flows);
+        assert_eq!(other.views[&other.selected_view_id].name, "Order page");
+        working(&mut other);
+
+        // Beside the first one, on the page that has the state already.
+        let root = app.views[&page].hierarchy.root().children[0].id;
+        let pick = views::widget_picker::Pick::Template(section.id.clone());
+        let _ = app.add_from_picker(root, pick);
+        assert_eq!(app.views[&page].custom_state.len(), state);
+        assert_eq!(app.flows.len(), flows + brings.flows);
+        working(&mut app);
+    }
+
+    /// An open list in a flow, and what is asked when a template is saved.
+    #[test]
+    #[ignore = "draws pictures to look at"]
+    fn popup_pictures() {
+        use action_system::editor::Message as Edit;
+        use iced::keyboard::key::Named;
+
+        let mut app = match std::env::var("PROJECT") {
+            Ok(path) => opened(&std::fs::read_to_string(path).unwrap()),
+            Err(_) => opened(include_str!("command/books.adui")),
+        };
+        let page = app.selected_view_id;
+        let root = app.views[&page].hierarchy.root().id;
+        app.views.get_mut(&page).unwrap().hierarchy.set_selected_ids([root].into());
+        let msg = add_views::Message::Template(views::template_picker::Message::SaveToggled(true));
+        let _ = app.update(Message::ViewMessages(ViewMessage::AddViews(msg)));
+        let editor = window::Id::unique();
+        for (id, kind) in [(editor, WindowEnum::Editor), (window::Id::unique(), WindowEnum::Visualizer)] {
+            app.windows.insert(id, Window::new(id, kind));
+        }
+        shoot("save_template", [1500.0, 950.0], app.view(editor), &app);
+
+        let id = app.flows.iter().find(|flow| ["Add book", "Create project"].contains(&&*flow.name)).unwrap().id;
+        let _ = app.update(Message::ViewMessages(ViewMessage::Flows(Edit::Opened(id))));
+        let settings = iced::Settings {
+            fonts: icon::FONTS.iter().map(|font| (*font).into()).collect(),
+            ..Default::default()
+        };
+        let folder = code_gen_version_two::build_dir().join("pictures");
+        let at = std::env::var("AT").unwrap_or_default();
+        let at: Vec<f32> = at.split(',').filter_map(|n| n.parse().ok()).collect();
+        let page =
+            action_system::editor::view(&app.flows, &app.flow_editor, &app.flow_choices, &app.run)
+                .map(|msg| Message::ViewMessages(ViewMessage::Flows(msg)))
+                .boxed();
+        let mut ui = iced_test::Simulator::with_size(settings, [1500.0, 900.0], page);
+        let theme = app.settings.look.theme();
+        let _ = ui.tap_key(Named::Shift);
+        let _ = ui.snapshot(theme).expect("drawn");
+        if let [x, y] = at[..] {
+            ui.point_at(iced::Point::new(x, y));
+            let _ = ui.simulate(iced_test::simulator::click());
+        }
+        let _ = std::fs::remove_file(folder.join("open_list-wgpu.png"));
+        ui.snapshot(theme).expect("drawn").matches_image(folder.join("open_list")).expect("saved");
+    }
+
+    /// Every one of FILES as a template, all of them in one new project that
+    /// is written to OUT.
+    #[test]
+    #[ignore = "needs FILES and OUT"]
+    fn templates_of_choice() {
+        let (mut all, _) = AdUiBuilder::new();
+        for file in std::env::var("FILES").unwrap().split(';') {
+            let mut app = opened(&std::fs::read_to_string(file).unwrap());
+            let main = app.views.values().find(|view| view.is_main).unwrap();
+            app.selected_view_id = main.id;
+            let name = main.name.clone();
+            let template = saved(&mut app, &name, None);
+            println!("{name}: {:?} of {} flows", template.whole().unwrap().brings(), app.flows.len());
+            put_in(&mut all, &template);
+            working(&mut all);
+        }
+        let out = std::env::var("OUT").unwrap();
+        std::fs::write(&out, working(&mut all)).unwrap();
+        add_template(&mut all, "App shell");
+        std::fs::write(out.replace(".adui", "-shell.adui"), working(&mut all)).unwrap();
     }
 
     #[test]

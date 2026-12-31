@@ -784,6 +784,23 @@ fn read_root(root: &Node, troubles: &mut Troubles) -> Read {
         data.views.insert(*id, view);
     }
 
+    // Before anything goes through what is shown where.
+    for id in data.views.keys() {
+        crate::schema::each_widget(data.views[id].hierarchy.root(), &mut |widget| {
+            for shown in crate::schema::shows(widget) {
+                if crate::schema::is_in(&data.views, shown, *id) {
+                    let line = lines.widgets.get(&(*id, widget.id)).copied().unwrap_or_default();
+                    let (page, shown) = (book.page_word(*id), book.page_word(shown));
+                    troubles.add(line, match page == shown {
+                        true => format!("The page `{page}` cannot show itself"),
+                        false => format!("`{shown}` shows `{page}` already, so `{page}` cannot show `{shown}`"),
+                    });
+                }
+            }
+        });
+    }
+    crate::schema::break_loops(&mut data.views);
+
     let project = Project::new(&data.views, types, &[], None);
     let mut all = Vec::new();
     for (entry, (id, name)) in flow_nodes.iter().zip(&flow_names) {

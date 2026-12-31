@@ -22,7 +22,11 @@ pub enum Message {
     RemoveView(Uuid),
     RenameView(Uuid, String),
     ToggleExplain(Uuid),
+    /// Something about the selected view's widgets.
     TreeMessage(widget_tree::Message),
+    /// Handled by the app: something in the tree of a view, which need not be
+    /// the selected one. A tree stays open while another view gets selected.
+    InTree(Uuid, widget_tree::Message),
     /// Handled by the app: a new view, blank or from a template.
     Template(template_picker::Message),
     /// Handled by the app: a change to the view's state.
@@ -113,7 +117,7 @@ pub fn update<'a>(
                 view.show_widget_bounds = !view.show_widget_bounds;
             }
         }
-        Message::Schema(_) | Message::Template(_) => {}
+        Message::Schema(_) | Message::Template(_) | Message::InTree(..) => {}
     }
     Task::none()
 }
@@ -123,13 +127,20 @@ pub fn view<'a>(
     type_system: &'a TypeSystem,
     schema: &'a schema_page::State,
     picker: &'a crate::views::widget_picker::PickerState,
-    hovered: Option<crate::data_structures::types::types::WidgetId>,
+    hovered: Option<(Uuid, crate::data_structures::types::types::WidgetId)>,
 ) -> Element<'a, Message> {
     let sorted_list = sorted_views(views, ViewSortMode::InsertionOrder);
 
     let view_list: Vec<_> = sorted_list
         .iter()
         .map(|view| {
+            let id = *view.0;
+            let hovered = hovered.filter(|(of, _)| *of == id).map(|(_, row)| row);
+            // The tree goes by the view, so that one does not take over the
+            // selected rows of another when their order changes.
+            let tree = crate::widget_tree::view(&view.1.hierarchy, picker, hovered)
+                .map(move |message| Message::InTree(id, message))
+                .boxed();
             collapsible(
                 &view.1.name,
                 iced::widget::Column::new()
@@ -138,11 +149,7 @@ pub fn view<'a>(
                             .map(Message::Schema)
                             .boxed()
                     }))
-                    .push(
-                        crate::widget_tree::view(&view.1.hierarchy, picker, hovered)
-                            .map(Message::TreeMessage)
-                            .boxed(),
-                    ),
+                    .push(iced::widget::keyed::Column::with_children([(id, tree)]).boxed()),
             )
             .style(ui::fold)
             .text_size(ui::BODY)

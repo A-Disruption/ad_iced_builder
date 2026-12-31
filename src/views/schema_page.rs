@@ -8,7 +8,7 @@ use crate::ui;
 use crate::ui::widget::{
     hint,
     button, checkbox, column, container, pick_list, responsive, row, rule, space, stack, text, text_input,
-    tooltip,
+    tooltip, wide_list,
 };
 use iced::{Alignment, Color, Element, Fill, Length, Point, Size, Theme, Vector};
 use iced_nodegraph::prelude::*;
@@ -738,18 +738,24 @@ fn row_editor<'a>(
         let base = field_type.base().clone();
         let selected = TypeChoice::new(base.clone(), types);
         let options = TypeChoice::all(types, &base);
+        let names = options.iter().map(ToString::to_string).collect();
         let many = Many::of(field_type);
         let current = field_type.clone();
 
         let mut line = iced::widget::row![
-            pick_list(Some(selected), options, ToString::to_string)
-                .on_select(move |choice: TypeChoice| {
-                    let field_type = current.with_base(&choice.field_type);
-                    Message::Edit(Edit::SetType(table_id, id, field_type))
-                })
-                .text_size(ui::SMALL)
-                .padding([4, 8])
-                .width(Fill),
+            wide_list(
+                pick_list(Some(selected), options, ToString::to_string)
+                    .on_select(move |choice: TypeChoice| {
+                        let field_type = current.with_base(&choice.field_type);
+                        Message::Edit(Edit::SetType(table_id, id, field_type))
+                    })
+                    .text_size(ui::SMALL)
+                    .padding([4, 8])
+                    .width(Fill),
+                names,
+                ui::SMALL,
+                8.0,
+            ),
             pick_list(Some(many), Many::ALL, ToString::to_string)
                 .on_select(move |many: Many| {
                     Message::Edit(Edit::SetType(table_id, id, many.of_base(base.clone())))
@@ -859,7 +865,7 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
                 let names: Vec<_> =
                     def.fields.iter().filter(can).map(|field| field.name.clone()).collect();
                 let shown = crate::database::shown(def).map(|field| field.name.clone());
-                let choose = pick_list(shown, names, String::clone)
+                let choose = pick_list(shown, names.clone(), String::clone)
                     .on_select(move |name| {
                         let field = def.fields.iter().find(|field| field.name == name);
                         let id = field.map(|field| field.id).unwrap_or_default();
@@ -868,7 +874,10 @@ fn panel<'a>(state: &'a State, types: &'a TypeSystem, table: &'a Table) -> Eleme
                     .text_size(ui::SMALL)
                     .width(Fill);
                 content = content.push(
-                    row![text("A link to it shows").size(ui::SMALL), choose]
+                    row![
+                        text("A link to it shows").size(ui::SMALL),
+                        wide_list(choose, names, ui::SMALL, 10.0),
+                    ]
                         .spacing(8)
                         .align_y(Alignment::Center)
                         .boxed(),

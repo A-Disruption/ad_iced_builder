@@ -1,17 +1,18 @@
 //! What a project's structs, enums and state are used for, and how they hang
 //! together.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::action_system::CustomStateField;
 use crate::action_system::flow::AppFlow;
+use crate::code_gen_version_two::events::collect_view_refs;
 use crate::logic::flows::{formulas_mut, home, renamed_field, with_names};
 use crate::logic::parts::{self, mentions};
 use crate::logic::project::{could_keep, kept};
-use crate::data_structures::types::types::{AppView, Widget, WidgetId};
+use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
 use crate::enum_builder::{self, FieldDef, FieldOwner, FieldType, TypeId, TypeSystem};
 
 /// Everything that would be left pointing at nothing if this type went away.
@@ -103,7 +104,61 @@ pub fn each_widget<'w>(widget: &'w Widget, visit: &mut impl FnMut(&'w Widget)) {
     }
 }
 
-fn each_widget_mut(widget: &mut Widget, visit: &mut impl FnMut(&mut Widget)) {
+/// Whether a view is another one or shows it, however far inside.
+pub fn is_in(views: &BTreeMap<Uuid, AppView>, view: Uuid, shown: Uuid) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut left = vec![view];
+    while let Some(id) = left.pop() {
+        if id == shown {
+            return true;
+        }
+        if let Some(view) = views.get(&id).filter(|_| seen.insert(id)) {
+            each_widget(view.hierarchy.root(), &mut |widget| left.extend(shows(widget)));
+        }
+    }
+    false
+}
+
+/// The views a widget shows.
+pub fn shows(widget: &Widget) -> impl Iterator<Item = Uuid> {
+    let props = &widget.properties;
+    let others = props.extra_view_ids.iter().copied();
+    let all = props.referenced_view_id.into_iter().chain(others);
+    all.filter(|_| widget.widget_type == WidgetType::ViewReference)
+}
+
+/// Takes out what shows a view inside itself, which would never end. Returns
+/// the views it was in.
+pub fn break_loops(views: &mut BTreeMap<Uuid, AppView>) -> Vec<Uuid> {
+    // The outer views come first, and keep what they show.
+    let mut ids: Vec<Uuid> = views.keys().copied().collect();
+    ids.sort_by_key(|id| std::cmp::Reverse((!views[id].is_main, views[id].order)));
+    let mut looped = Vec::new();
+    for id in ids {
+        let mut bad = Vec::new();
+        each_widget(views[&id].hierarchy.root(), &mut |widget| {
+            bad.extend(shows(widget).filter(|shown| is_in(views, *shown, id)));
+        });
+        if bad.is_empty() {
+            continue;
+        }
+        looped.push(id);
+        let view = views.get_mut(&id).expect("it is one of them");
+        each_widget_mut(view.hierarchy.root_mut(), &mut |widget| {
+            let props = &mut widget.properties;
+            props.extra_view_ids.retain(|shown| !bad.contains(shown));
+            if props.referenced_view_id.is_some_and(|shown| bad.contains(&shown)) {
+                props.referenced_view_id = match props.extra_view_ids.is_empty() {
+                    true => None,
+                    false => Some(props.extra_view_ids.remove(0)),
+                };
+            }
+        });
+    }
+    looped
+}
+
+pub fn each_widget_mut(widget: &mut Widget, visit: &mut impl FnMut(&mut Widget)) {
     visit(widget);
     for child in &mut widget.children {
         each_widget_mut(child, visit);
@@ -118,6 +173,21 @@ fn each_widget_mut(widget: &mut Widget, visit: &mut impl FnMut(&mut Widget)) {
 pub struct Names {
     types: TypeSystem,
     state: BTreeMap<(Uuid, Uuid), String>,
+    /// What the pages of each switcher are called in Rust: the enum, the page
+    /// and its variant, by the view and the widget.
+    pages: HashMap<(Uuid, WidgetId), Vec<(String, Uuid, String)>>,
+}
+
+fn switched(views: &BTreeMap<Uuid, AppView>) -> HashMap<(Uuid, WidgetId), Vec<(String, Uuid, String)>> {
+    let mut all = HashMap::new();
+    for view in views.values() {
+        for refs in collect_view_refs(view.hierarchy.root(), views) {
+            let pages = std::iter::once(refs.referenced_view_id).chain(refs.extra_view_ids.iter().copied());
+            let pages = pages.filter_map(|page| Some((refs.selection_type(), page, refs.selection(page)?)));
+            all.insert((view.id, refs.widget_id), pages.collect());
+        }
+    }
+    all
 }
 
 /// One thing that is called something else now.
@@ -147,6 +217,7 @@ impl Names {
                         .map(|field| ((view.id, field.id), field.name.clone()))
                 })
                 .collect(),
+            pages: switched(views),
         }
     }
 
@@ -188,6 +259,15 @@ impl Names {
                 if let Some((from, to)) = find(old.id).and_then(|new| changed(&old.name, &new.name)) {
                     renamed.fields.push((*id, from, to));
                 }
+            }
+        }
+        let now = switched(views);
+        for (place, old) in &self.pages {
+            let new = now.get(place).into_iter().flatten();
+            for ((name, _, to), (_, _, from)) in
+                new.filter_map(|new| Some((new, old.iter().find(|old| old.1 == new.1 && old.0 == new.0)?)))
+            {
+                renamed.variants.extend(changed(from, to).map(|(from, to)| (name.clone(), from, to)));
             }
         }
         for ((view, id), old) in &self.state {

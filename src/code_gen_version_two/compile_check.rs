@@ -72,6 +72,7 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("books", books_app().files()),
         ("hours", hours_app(DesignSystem::Iced).files()),
         ("hours_moonveil", hours_app(DesignSystem::Moonveil).files()),
+        ("own_templates", own_templates_app().files()),
         ("made_rows", made_rows_app().files()),
         ("fields_iced", made_pages(true, DesignSystem::Iced).files()),
         ("fields_moonveil", made_pages(true, DesignSystem::Moonveil).files()),
@@ -840,7 +841,7 @@ fn all_pages_of(types: TypeSystem, order: FieldType, shell: bool, system: Design
     let design = Design { system, ..Design::default() };
     if shell {
         let mut app = in_shell(design, views, types);
-        crate::templates::into_switchers(&app.views, &mut flows);
+        crate::templates::into_switchers(&app.views, &mut flows, None);
         app.flows.extend(flows);
         return app;
     }
@@ -1041,6 +1042,32 @@ fn made_rows_app() -> Compared {
 /// The second example in the guide for an AI, from its file.
 fn books_app() -> Compared {
     books_from(include_str!("../command/books.adui"))
+}
+
+/// Both of them as templates of the user's, in a shell.
+fn own_templates_app() -> Compared {
+    use crate::templates::whole::{From, Into, Whole};
+
+    let (mut views, mut types, mut design) = (BTreeMap::new(), TypeSystem::new(), Design::default());
+    let (mut main, mut flows) = (uuid::Uuid::nil(), Vec::new());
+    for from in [books_app(), hours_app(DesignSystem::Iced), books_app()] {
+        let root = from.views[&from.main].hierarchy.root().id;
+        let source =
+            From { views: &from.views, types: &from.types, flows: &from.flows, design: &from.design };
+        let whole = Whole::take(source, from.main, root, true).unwrap();
+        let into = Into { views: &mut views, types: &mut types, design: &mut design, flows: &flows };
+        let more = whole.insert_pages(into, &mut main, "Mine").unwrap();
+        flows.extend(more);
+    }
+    let was_main = views.values().find(|view| view.is_main).map(|view| view.id);
+    let mut app = in_shell(design, views, types);
+    crate::templates::into_switchers(&app.views, &mut flows, was_main);
+    app.flows.extend(flows);
+    let presses = [
+        "Mine", "Title<Momo", "Add", "Mine 3", "Title<Dune", "Add", "Mine 2", "Clients", "Name<Ann", "Rate<80.5", "Add",
+    ];
+    app.presses = presses.map(String::from).to_vec();
+    app
 }
 
 /// The third.
@@ -2510,7 +2537,7 @@ fn generated_projects_compile() {
     took("projects written");
     let pictures = dir.join("pictures");
     let _ = std::fs::remove_dir_all(&pictures);
-    let compared: [(&str, fn() -> Compared); 15] = [
+    let compared: [(&str, fn() -> Compared); 16] = [
         // The ones that take longest come first.
         ("order_screen", order_screen),
         ("books", books_app),
@@ -2527,6 +2554,7 @@ fn generated_projects_compile() {
         ("templates_iced", || templates_app(DesignSystem::Iced)),
         ("templates_moonveil", || templates_app(DesignSystem::Moonveil)),
         ("shown", shown_app),
+        ("own_templates", own_templates_app),
     ];
     // What the previews keep goes into files, so that the projects can be
     // compiled in the meantime.

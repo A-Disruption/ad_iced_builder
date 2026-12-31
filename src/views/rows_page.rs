@@ -7,7 +7,7 @@ use crate::icon;
 use iced::Widget as _;
 use crate::ui;
 use crate::ui::widget::{
-    button, checkbox, column, container, pick_list, row, rule, scrollable, space, text, text_input,
+    button, checkbox, column, container, pick_list, row, rule, scrollable, space, text, text_input, wide_list,
 };
 use iced::{Alignment, Element, Fill, Font};
 use uuid::Uuid;
@@ -547,9 +547,11 @@ fn editor<'a>(state: &'a State, table: &'a Table, draft: &'a Draft) -> Element<'
             let keys = names.into_iter().flat_map(|(_, names)| names).map(|(key, _)| key.clone());
             let nothing = column.optional.then(String::new);
             let chosen = cell.clone().or(nothing.clone());
+            let keys: Vec<String> = nothing.into_iter().chain(keys).collect();
+            let names = keys.iter().map(|key| state.name_of(link, key)).collect();
             let list = pick_list(
                 chosen,
-                nothing.into_iter().chain(keys).collect::<Vec<_>>(),
+                keys,
                 move |key: &String| match key.as_str() {
                     "" => NOTHING.to_string(),
                     key => state.name_of(link, key),
@@ -558,6 +560,7 @@ fn editor<'a>(state: &'a State, table: &'a Table, draft: &'a Draft) -> Element<'
             .on_select(move |key| Message::Cell(at, Some(key)))
             .text_size(ui::BODY)
             .width(Fill);
+            let list = wide_list(list, names, ui::BODY, 10.0);
             fields = fields.push(column![text(&column.name).size(ui::SMALL), list].spacing(4).boxed());
             continue;
         }
@@ -606,11 +609,12 @@ fn editor<'a>(state: &'a State, table: &'a Table, draft: &'a Draft) -> Element<'
                     true => readable(cell, &column.kind).split_once(", ").map(|with| with.1.to_string()),
                     false => None,
                 };
-                let list = pick_list(chosen, nothing.into_iter().chain(names).collect::<Vec<_>>(), String::clone)
+                let names: Vec<String> = nothing.into_iter().chain(names).collect();
+                let list = pick_list(chosen, names.clone(), String::clone)
                     .on_select(move |name| Message::Cell(at, (name != NOTHING).then(|| packed(name))))
                     .text_size(ui::BODY)
                     .width(Fill);
-                column![list]
+                column![wide_list(list, names, ui::BODY, 10.0)]
                     .extend(with.map(|with| text(with).size(ui::SMALL).style(text::secondary).boxed()))
                     .spacing(4)
                     .boxed()

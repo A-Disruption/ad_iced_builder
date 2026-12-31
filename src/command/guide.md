@@ -78,7 +78,7 @@ A `column` or `row` is as large as what is in it, unless it has `width: fill` or
 
 - `go to: Help` shows another page in place of this one.
 - To keep something around the pages, such as a menu, write `- view_reference: Orders` in the main page, with `name: shown` and `more_pages: [Customers, Help]`. Then `- go to: Help` with `in: shown` switches it. It works on any page; from another one say `in: Orders/shown`.
-- A flow for a widget that is not on the main page says which page it is on, as in `page: Help`, and `self` is that page. All other flows belong to the main page, also those that are `called`. State of another page is `Help/note`, alone or as `=Help/note`. Rust sees only `self`, the page of the flow, so to calculate with something from another page, `set` it to a field of this one first, or go through a list with `for each: Clients/clients`.
+- A flow about a page that is not the main one says so, as in `page: Help`, and `self` is that page. That is so for the flows of its widgets, and for any others whose Rust uses its `self`. A flow without `page` is about the main page. State of another page is `Help/note`, alone or as `=Help/note`. Rust sees only `self`, the page of the flow, so to calculate with something from another page, `set` it to a field of this one first, or go through a list with `for each: Clients/clients`.
 
 ## Flows
 

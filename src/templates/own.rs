@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::whole::Whole;
 use super::{Content, Place, Template, TemplateId};
 use crate::data_structures::types::types::{Widget, WidgetId, WidgetType};
 use crate::design_system::Design;
@@ -14,18 +15,30 @@ use crate::enum_builder::TypeSystem;
 
 const ABOUT: &str = "Saved by you";
 
+/// What a template of the user's is made of.
+#[derive(Debug, Clone)]
+pub struct Saved {
+    pub kind: WidgetType,
+    /// The widget as it is in a project file.
+    pub widget: serde_json::Value,
+    /// Missing in one that was saved before flows came along.
+    pub whole: Option<Whole>,
+}
+
 #[derive(Serialize, Deserialize)]
-struct Saved {
+struct Entry {
     id: String,
     name: String,
     /// A whole page, rather than something that goes on one.
     page: bool,
     widget: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    whole: Option<Whole>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 struct File {
-    templates: Vec<Saved>,
+    templates: Vec<Entry>,
 }
 
 /// The file, in the folder the system keeps settings in. Tests have none, so
@@ -69,6 +82,21 @@ fn change(path: &Path, change: impl FnOnce(&mut File)) -> Result<(), String> {
     write().map_err(|error| format!("{} can't be saved: {error}", path.display()))
 }
 
+fn about(whole: Option<&Whole>) -> String {
+    let brings = whole.map(Whole::brings).unwrap_or_default();
+    let count = |number: usize, one: &str| match number {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        _ => Some(format!("{number} {one}s")),
+    };
+    let more: Vec<String> =
+        count(brings.pages.len(), "more page").into_iter().chain(count(brings.flows, "flow")).collect();
+    match more.is_empty() {
+        true => ABOUT.to_string(),
+        false => format!("{ABOUT}, with {}", more.join(" and ")),
+    }
+}
+
 pub fn load(path: &Path) -> Result<Vec<Template>, String> {
     let file = read(path)?;
     Ok(file
@@ -79,37 +107,39 @@ pub fn load(path: &Path) -> Result<Vec<Template>, String> {
             Some(Template {
                 id: TemplateId(saved.id),
                 name: saved.name,
-                about: ABOUT.to_string(),
+                about: about(saved.whole.as_ref()),
                 place: if saved.page { Place::Page } else { Place::Section },
-                content: Content::Saved(kind, saved.widget),
+                content: Content::Saved(Box::new(Saved { kind, widget: saved.widget, whole: saved.whole })),
             })
         })
         .collect())
 }
 
 /// Makes a template of a widget and everything in it. A view's root is a page.
-pub fn from_widget(name: &str, widget: &Widget) -> Result<Template, String> {
+pub fn from_widget(name: &str, widget: &Widget, whole: Option<Whole>) -> Result<Template, String> {
     Ok(Template {
         id: TemplateId(uuid::Uuid::new_v4().to_string()),
         name: name.trim().to_string(),
-        about: ABOUT.to_string(),
+        about: about(whole.as_ref()),
         place: if widget.id == WidgetId(0) { Place::Page } else { Place::Section },
-        content: Content::Saved(
-            widget.widget_type,
-            serde_json::to_value(widget).map_err(|error| error.to_string())?,
-        ),
+        content: Content::Saved(Box::new(Saved {
+            kind: widget.widget_type,
+            widget: serde_json::to_value(widget).map_err(|error| error.to_string())?,
+            whole,
+        })),
     })
 }
 
 pub fn add(path: &Path, template: &Template) -> Result<(), String> {
-    let Content::Saved(_, widget) = &template.content else {
+    let Content::Saved(content) = &template.content else {
         return Err("The builder's own templates are not saved".to_string());
     };
-    let saved = Saved {
+    let saved = Entry {
         id: template.id.0.clone(),
         name: template.name.clone(),
         page: template.place == Place::Page,
-        widget: widget.clone(),
+        widget: content.widget.clone(),
+        whole: content.whole.clone(),
     };
     change(path, |file| file.templates.push(saved))
 }
@@ -170,8 +200,8 @@ mod tests {
         assert!(load(&path).unwrap().is_empty());
 
         let widget = sample();
-        let page = from_widget(" My page ", &widget).unwrap();
-        let section = from_widget("Words", &widget.children[0].children[0]).unwrap();
+        let page = from_widget(" My page ", &widget, None).unwrap();
+        let section = from_widget("Words", &widget.children[0].children[0], None).unwrap();
         add(&path, &page).unwrap();
         add(&path, &section).unwrap();
 
@@ -205,7 +235,7 @@ mod tests {
         table.properties.data_table_referenced_struct = Some(order);
         table.properties.sync_data_table_columns(&["id".to_string()]);
         table.design.role = Some(crate::design_system::RoleId("theirs".to_string()));
-        let template = from_widget("Orders", &table).unwrap();
+        let template = from_widget("Orders", &table, None).unwrap();
 
         let design = Design::default();
         let here = template.widget(&types, &design).unwrap();

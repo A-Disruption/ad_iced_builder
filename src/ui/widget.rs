@@ -199,6 +199,9 @@ pub fn text_editor<'a, Message: Clone>(
     iced::widget::text_editor(content).size(BODY).style(text_editor::default)
 }
 
+mod wide_list;
+pub use wide_list::wide_list;
+
 pub mod pick_list {
     use super::{Theme, moon};
     pub use iced::widget::pick_list::*;

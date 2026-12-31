@@ -395,9 +395,12 @@ impl<'p> Writer<'p> {
         let main = project.main.unwrap_or_default();
         let mut views = rows.iter().filter_map(|row| row.widget).map(|(view, _)| view);
         let home = match views.next() {
-            Some(first) if views.all(|view| view == first) => first,
-            _ => main,
+            Some(first) if views.all(|view| view == first) => Some(first),
+            _ => None,
         };
+        // What no widget sets off is called by the main view.
+        let called_by_main = home.is_none();
+        let home = home.or(flow.page).unwrap_or(main);
 
         // What every one of the events brings along.
         let mut carried: Option<Vec<Carried>> = None;
@@ -428,7 +431,7 @@ impl<'p> Writer<'p> {
             trail: Vec::new(),
             at: TRIGGER,
         };
-        if writer.reaches_further() && project.is_shown(home) {
+        if called_by_main || writer.reaches_further() && project.is_shown(home) {
             writer.owner = main;
         }
         writer
@@ -1646,8 +1649,9 @@ pub fn in_view(code: &str, path: &str) -> String {
 }
 
 /// The view a flow is about, which is what `self` in its formulas means: the
-/// one its widgets are in, or the main one.
+/// one its widgets are in, or the one it says, or the main one.
 pub fn home(flow: &AppFlow, main: Option<Uuid>) -> Uuid {
+    let main = flow.page.or(main);
     let Trigger::Events(rows) = &flow.trigger else {
         return main.unwrap_or_default();
     };

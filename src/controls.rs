@@ -4893,23 +4893,30 @@ pub fn view_reference_controls<'a>(
     _theme: &Theme,
     _type_system: &'a TypeSystem,
     views: &'a BTreeMap<Uuid, AppView>,
-    _custom_styles: &CustomThemes,
+    view_id: Uuid,
     _preview_content: &'a text_editor::Content,
 ) -> Element<'a, Message> {
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
 
-    // Create a list of (Uuid, Name) for the pick_list
-    let view_options: Vec<(Uuid, String)> = views
-        .iter()
-        .map(|(id, view)| (*id, view.name.clone()))
+    // Not the view this is in, nor one that shows it: it would be inside
+    // itself. By ID, because two views can have the same name.
+    let mut possible: Vec<&AppView> = views
+        .values()
+        .filter(|view| !crate::schema::is_in(views, view.id, view_id))
         .collect();
-
-    // Get the currently selected view name (if any)
-    let selected_view_name = props
-        .referenced_view_id
-        .and_then(|view_id| views.get(&view_id))
-        .map(|view| view.name.clone());
+    possible.sort_by_key(|view| view.order);
+    let possible: Vec<Uuid> = possible.into_iter().map(|view| view.id).collect();
+    let held: Vec<Uuid> =
+        props.referenced_view_id.iter().chain(&props.extra_view_ids).copied().collect();
+    // Each once, and what is chosen already where it is chosen.
+    let free = move |here: Option<Uuid>| -> Vec<Uuid> {
+        let is_free = |id: &Uuid| Some(*id) == here || !held.contains(id);
+        possible.iter().copied().filter(is_free).collect()
+    };
+    let name_of = move |id: &Uuid| views.get(id).map(|view| view.name.clone()).unwrap_or_default();
+    let known = move |id: Uuid| views.contains_key(&id).then_some(id);
+    let next = free(None).first().copied().filter(|_| props.referenced_view_id.is_some());
 
     let content = column![
         section(
@@ -4918,13 +4925,13 @@ pub fn view_reference_controls<'a>(
                 field(
                     "Shows",
                     pick_list(
-                        selected_view_name,
-                        view_options.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>(),
-                        ToString::to_string,
+                        props.referenced_view_id.and_then(known),
+                        free(props.referenced_view_id),
+                        name_of,
                     )
-                    .on_select(move |name| {
-                        let id = view_options.iter().find(|(_, it)| *it == name).map(|(id, _)| *id);
-                        Message::PropertyChanged(widget_id, PropertyChange::ViewReferenceId(id, name))
+                    .on_select(move |id| {
+                        let change = PropertyChange::ViewReferenceId(Some(id), name_of(&id));
+                        Message::PropertyChanged(widget_id, change)
                     })
                     .placeholder("Choose a view\u{2026}")
                     .width(Length::Fill),
@@ -4939,21 +4946,11 @@ pub fn view_reference_controls<'a>(
         section(
             "Views to switch to",
             column(props.extra_view_ids.iter().enumerate().map(|(at, extra)| {
-                let options: Vec<(Uuid, String)> =
-                    views.iter().map(|(id, view)| (*id, view.name.clone())).collect();
                 row![
-                    pick_list(
-                        views.get(extra).map(|view| view.name.clone()),
-                        options.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>(),
-                        ToString::to_string,
-                    )
-                    .on_select(move |name| {
-                        let id = options.iter().find(|(_, it)| *it == name).map(|(id, _)| *id);
-                        Message::PropertyChanged(
-                            widget_id,
-                            PropertyChange::SetExtraViewRef(at, id.unwrap()),
-                        )
-                    })
+                    pick_list(known(*extra), free(Some(*extra)), name_of)
+                        .on_select(move |id| {
+                            Message::PropertyChanged(widget_id, PropertyChange::SetExtraViewRef(at, id))
+                        })
                     .placeholder("Choose a view\u{2026}")
                     .width(Length::Fill),
                     button(icon::x().size(ui::BODY)).style(button::text).padding(6).on_press(
@@ -4967,7 +4964,9 @@ pub fn view_reference_controls<'a>(
             .push(
                 button(text("Add a view"))
                     .style(button::secondary)
-                    .on_press(Message::PropertyChanged(widget_id, PropertyChange::AddExtraViewRef))
+                    .on_press_maybe(next.map(|id| {
+                        Message::PropertyChanged(widget_id, PropertyChange::AddExtraViewRef(id))
+                    }))
                     .boxed(),
             )
             .extend((!props.extra_view_ids.is_empty()).then(|| {

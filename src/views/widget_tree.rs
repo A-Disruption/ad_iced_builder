@@ -818,7 +818,7 @@ pub fn controls_for_widget<'a>(
             theme,
             &type_system,
             views,
-            custom_styles,
+            view_id,
             preview_content,
         ),
         WidgetType::Icon => icon_controls(

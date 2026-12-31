@@ -245,12 +245,16 @@ pub fn deserialize_project(text: &str) -> Result<ProjectData, String> {
         });
     }
     let json = text;
+    let without_loops = |mut data: ProjectData| {
+        crate::schema::break_loops(&mut data.views);
+        data
+    };
     let raw: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let version = raw
         .get("format_version")
         .and_then(|v| v.as_u64())
         .unwrap_or(0) as u32;
-    migrate_and_deserialize(raw, version)
+    migrate_and_deserialize(raw, version).map(without_loops)
 }
 
 fn migrate_and_deserialize(

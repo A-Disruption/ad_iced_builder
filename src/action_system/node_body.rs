@@ -18,7 +18,7 @@ use crate::logic::parts;
 use crate::logic::project::{Found, Project};
 use iced::Widget as _;
 use crate::ui;
-use crate::ui::widget::{button, checkbox, column, container, pick_list, row, space, text, text_editor, text_input};
+use crate::ui::widget::{button, checkbox, column, container, pick_list, row, space, text, text_editor, text_input, wide_list};
 use iced::{Alignment, Element, Font, Length};
 use iced_nodegraph::prelude::*;
 use std::collections::HashMap;
@@ -321,13 +321,14 @@ fn pick<'a, T: Clone + PartialEq + 'a>(
     placeholder: &str,
     on: impl Fn(T) -> Message + 'a,
 ) -> Element<'a, Message> {
-    pick_list(selected, options, ToString::to_string)
+    let names: Vec<String> = options.iter().map(ToString::to_string).collect();
+    let list = pick_list(selected, options, ToString::to_string)
         .on_select(move |picked: Choice<T>| on(picked.value))
         .placeholder(placeholder.to_string())
         .text_size(SMALL)
         .padding([3, 6])
-        .width(Length::Fill)
-        .boxed()
+        .width(Length::Fill);
+    wide_list(list, names, SMALL, 6.0).boxed()
 }
 
 fn typed<'a>(
