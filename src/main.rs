@@ -7,6 +7,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 mod action_system;
+mod ai;
 mod code_gen_version_two;
 mod controls;
 mod data_structures;
