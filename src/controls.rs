@@ -15,7 +15,7 @@ use crate::icon;
 use crate::icon_lucide;
 use crate::ui;
 use crate::ui::widget::{
-    hint,
+    hint, number_input,
     Column, Row, Space, button, checkbox, column, container, pick_list, radio, row, rule, scrollable,
     slider, space, text, text_editor, text_input, toggler, tooltip,
 };
@@ -1596,11 +1596,6 @@ pub fn slider_controls<'a>(
     let widget = hierarchy.get_widget_by_id(widget_id).unwrap();
     let props = &widget.properties;
 
-    let min_str = format!("{:.3}", props.slider_min);
-    let max_str = format!("{:.3}", props.slider_max);
-    let step_str = format!("{:.3}", props.slider_step);
-    let slider_height = format!("{:.0}", props.slider_height);
-
     let content = column![
         // Moonveil's own there, with the styles the design section lists.
         if hierarchy.looks().moon().is_none() {
@@ -1624,21 +1619,19 @@ pub fn slider_controls<'a>(
         section(
             "Range",
             field_grid(vec![
-                text_field("Min", "min", min_str, move |s| {
-                    let v = parse_f32(&s, props.slider_min);
+                float_field("Min", props.slider_min, move |v| {
                     Message::PropertyChanged(widget_id, PropertyChange::SliderMin(v))
                 }),
-                text_field("Max", "max", max_str, move |s| {
-                    let v = parse_f32(&s, props.slider_max);
+                float_field("Max", props.slider_max, move |v| {
                     Message::PropertyChanged(widget_id, PropertyChange::SliderMax(v))
                 }),
-                text_field("Step", "step", step_str, move |s| {
-                    let v = parse_f32(&s, props.slider_step.max(0.000_001));
-                    Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::SliderStep(v.max(0.000_001)),
-                    )
-                }),
+                field(
+                    "Step",
+                    number_input(props.slider_step, move |v| {
+                        Message::PropertyChanged(widget_id, PropertyChange::SliderStep(v))
+                    })
+                    .least(0.000_001),
+                ),
                 // Not `slider_field`: the range and step are the project's, and
                 // a value of 0.001 wants more than the whole numbers that
                 // readout shows.
@@ -1679,14 +1672,10 @@ pub fn slider_controls<'a>(
                     widget_id,
                     false
                 ),
-                field_grid(vec![text_field(
+                field_grid(vec![float_field(
                     "Height (thickness)",
-                    "px",
-                    slider_height,
-                    move |s| Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::SliderHeight(parse_f32(&s, props.slider_height)),
-                    ),
+                    props.slider_height,
+                    move |v| Message::PropertyChanged(widget_id, PropertyChange::SliderHeight(v)),
                 )]),
             ]
             .spacing(SECTION_SPACING),
@@ -1711,11 +1700,6 @@ pub fn vertical_slider_controls<'a>(
     let widget = hierarchy.get_widget_by_id(widget_id).unwrap();
     let props = &widget.properties;
 
-    let min_str = format!("{:.3}", props.slider_min);
-    let max_str = format!("{:.3}", props.slider_max);
-    let step_str = format!("{:.3}", props.slider_step);
-    let slider_width = format!("{:.0}", props.slider_width);
-
     let content = column![
         // Moonveil's own there, with the styles the design section lists.
         if hierarchy.looks().moon().is_none() {
@@ -1739,21 +1723,19 @@ pub fn vertical_slider_controls<'a>(
         section(
             "Range",
             field_grid(vec![
-                text_field("Min", "min", min_str, move |s| {
-                    let v = parse_f32(&s, props.slider_min);
+                float_field("Min", props.slider_min, move |v| {
                     Message::PropertyChanged(widget_id, PropertyChange::SliderMin(v))
                 }),
-                text_field("Max", "max", max_str, move |s| {
-                    let v = parse_f32(&s, props.slider_max);
+                float_field("Max", props.slider_max, move |v| {
                     Message::PropertyChanged(widget_id, PropertyChange::SliderMax(v))
                 }),
-                text_field("Step", "step", step_str, move |s| {
-                    let v = parse_f32(&s, props.slider_step.max(0.000_001));
-                    Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::SliderStep(v.max(0.000_001)),
-                    )
-                }),
+                field(
+                    "Step",
+                    number_input(props.slider_step, move |v| {
+                        Message::PropertyChanged(widget_id, PropertyChange::SliderStep(v))
+                    })
+                    .least(0.000_001),
+                ),
                 field(
                     "Value",
                     row![
@@ -1791,14 +1773,10 @@ pub fn vertical_slider_controls<'a>(
                     widget_id,
                     true
                 ),
-                field_grid(vec![text_field(
+                field_grid(vec![float_field(
                     "Width (thickness)",
-                    "px",
-                    slider_width,
-                    move |s| Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::SliderWidth(parse_f32(&s, props.slider_width)),
-                    ),
+                    props.slider_width,
+                    move |v| Message::PropertyChanged(widget_id, PropertyChange::SliderWidth(v)),
                 )]),
             ]
             .spacing(SECTION_SPACING),
@@ -1907,12 +1885,9 @@ pub fn scrollable_controls<'a>(
         // It has a container's styles, and only one at a time.
         if hierarchy.looks().moon().is_none() && own(Prop::Style) {
             let names = style_options_for_widget_type(custom_styles, ThemePaneEnum::Container);
-            let style = pick_list(props.custom_style_name.clone(), names, ToString::to_string)
-                .on_select(move |name| {
-                    Message::PropertyChanged(widget_id, PropertyChange::CustomStyle(Some(name)))
-                })
-                .placeholder("Default")
-                .width(Length::Fill);
+            let style = pick_or("Default", props.custom_style_name.clone(), names, move |name| {
+                Message::PropertyChanged(widget_id, PropertyChange::CustomStyle(name))
+            });
             section("Style", field("Style", style))
         } else {
             nothing()
@@ -2027,7 +2002,6 @@ pub fn progress_controls<'a>(
 ) -> Element<'a, Message> {
     let w = h.get_widget_by_id(widget_id).unwrap();
     let p = &w.properties;
-    let girth_str = format!("{:.0}", p.progress_girth);
 
     let clamp_step = ((p.progress_max - p.progress_min) / 100.0).abs().max(0.001);
 
@@ -2046,18 +2020,14 @@ pub fn progress_controls<'a>(
                     }),
                     // Girth is the axis the bar does *not* run along, so which
                     // dimension it is follows the orientation.
-                    text_field(
+                    float_field(
                         if p.progress_vertical {
                             "Girth (width)"
                         } else {
                             "Girth (height)"
                         },
-                        "px",
-                        girth_str,
-                        move |s| Message::PropertyChanged(
-                            widget_id,
-                            PropertyChange::ProgressGirth(parse_f32(&s, p.progress_girth)),
-                        ),
+                        p.progress_girth,
+                        move |v| Message::PropertyChanged(widget_id, PropertyChange::ProgressGirth(v)),
                     ),
                 ]),
                 length_picker_scrollable_aware(
@@ -2077,12 +2047,10 @@ pub fn progress_controls<'a>(
         section(
             "Range",
             field_grid(vec![
-                text_field("Min", "min", format!("{}", p.progress_min), move |s| {
-                    let v = s.trim().parse::<f32>().unwrap_or(p.progress_min);
+                float_field("Min", p.progress_min, move |v| {
                     Message::PropertyChanged(widget_id, PropertyChange::ProgressMin(v))
                 }),
-                text_field("Max", "max", format!("{}", p.progress_max), move |s| {
-                    let v = s.trim().parse::<f32>().unwrap_or(p.progress_max);
+                float_field("Max", p.progress_max, move |v| {
                     Message::PropertyChanged(widget_id, PropertyChange::ProgressMax(v))
                 }),
                 field(
@@ -3178,31 +3146,21 @@ pub fn collapsible_controls<'a>(
             field_grid(vec![
                 field(
                     "Style",
-                    pick_list(
+                    pick_or(
+                        "Default",
                         props.custom_style_name.clone(),
                         style_options.clone(),
-                        ToString::to_string,
-                    )
-                    .on_select(move |selection| Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::CustomStyle(Some(selection)),
-                    ))
-                    .placeholder("Default")
-                    .width(Length::Fill),
+                        move |name| Message::PropertyChanged(widget_id, PropertyChange::CustomStyle(name)),
+                    ),
                 ),
                 field(
                     "Alternate style",
-                    pick_list(
+                    pick_or(
+                        "None",
                         props.active_style_name.clone(),
                         style_options,
-                        ToString::to_string,
-                    )
-                    .on_select(move |selection| Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::ActiveStyle(Some(selection)),
-                    ))
-                    .placeholder("None")
-                    .width(Length::Fill),
+                        move |name| Message::PropertyChanged(widget_id, PropertyChange::ActiveStyle(name)),
+                    ),
                 ),
             ]),
         ),
@@ -3300,7 +3258,7 @@ pub fn overlay_controls<'a>(
 
     let blurb = match kind {
         WidgetType::Popover => "Child 1 is the trigger, child 2 is the panel it opens.",
-        WidgetType::Menu => "The first child opens it, and each one after that is a row. A button is a row to press; a checkbox or toggler is one to tick.",
+        WidgetType::Menu => "The first child opens it, and each one after that is a row. A button is a row to press; a checkbox or toggler is one to tick, and a rule is a line between them.",
         WidgetType::Layer => "The single child is the panel content. A layer is positioned against \
              the window rather than a trigger, so the application decides when it \
              is open.",
@@ -3329,10 +3287,7 @@ pub fn overlay_controls<'a>(
     };
 
     let add_row: Element<'a, Message> = match is_menu {
-        true => button(text("Add a row"))
-            .style(button::secondary)
-            .on_press(Message::AddPiece(widget_id))
-            .boxed(),
+        true => add_row_buttons(widget_id),
         false => nothing(),
     };
     let header = section(
@@ -3375,16 +3330,9 @@ pub fn overlay_controls<'a>(
     let mut appearance = if is_moonveils { vec![padding] } else { vec![
         field(
             "Panel style",
-            pick_list(
-                props.overlay_style_name.clone(),
-                style_options,
-                ToString::to_string,
-            )
-            .on_select(move |selection| {
-                Message::PropertyChanged(widget_id, PropertyChange::OverlayStyle(Some(selection)))
-            })
-            .placeholder("Default")
-            .width(Length::Fill),
+            pick_or("Default", props.overlay_style_name.clone(), style_options, move |name| {
+                Message::PropertyChanged(widget_id, PropertyChange::OverlayStyle(name))
+            }),
         ),
         padding,
         field(
@@ -3739,6 +3687,19 @@ pub fn overlay_controls<'a>(
                         .on_select(move |value| Message::PropertyChanged(
                             widget_id,
                             PropertyChange::MenuCheckSide(value)
+                        ))
+                        .width(Length::Fill),
+                    ),
+                    field(
+                        "Icon side",
+                        pick_list(
+                            Some(props.menu_icon_side),
+                            MenuCheckSide::ALL,
+                            ToString::to_string
+                        )
+                        .on_select(move |value| Message::PropertyChanged(
+                            widget_id,
+                            PropertyChange::MenuIconSide(value)
                         ))
                         .width(Length::Fill),
                     ),
@@ -4665,17 +4626,12 @@ pub fn mousearea_controls<'a>(
             "Pointer",
             field(
                 "Shape",
-                pick_list(
+                pick_or(
+                    "Default",
                     props.mousearea_interaction,
-                    MouseInteraction::ALL,
-                    ToString::to_string,
-                )
-                .on_select(move |v| Message::PropertyChanged(
-                    widget_id,
-                    PropertyChange::MouseAreaInteraction(Some(v))
-                ))
-                .placeholder("Default")
-                .width(Length::Fill),
+                    MouseInteraction::ALL.iter().copied(),
+                    move |v| Message::PropertyChanged(widget_id, PropertyChange::MouseAreaInteraction(v)),
+                ),
             ),
         ),
         size_controls_scrollable_aware(
@@ -4742,13 +4698,10 @@ pub fn grid_controls<'a>(
     let widget = h.get_widget_by_id(widget_id).expect("widget exists");
     let props = &widget.properties;
 
-    let columns_str = props.grid_columns.to_string();
-    let spacing_str = format!("{}", props.grid_spacing);
     let fixed_width_str = match props.grid_fixed_width {
         Some(w) => format!("{}", w),
         None => String::new(),
     };
-    let fluid_max_str = format!("{}", props.grid_fluid_max_width);
 
     let content = column![
         section(
@@ -4764,32 +4717,29 @@ pub fn grid_controls<'a>(
                     // Fluid mode derives the column count from a maximum
                     // column width; fixed mode is told the count outright.
                     if props.grid_use_fluid {
-                        text_field("Max column width", "200", fluid_max_str, move |s| {
-                            let v = parse_f32(&s, props.grid_fluid_max_width);
+                        float_field("Max column width", props.grid_fluid_max_width, move |v| {
                             Message::PropertyChanged(
                                 widget_id,
                                 PropertyChange::GridFluidMaxWidth(v),
                             )
                         })
                     } else {
-                        text_field("Columns", "3", columns_str, move |s| {
-                            let v = s
-                                .trim()
-                                .parse::<usize>()
-                                .unwrap_or(props.grid_columns)
-                                .max(1);
-                            Message::PropertyChanged(widget_id, PropertyChange::GridColumns(v))
-                        })
+                        field(
+                            "Columns",
+                            number_input(props.grid_columns, move |v| {
+                                Message::PropertyChanged(widget_id, PropertyChange::GridColumns(v))
+                            })
+                            .least(1),
+                        )
                     },
-                    text_field("Spacing", "0", spacing_str, move |s| {
-                        let v = parse_f32(&s, props.grid_spacing);
+                    float_field("Spacing", props.grid_spacing, move |v| {
                         Message::PropertyChanged(widget_id, PropertyChange::GridSpacing(v))
                     }),
                     text_field("Fixed width", "fill", fixed_width_str, move |s| {
                         let v = if s.trim().is_empty() {
                             None
                         } else {
-                            parse_f32(&s, props.grid_fixed_width.unwrap_or(0.0)).into()
+                            s.trim().parse().ok().or(props.grid_fixed_width)
                         };
                         Message::PropertyChanged(widget_id, PropertyChange::GridFixedWidth(v))
                     }),
@@ -4823,27 +4773,14 @@ pub fn pin_controls<'a>(
     let w = h.get_widget_by_id(widget_id).unwrap();
     let props = &w.properties;
 
-    let x_str = if props.draft_pin_x.is_empty() {
-        format!("{}", props.pin_point.x)
-    } else {
-        props.draft_pin_x.clone()
-    };
-    let y_str = if props.draft_pin_y.is_empty() {
-        format!("{}", props.pin_point.y)
-    } else {
-        props.draft_pin_y.clone()
-    };
-
     let content = column![
         section(
             "Position",
             field_grid(vec![
-                text_field("X", "0", x_str, move |s| {
-                    let v = parse_f32(&s, props.pin_point.x);
+                float_field("X", props.pin_point.x, move |v| {
                     Message::PropertyChanged(widget_id, PropertyChange::PinX(v))
                 }),
-                text_field("Y", "0", y_str, move |s| {
-                    let v = parse_f32(&s, props.pin_point.y);
+                float_field("Y", props.pin_point.y, move |v| {
                     Message::PropertyChanged(widget_id, PropertyChange::PinY(v))
                 }),
             ]),
@@ -5721,10 +5658,6 @@ pub fn icon_controls<'a>(
     content
 }
 
-fn parse_f32(s: &str, default: f32) -> f32 {
-    s.trim().parse::<f32>().unwrap_or(default)
-}
-
 fn color_hex_input<'a, F>(current: &'a str, on_change: F) -> Element<'a, Message>
 where
     F: Fn(String) -> Message + 'a + Copy,
@@ -5742,7 +5675,6 @@ pub fn size_controls_scrollable_aware<'a>(
     widget_id: WidgetId,
 ) -> Element<'a, Message> {
     let widget = hierarchy.get_widget_by_id(widget_id);
-    let props = widget.map(|w| &w.properties);
     let own = |prop| {
         widget.is_none_or(|widget| shows_own_control(hierarchy.looks(), widget, prop))
     };
@@ -5752,29 +5684,10 @@ pub fn size_controls_scrollable_aware<'a>(
     }
     let length = |is_height: bool, now: Length| {
         let (can_fill, was) = scroll_limits(hierarchy, widget_id, is_height);
-        let draft = props.map(|p| match (now, is_height) {
-            (Length::FillPortion(_), false) => p.draft_fill_portion_width.as_str(),
-            (Length::FillPortion(_), true) => p.draft_fill_portion_height.as_str(),
-            (_, false) => p.draft_fixed_width.as_str(),
-            (_, true) => p.draft_fixed_height.as_str(),
-        });
-        let on_draft = move |typed| {
-            Message::PropertyChanged(
-                widget_id,
-                match (now, is_height) {
-                    (Length::Fixed(_), false) => PropertyChange::DraftFixedWidth(typed),
-                    (Length::Fixed(_), true) => PropertyChange::DraftFixedHeight(typed),
-                    (Length::FillPortion(_), false) => PropertyChange::DraftFillPortionWidth(typed),
-                    (Length::FillPortion(_), true) => PropertyChange::DraftFillPortionHeight(typed),
-                    _ => PropertyChange::Noop,
-                },
-            )
-        };
         let label = if is_height { "Height" } else { "Width" };
-        let draft = draft.unwrap_or_default();
         match is_height {
-            true => length_field(label, now, can_fill, was, Some((draft, on_draft)), on_height),
-            false => length_field(label, now, can_fill, was, Some((draft, on_draft)), on_width),
+            true => length_field(label, now, can_fill, was, on_height),
+            false => length_field(label, now, can_fill, was, on_width),
         }
     };
 
@@ -5840,36 +5753,13 @@ fn bounded_parts(current: Length) -> (SizingChoice, u16, BoundsChoice, f32, f32)
     )
 }
 
-/// A labelled number that keeps its value while it is being typed into.
-///
-/// These edit a `Length` straight through, so there is nowhere to park a
-/// half-typed string: an unparseable field reads as "unchanged" rather than
-/// snapping the widget to zero on the way to `12`.
-fn pixel_field<'a, M: Clone + 'a>(
-    label: &'a str,
-    value: f32,
-    on_change: impl Fn(f32) -> M + 'a,
-) -> Element<'a, M> {
-    text_field(label, "120", format!("{value}"), move |input| {
-        on_change(input.trim().parse::<f32>().unwrap_or(value))
-    })
-}
-
-fn portion_of(typed: &str, now: u16) -> u16 {
-    typed.trim().parse::<u16>().map_or(now, |portion| portion.max(1))
-}
-
 /// A length: its kind, the number that goes with it beside it, and whatever
 /// else that kind takes on the lines below.
-///
-/// `draft` is what has been typed so far, for a caller that keeps it: it lets
-/// the number sit empty on the way to another one.
 pub fn length_field<'a, M: Clone + 'a>(
     label: &'a str,
     current: Length,
     can_fill: bool,
     was: Option<Length>,
-    draft: Option<(&'a str, impl Fn(String) -> M + 'a)>,
     on_change: impl Fn(Length) -> M + 'a + Copy,
 ) -> Element<'a, M> {
     let kind = pick_list(
@@ -5880,24 +5770,17 @@ pub fn length_field<'a, M: Clone + 'a>(
     .on_select(move |choice| on_change(length_for_choice(choice, current)))
     .width(Length::Fill);
 
-    let committed = match current {
-        Length::Fixed(pixels) => Some(format!("{pixels}")),
-        Length::FillPortion(portion) if can_fill => Some(portion.to_string()),
+    let number: Option<Element<'a, M>> = match current {
+        Length::Fixed(pixels) => {
+            let input = number_input(pixels, move |pixels| on_change(Length::Fixed(pixels)));
+            Some(input.least(0.0).width(72).boxed())
+        }
+        Length::FillPortion(portion) if can_fill => {
+            let input = number_input(portion, move |portion| on_change(Length::FillPortion(portion)));
+            Some(input.least(1).width(72).boxed())
+        }
         _ => None,
     };
-    let number = committed.map(|committed| {
-        match draft {
-            Some((typed, on_draft)) => text_input(committed, typed).on_input(on_draft),
-            None => text_input("", committed).on_input(move |typed| {
-                on_change(match current {
-                    Length::FillPortion(now) => Length::FillPortion(portion_of(&typed, now)),
-                    Length::Fixed(now) => Length::Fixed(typed.trim().parse().unwrap_or(now)),
-                    other => other,
-                })
-            }),
-        }
-        .width(72)
-    });
     let unit = match current {
         Length::Fixed(_) => Some(note("px").width(Length::Fit)),
         _ => None,
@@ -5946,9 +5829,10 @@ fn length_details<'a, M: Clone + 'a>(
                 rebuild(sizing, portion, bounds, min, max)
             })];
             if sizing == SizingChoice::FillPortion {
-                fields.push(text_field("Portion", "1", portion.to_string(), move |typed| {
-                    rebuild(sizing, portion_of(&typed, portion), bounds, min, max)
-                }));
+                let input = number_input(portion, move |portion| {
+                    rebuild(sizing, portion, bounds, min, max)
+                });
+                fields.push(field("Portion", input.least(1)));
             }
             fields.push(pick_field(
                 "Bounded at",
@@ -5957,12 +5841,12 @@ fn length_details<'a, M: Clone + 'a>(
                 move |bounds| rebuild(sizing, portion, bounds, min, max),
             ));
             if bounds != BoundsChoice::Max {
-                fields.push(pixel_field("Minimum", min, move |min| {
+                fields.push(float_field("Minimum", min, move |min| {
                     rebuild(sizing, portion, bounds, min, max)
                 }));
             }
             if bounds != BoundsChoice::Min {
-                fields.push(pixel_field("Maximum", max, move |max| {
+                fields.push(float_field("Maximum", max, move |max| {
                     rebuild(sizing, portion, bounds, min, max)
                 }));
             }
@@ -5981,7 +5865,7 @@ fn length_details<'a, M: Clone + 'a>(
                 move |choice| on_change(Length::Fluid(choice.to_constraint(min))),
             )];
             if matches!(constraint, Constraint::Min(_)) {
-                fields.push(pixel_field("Minimum", min, move |min| {
+                fields.push(float_field("Minimum", min, move |min| {
                     on_change(Length::Fluid(Constraint::Min(min)))
                 }));
             }
@@ -6066,8 +5950,7 @@ pub fn length_picker_scrollable_aware<'a>(
     is_height: bool, // true for height, false for width
 ) -> Element<'a, Message> {
     let (can_fill, was) = scroll_limits(hierarchy, widget_id, is_height);
-    let draft = None::<(&str, fn(String) -> Message)>;
-    length_field(label, current, can_fill, was, draft, on_change)
+    length_field(label, current, can_fill, was, on_change)
 }
 
 pub fn padding_controls<'a>(
@@ -6190,10 +6073,7 @@ fn bounded_field<'a>(
     const DEFAULT: f32 = 800.0;
 
     let control: Element<'a, Message> = match value {
-        Some(value) => text_input("px", format!("{value}"))
-            .on_input(move |raw| on_change(Some(raw.trim().parse().unwrap_or(value))))
-            .width(Length::Fill)
-            .boxed(),
+        Some(value) => float_input(value, move |value| on_change(Some(value))),
         None => note("Off").boxed(),
     };
 
@@ -6458,10 +6338,9 @@ fn custom_style_picker<'a>(
     let pick = |label, chosen: &Option<String>, none, change: fn(Option<String>) -> PropertyChange| {
         field(
             label,
-            pick_list(chosen.clone(), style_options.clone(), ToString::to_string)
-                .on_select(move |name| Message::PropertyChanged(widget_id, change(Some(name))))
-                .placeholder(none)
-                .width(Length::Fill),
+            pick_or(none, chosen.clone(), style_options.clone(), move |name| {
+                Message::PropertyChanged(widget_id, change(name))
+            }),
         )
     };
     let mut fields = Vec::new();
@@ -6562,6 +6441,22 @@ pub(crate) fn style_options_for_widget_type(
     style_options
 }
 
+/// A list whose first entry is to have none of the others.
+fn pick_or<'a, T, M>(
+    none: &'static str,
+    selected: Option<T>,
+    options: impl IntoIterator<Item = T>,
+    on_select: impl Fn(Option<T>) -> M + 'a,
+) -> Element<'a, M>
+where
+    T: Clone + PartialEq + std::fmt::Display + 'a,
+    M: Clone + 'a,
+{
+    let options: Vec<Option<T>> = std::iter::once(None).chain(options.into_iter().map(Some)).collect();
+    let name = move |option: &Option<T>| option.as_ref().map_or(none.to_string(), T::to_string);
+    pick_list(Some(selected), options, name).on_select(on_select).width(Length::Fill).boxed()
+}
+
 fn named_style_picker<'a>(
     custom_themes: &'a CustomThemes,
     widget_id: WidgetId,
@@ -6578,10 +6473,9 @@ fn named_style_picker<'a>(
 
     field(
         label,
-        pick_list(selected_style, style_options, ToString::to_string)
-            .on_select(move |selection| Message::PropertyChanged(widget_id, change(Some(selection))))
-            .placeholder("Default")
-            .width(Length::Fill),
+        pick_or("Default", selected_style, style_options, move |style| {
+            Message::PropertyChanged(widget_id, change(style))
+        }),
     )
 }
 
@@ -6637,17 +6531,25 @@ pub fn overlay_child_role(h: &WidgetHierarchy, widget_id: WidgetId) -> Option<Wi
             (!is_trigger).then_some(WidgetType::Menu)
         }
         // A submenu's own children are rows of that submenu.
-        WidgetType::Popover | WidgetType::Layer => None,
-        _ => {
-            let grandparent_is_menu = h
-                .find_parent_id(parent_id)
-                .and_then(|id| h.get_widget_by_id(id))
-                .is_some_and(|w| w.widget_type == WidgetType::Menu);
-
-            (grandparent_is_menu && parent.properties.menu_item_kind == MenuItemKind::Submenu)
-                .then_some(WidgetType::Menu)
+        _ if parent.properties.menu_item_kind == MenuItemKind::Submenu => {
+            overlay_child_role(h, parent_id).filter(|role| *role == WidgetType::Menu)
         }
+        _ => None,
     }
+}
+
+/// What can be added to a menu, or to one that a row opens.
+fn add_row_buttons<'a>(menu: WidgetId) -> Element<'a, Message> {
+    let add = |kind: MenuRow| {
+        button(text(format!("Add a {kind}")).size(LABEL_SIZE))
+            .style(button::secondary)
+            .on_press(Message::AddRow(menu, kind))
+            .boxed()
+    };
+    let two = |first, second| row![add(first), add(second)].spacing(LABEL_SPACING);
+    column![two(MenuRow::Submenu, MenuRow::Button), two(MenuRow::Toggle, MenuRow::Separator)]
+        .spacing(LABEL_SPACING)
+        .boxed()
 }
 
 /// The settings a widget has by virtue of sitting inside a Menu or a Toast.
@@ -6658,7 +6560,10 @@ pub fn overlay_child_controls<'a>(
     let (widget_id, props) = (widget.id, &*widget.properties);
     match role {
         WidgetType::Menu => {
-            let kind = props.menu_item_kind;
+            let kind = crate::logic::parts::row_kind(widget);
+            if widget.widget_type == WidgetType::Rule {
+                return section("Menu row", note("A line between rows. The menu draws it, so its own look does not show here."));
+            }
             let is_ticked = matches!(widget.widget_type, WidgetType::Checkbox | WidgetType::Toggler);
             let about = match (widget.widget_type, kind) {
                 (_, MenuItemKind::Separator) => "A line between rows.",
@@ -6674,12 +6579,15 @@ pub fn overlay_child_controls<'a>(
                 }
                 _ => "This is only drawn on the row. For a row that does something, use a button, checkbox or toggler.",
             };
+            // A rule is the line between rows, so nothing else has to become one.
+            let kinds: Vec<MenuItemKind> = MenuItemKind::ALL
+                .iter()
+                .copied()
+                .filter(|other| *other != MenuItemKind::Separator || *other == kind)
+                .collect();
             let more: Element<'a, Message> =
                 match widget.widget_type == WidgetType::Button && kind == MenuItemKind::Submenu {
-                    true => button(text("Add a row"))
-                        .style(button::secondary)
-                        .on_press(Message::AddPiece(widget_id))
-                        .boxed(),
+                    true => add_row_buttons(widget_id),
                     false => nothing(),
                 };
 
@@ -6694,7 +6602,7 @@ pub fn overlay_child_controls<'a>(
                 Space::new().boxed()
             };
 
-            // A separator has no content, so it has no gutter icon either.
+            // A separator has no content, so it has no icon either.
             let icon: Element<'a, Message> = if kind == MenuItemKind::Separator {
                 Space::new().boxed()
             } else {
@@ -6726,7 +6634,7 @@ pub fn overlay_child_controls<'a>(
 
                 column![
                     checkbox(props.menu_item_icon_enabled)
-                        .label("Gutter icon")
+                        .label("Icon")
                         .on_toggle(move |value| Message::PropertyChanged(
                             widget_id,
                             PropertyChange::MenuItemIconEnabled(value)
@@ -6755,7 +6663,7 @@ pub fn overlay_child_controls<'a>(
                 note(about),
                 column![
                     text("Row kind").size(LABEL_SIZE),
-                    pick_list(Some(kind), MenuItemKind::ALL, ToString::to_string)
+                    pick_list(Some(kind), kinds, ToString::to_string)
                         .on_select(move |value| Message::PropertyChanged(
                             widget_id,
                             PropertyChange::MenuItemKind(value)
@@ -6815,20 +6723,12 @@ pub fn overlay_child_controls<'a>(
 ///
 /// The overlay widgets take most of their measurements as plain pixel values,
 /// and a text field keeps an exact number enterable where a slider would not.
-pub fn float_field<'a>(
+pub fn float_field<'a, M: 'a>(
     label: &'a str,
     value: f32,
-    on_change: impl Fn(f32) -> Message + 'a,
-) -> Element<'a, Message> {
-    // Through `field` like every other labelled control: this used to build its
-    // own column at a different width, so a numeric entry never lined up with
-    // the pick list beside it.
-    field(
-        label,
-        text_input("0", format!("{value}"))
-            .on_input(move |raw| on_change(raw.trim().parse::<f32>().unwrap_or(0.0)))
-            .width(Length::Fill),
-    )
+    on_change: impl Fn(f32) -> M + 'a,
+) -> Element<'a, M> {
+    field(label, number_input(value, on_change))
 }
 
 /// Four numeric fields for the sides of a `Padding`.
@@ -6846,13 +6746,11 @@ pub fn padding_field<'a>(
     let side = move |value: f32, set: fn(&mut Padding, f32)| {
         let on_change = on_change.clone();
 
-        text_input("0", format!("{value}"))
-            .on_input(move |raw| {
-                let mut next = padding;
-                set(&mut next, raw.trim().parse::<f32>().unwrap_or(0.0));
-                on_change(next)
-            })
-            .width(Length::Fill)
+        number_input(value, move |value| {
+            let mut next = padding;
+            set(&mut next, value);
+            on_change(next)
+        })
     };
 
     field(
@@ -6986,14 +6884,11 @@ where
 }
 
 /// A numeric entry sized for the property grid.
-pub fn float_input<'a, M: Clone + 'a>(
+pub fn float_input<'a, M: 'a>(
     value: f32,
     on_change: impl Fn(f32) -> M + 'a,
 ) -> Element<'a, M> {
-    text_input("0", format!("{value}"))
-        .on_input(move |raw| on_change(raw.trim().parse::<f32>().unwrap_or(0.0)))
-        .width(Length::Fill)
-        .boxed()
+    number_input(value, on_change).boxed()
 }
 
 /// A labelled text entry sized for the property grid.

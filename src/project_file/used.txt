@@ -427,8 +427,9 @@ menu
   height without children
   menu_check_side
   menu_gutter_spacing
+  menu_icon_side
   menu_item_enabled in a menu
-  menu_item_icon_enabled
+  menu_item_icon_enabled without children
   menu_item_icon_family item_icon_enabled: true
   menu_item_icon_name item_icon_enabled: true
   menu_item_kind in a menu
@@ -685,11 +686,9 @@ row
   wrapping_align_x is_wrapping_row: true
 rule
   custom_style_name
-  menu_item_enabled in a menu
   menu_item_icon_enabled
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
-  menu_item_kind in a menu
   orientation
   pane_title in a pane grid
   rule_thickness

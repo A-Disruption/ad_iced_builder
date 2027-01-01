@@ -3,14 +3,14 @@ use crate::{Window, WindowEnum};
 use crate::data_structures::types::types::AppView;
 use crate::controls::control_styling::{LABEL_SPACING, MAIN_SPACING, SECTION_SPACING};
 use crate::controls::{
-    field, field_grid, float_input, note, nothing, pick_field, scroll_y, section, text_field,
+    field, field_grid, float_input, note, pick_field, scroll_y, section, text_field,
     toggle_field,
 };
 use crate::data_structures::types::types::NativeFrameSettings;
 use crate::icon;
 use crate::ui::Look;
 use crate::ui;
-use crate::ui::widget::{button, column, container, hint, pick_list, row, text, text_input};
+use crate::ui::widget::{button, column, container, hint, number_input, pick_list, row, text, text_input};
 use iced::{
     Alignment, Element, Length, Point, Task,
     window::{self, Level, Position},
@@ -79,8 +79,6 @@ pub enum FrameSetting {
     Resizable(bool),
     CornerRadius(f32),
     FrameBorder(bool),
-    ClientShadow(bool),
-    OuterPadding(f32),
     NativeRounding(bool),
     NativeShadow(bool),
     WindowIconSize(f32),
@@ -100,16 +98,6 @@ impl FrameSetting {
             Self::Resizable(value) => frame.resizable = value,
             Self::CornerRadius(value) => frame.corner_radius = value,
             Self::FrameBorder(value) => frame.frame_border = value,
-            Self::ClientShadow(value) => {
-                frame.client_shadow = value;
-
-                // The shadow is drawn in the transparent padding around the
-                // surface, so turning it on with none reserved draws nothing.
-                if value && frame.outer_padding <= 0.0 {
-                    frame.outer_padding = 12.0;
-                }
-            }
-            Self::OuterPadding(value) => frame.outer_padding = value,
             Self::NativeRounding(value) => frame.native_rounding = value,
             Self::NativeShadow(value) => frame.native_shadow = value,
             Self::WindowIconSize(value) => frame.window_icon_size = value,
@@ -351,7 +339,8 @@ pub fn update(windows: &mut BTreeMap<window::Id, Window>, message: Message) -> T
         // Position Settings
         Message::PositionX(id, x) => {
             if let Some(window) = windows.get_mut(&id) {
-                if let Ok(x_pos) = x.parse::<f32>() {
+                window.config.draft_pos_x = x;
+                if let Ok(x_pos) = window.config.draft_pos_x.trim().parse::<f32>() {
                     let y = match window.config.settings.position {
                         Position::Specific(point) => point.y,
                         _ => 0.0,
@@ -362,7 +351,8 @@ pub fn update(windows: &mut BTreeMap<window::Id, Window>, message: Message) -> T
         }
         Message::PositionY(id, y) => {
             if let Some(window) = windows.get_mut(&id) {
-                if let Ok(y_pos) = y.parse::<f32>() {
+                window.config.draft_pos_y = y;
+                if let Ok(y_pos) = window.config.draft_pos_y.trim().parse::<f32>() {
                     let x = match window.config.settings.position {
                         Position::Specific(point) => point.x,
                         _ => 0.0,
@@ -373,11 +363,15 @@ pub fn update(windows: &mut BTreeMap<window::Id, Window>, message: Message) -> T
         }
         Message::PositionCentered(id) => {
             if let Some(window) = windows.get_mut(&id) {
+                window.config.draft_pos_x.clear();
+                window.config.draft_pos_y.clear();
                 window.config.settings.position = Position::Centered;
             }
         }
         Message::PositionDefault(id) => {
             if let Some(window) = windows.get_mut(&id) {
+                window.config.draft_pos_x.clear();
+                window.config.draft_pos_y.clear();
                 window.config.settings.position = Position::Default;
             }
         }
@@ -529,12 +523,19 @@ fn window_cards<'a>(
                 ]
                 .spacing(LABEL_SPACING),
             ),
-            pair_field(
+            field(
                 "Size",
-                ["Width", "Height"],
-                (&config.draft_width, move |width| Message::Width(id, width)),
-                (&config.draft_height, move |height| Message::Height(id, height)),
-                None,
+                row![
+                    number_input(settings.size.width, move |width| {
+                        Message::Width(id, width.to_string())
+                    })
+                    .least(1.0),
+                    number_input(settings.size.height, move |height| {
+                        Message::Height(id, height.to_string())
+                    })
+                    .least(1.0),
+                ]
+                .spacing(LABEL_SPACING),
             ),
             pair_field(
                 "Smallest",
@@ -726,22 +727,6 @@ fn native_frame_controls<'a>(
         toggle_field("Frame border", frame.frame_border, move |on| {
             set(FrameSetting::FrameBorder(on))
         }),
-        toggle_field("Client shadow", frame.client_shadow, move |on| {
-            set(FrameSetting::ClientShadow(on))
-        }),
-        // Only the client-side shadow is drawn in this padding, and on Wayland
-        // it leaks into tiled and maximized geometry — so it is not offered
-        // unless something is using it.
-        if frame.client_shadow {
-            field(
-                "Outer padding",
-                float_input(frame.outer_padding, move |value| {
-                    set(FrameSetting::OuterPadding(value))
-                }),
-            )
-        } else {
-            nothing()
-        },
         toggle_field("Native rounding", frame.native_rounding, move |on| {
             set(FrameSetting::NativeRounding(on))
         }),

@@ -264,6 +264,15 @@ pub fn is_menu_row(widget: &Widget) -> bool {
     matches!(widget.widget_type, WidgetType::Button | WidgetType::Checkbox | WidgetType::Toggler)
 }
 
+/// What kind of row a widget in a menu is. A rule is the line between rows
+/// whatever else it was set to.
+pub fn row_kind(widget: &Widget) -> MenuItemKind {
+    match widget.widget_type {
+        WidgetType::Rule => MenuItemKind::Separator,
+        _ => widget.properties.menu_item_kind,
+    }
+}
+
 /// Whether what opens a popover or a menu is a button, which draws all that a
 /// button has by itself.
 pub fn has_button_trigger(widget: &Widget) -> bool {

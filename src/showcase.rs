@@ -493,6 +493,15 @@ impl Recorder {
                 self.wait(300);
             }
             "save" => self.app.save_to_path(&out().join(rest)).unwrap(),
+            "name" => {
+                self.app.app_name = rest.to_string();
+                self.app.regenerate_code();
+            }
+            "export" => {
+                if let Err(refused) = self.app.write_project(std::path::Path::new(rest), false) {
+                    panic!("not exported: {refused:?}");
+                }
+            }
             "record" => {
                 let output = Output {
                     encoder: encoder(self.size(), rest),
@@ -551,6 +560,7 @@ impl Recorder {
                     "tab" => Named::Tab,
                     "down" => Named::ArrowDown,
                     "delete" => Named::Delete,
+                    "backspace" => Named::Backspace,
                     other => panic!("{other} is no key"),
                 };
                 self.key(keyboard::Key::Named(key), None);

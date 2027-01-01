@@ -1,7 +1,7 @@
 //! The Design page: what the project as a whole looks like.
 
 use iced::Widget as _;
-use crate::ui::widget::{button, column, container, pick_list, row, space, text, text_input};
+use crate::ui::widget::{button, column, container, number_input, pick_list, row, space, text, text_input};
 use iced::{Alignment, Element, Length};
 use std::collections::BTreeMap;
 
@@ -20,8 +20,7 @@ pub enum Message {
     SetMoonBase(Base),
     SetMoonColor(Seed, String),
     ResetMoonColors,
-    /// Something was typed into one of the number entries.
-    SetNumber(Number, String),
+    SetNumber(Number, f32),
     /// Puts both scales back to what the system starts with.
     ResetSteps,
     SelectRole(RoleId),
@@ -78,14 +77,6 @@ impl Number {
             _ => 0.0,
         }
     }
-
-    fn parse(&self, typed: &str) -> Option<f32> {
-        typed
-            .trim()
-            .parse::<f32>()
-            .ok()
-            .filter(|pixels| (self.least()..=10_000.0).contains(pixels))
-    }
 }
 
 /// What is typed but not in the design: a number or color half written, or a
@@ -94,7 +85,6 @@ impl Number {
 pub struct State {
     colors: BTreeMap<Seed, String>,
     refused: Option<String>,
-    numbers: BTreeMap<Number, String>,
     role: Option<RoleId>,
 }
 
@@ -107,23 +97,6 @@ impl State {
             .as_ref()
             .and_then(|id| system.role(id))
             .or(system.roles.first())
-    }
-
-    /// What a number entry shows. What was typed stays as it was typed for as
-    /// long as it means the number in the design, so `12.` can become `12.5`;
-    /// after an undo it no longer does, and the design wins.
-    fn number(&self, number: &Number, design: &Design) -> String {
-        let pixels = number.get(design);
-
-        self.numbers
-            .get(number)
-            .filter(|typed| match number.parse(typed) {
-                Some(parsed) => Some(parsed) == pixels,
-                None => true,
-            })
-            .cloned()
-            .or(pixels.map(|pixels| pixels.to_string()))
-            .unwrap_or_default()
     }
 }
 
@@ -148,8 +121,6 @@ pub fn update(state: &mut State, design: &Design, message: Message) -> Option<De
     match message {
         Message::SetSystem(system) => {
             next.system = system;
-            // Numbers typed belong to the other system's scales.
-            state.numbers.clear();
         }
         Message::SetMoonBase(base) => {
             next.moon_theme.base = base;
@@ -183,17 +154,11 @@ pub fn update(state: &mut State, design: &Design, message: Message) -> Option<De
             state.colors.clear();
             state.refused = None;
         }
-        Message::SetNumber(number, typed) => {
-            if let Some(pixels) = number.parse(&typed) {
-                number.set(&mut next, pixels);
-            }
-            state.numbers.insert(number, typed);
-        }
+        Message::SetNumber(number, pixels) => number.set(&mut next, pixels.min(10_000.0)),
         Message::ResetSteps => {
             let preset = design.preset();
             next.current_mut().spacing = preset.spacing;
             next.current_mut().text = preset.text;
-            state.numbers.clear();
         }
         Message::SelectRole(id) => state.role = Some(id),
         Message::AddRole(base) => state.role = Some(next.add_role(&base)),
@@ -207,10 +172,8 @@ pub fn update(state: &mut State, design: &Design, message: Message) -> Option<De
                     }
                 }
             }
-            state.numbers.clear();
         }
         Message::SetRoleValue(id, key, value) => {
-            state.numbers.remove(&Number::Role(id.clone(), key));
             set_role_value(&mut next, &id, key, value);
         }
     }
@@ -253,7 +216,7 @@ pub fn view<'a>(
         container(container(column![
             system,
             theme,
-            steps(state, design),
+            steps(design),
             roles(state, design, custom_styles)
         ]
         .spacing(MAIN_SPACING))
@@ -266,17 +229,15 @@ pub fn view<'a>(
     .boxed()
 }
 
-fn number_input<'a>(state: &State, design: &Design, number: Number) -> Element<'a, Message> {
-    let typed = state.number(&number, design);
-    let is_applied = number.parse(&typed).is_some();
+fn pixels<'a>(design: &Design, number: Number) -> Element<'a, Message> {
+    let now = number.get(design).unwrap_or_default();
+    let least = number.least();
 
     row![
-        text_input("0", typed)
-            .on_input(move |typed| Message::SetNumber(number.clone(), typed))
+        number_input(now, move |pixels| Message::SetNumber(number.clone(), pixels))
+            .least(least)
             .width(80),
-        text(if is_applied { "px" } else { "not applied" })
-            .size(LABEL_SIZE)
-            .style(if is_applied { text::secondary } else { text::warning }),
+        text("px").size(LABEL_SIZE).style(text::secondary),
     ]
     .spacing(LABEL_SPACING)
     .align_y(Alignment::Center)
@@ -293,8 +254,8 @@ fn labelled<'a>(label: String, control: Element<'a, Message>) -> Element<'a, Mes
     .boxed()
 }
 
-fn steps<'a>(state: &State, design: &Design) -> Element<'a, Message> {
-    let entry = |label: String, number| labelled(label, number_input(state, design, number));
+fn steps<'a>(design: &Design) -> Element<'a, Message> {
+    let entry = |label: String, number| labelled(label, pixels(design, number));
     let spacing = SpaceStep::ALL
         .iter()
         .map(|step| entry(step.to_string(), Number::Space(*step)))
@@ -457,7 +418,7 @@ fn role_line<'a>(
     .width(Length::Fill);
 
     let pixels = match current {
-        Some(Value::Px(_)) => number_input(state, design, Number::Role(role.id.clone(), key)),
+        Some(Value::Px(_)) => pixels(design, Number::Role(role.id.clone(), key)),
         _ => nothing(),
     };
 
@@ -557,17 +518,10 @@ mod tests {
         let (mut state, mut design) = (State::default(), Design::default());
         let md = Number::Space(SpaceStep::Md);
 
-        for (typed, pixels) in [("1", 1.0), ("16", 16.0), ("", 16.0), ("-4", 16.0), ("NaN", 16.0)] {
-            let message = Message::SetNumber(md.clone(), typed.to_string());
-            apply(&mut state, &mut design, message);
-
-            assert_eq!(design.iced.spacing[&SpaceStep::Md], pixels, "{typed:?}");
-            assert_eq!(state.number(&md, &design), typed);
+        for (typed, pixels) in [(1.0, 1.0), (16.0, 16.0), (20_000.0, 10_000.0)] {
+            apply(&mut state, &mut design, Message::SetNumber(md.clone(), typed));
+            assert_eq!(design.iced.spacing[&SpaceStep::Md], pixels);
         }
-
-        // An undo puts another design underneath what was typed.
-        apply(&mut state, &mut design, Message::SetNumber(md.clone(), "20".to_string()));
-        assert_eq!(state.number(&md, &Design::default()), "15");
     }
 
     #[test]

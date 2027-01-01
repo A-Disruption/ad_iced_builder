@@ -118,6 +118,9 @@ mod tests {
             if kind == WidgetType::RichText && let Some(first) = found.children.first_mut() {
                 first.properties.link = "more".to_string();
             }
+            if kind == WidgetType::Menu && let Some(last) = found.children.last_mut() {
+                last.properties.menu_item_icon_enabled = true;
+            }
             if kind == WidgetType::PaneGrid && let Some(first) = found.children.first_mut() {
                 first.properties.pane_title = "Title".to_string();
             }

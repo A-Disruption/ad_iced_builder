@@ -209,6 +209,8 @@ mod filter_list;
 pub use filter_list::filter_list;
 mod let_go;
 pub use let_go::let_go;
+mod number_input;
+pub use number_input::number_input;
 
 pub mod pick_list {
     use super::{Theme, moon};

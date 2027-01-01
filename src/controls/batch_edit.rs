@@ -43,12 +43,12 @@ pub fn batch_editor_controls<'a>(
                 "Size",
                 field_grid(vec![
                     if own(Prop::Width) {
-                        length("Width", common.uniform_width, common, hierarchy, false)
+                        length("Width", common.uniform_width, hierarchy, false)
                     } else {
                         nothing()
                     },
                     if own(Prop::Height) {
-                        length("Height", common.uniform_height, common, hierarchy, true)
+                        length("Height", common.uniform_height, hierarchy, true)
                     } else {
                         nothing()
                     },
@@ -148,7 +148,6 @@ fn style<'a>(
 fn length<'a>(
     label: &'a str,
     current: Option<Length>,
-    common: &'a CommonProperties,
     hierarchy: &'a WidgetHierarchy,
     is_height: bool,
 ) -> Element<'a, Message> {
@@ -175,20 +174,9 @@ fn length<'a>(
                 .width(Length::Fill),
         );
     };
-    let (typed, draft): (_, fn(String) -> PropertyChange) = match (current, is_height) {
-        (Length::FillPortion(_), false) => {
-            (&common.draft_fill_portion_width, PropertyChange::DraftFillPortionWidth)
-        }
-        (Length::FillPortion(_), true) => {
-            (&common.draft_fill_portion_height, PropertyChange::DraftFillPortionHeight)
-        }
-        (_, false) => (&common.draft_fixed_width, PropertyChange::DraftFixedWidth),
-        (_, true) => (&common.draft_fixed_height, PropertyChange::DraftFixedHeight),
-    };
-    let draft = move |typed| Message::BatchPropertyChanged(draft(typed));
 
     column![
-        length_field(label, current, can_fill, None, Some((typed.as_str(), draft)), set),
+        length_field(label, current, can_fill, None, set),
         (!can_fill && LengthChoice::from_length(current).needs_fill()).then(|| {
             text("Some of them are in something that scrolls, which has no end to fill.")
                 .size(super::LABEL_SIZE)

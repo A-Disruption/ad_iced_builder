@@ -24,10 +24,6 @@ pub enum PropertyChange {
     StyleConditionValue(Option<String>),
 
     // Draft Properties
-    DraftFixedWidth(String),
-    DraftFixedHeight(String),
-    DraftFillPortionWidth(String),
-    DraftFillPortionHeight(String),
     DraftTextColor(String),
 
     // Padding mode and convenience setters
@@ -182,6 +178,7 @@ pub enum PropertyChange {
     MenuTriggerPadding(Padding),
     MenuPlainTrigger(bool),
     MenuCheckSide(MenuCheckSide),
+    MenuIconSide(MenuCheckSide),
     MenuGutterSpacing(f32),
 
     // Menu rows, set on a child of a Menu
@@ -463,17 +460,9 @@ pub fn apply_property_change(
     type_system: &TypeSystem,
 ) {
     match change {
-        PropertyChange::Width(value) => {
-            properties.width = value;
-            properties.draft_fixed_width.clear();
-            properties.draft_fill_portion_width.clear();
-        }
+        PropertyChange::Width(value) => properties.width = value,
 
-        PropertyChange::Height(value) => {
-            properties.height = value;
-            properties.draft_fixed_height.clear();
-            properties.draft_fill_portion_height.clear();
-        }
+        PropertyChange::Height(value) => properties.height = value,
         PropertyChange::AlignItems(value) => properties.align_items = value,
 
         PropertyChange::MaxWidth(v) => properties.max_width = v,
@@ -492,38 +481,6 @@ pub fn apply_property_change(
         }
         PropertyChange::WrappingAlignX(v) => properties.wrapping_align_x = v,
 
-        PropertyChange::DraftFixedWidth(text) => {
-            properties.draft_fixed_width = text.clone();
-            if let Ok(px) = text.trim().parse::<f32>() {
-                if px >= 0.0 {
-                    properties.width = Length::Fixed(px);
-                }
-            }
-        }
-        PropertyChange::DraftFixedHeight(text) => {
-            properties.draft_fixed_height = text.clone();
-            if let Ok(px) = text.trim().parse::<f32>() {
-                if px >= 0.0 {
-                    properties.height = Length::Fixed(px);
-                }
-            }
-        }
-        PropertyChange::DraftFillPortionWidth(text) => {
-            properties.draft_fill_portion_width = text.clone();
-            if let Ok(p) = text.trim().parse::<u16>() {
-                if p >= 1 {
-                    properties.width = Length::FillPortion(p);
-                }
-            }
-        }
-        PropertyChange::DraftFillPortionHeight(text) => {
-            properties.draft_fill_portion_height = text.clone();
-            if let Ok(p) = text.trim().parse::<u16>() {
-                if p >= 1 {
-                    properties.height = Length::FillPortion(p);
-                }
-            }
-        }
         PropertyChange::DraftTextColor(text) => {
             properties.draft_text_color = text.clone();
             match parse_color_hex(&text) {
@@ -1017,6 +974,7 @@ pub fn apply_property_change(
         PropertyChange::MenuTriggerPadding(value) => properties.menu_trigger_padding = value,
         PropertyChange::MenuPlainTrigger(value) => properties.menu_plain_trigger = value,
         PropertyChange::MenuCheckSide(value) => properties.menu_check_side = value,
+        PropertyChange::MenuIconSide(value) => properties.menu_icon_side = value,
         PropertyChange::MenuGutterSpacing(value) => properties.menu_gutter_spacing = value,
 
         PropertyChange::MenuItemKind(value) => properties.menu_item_kind = value,

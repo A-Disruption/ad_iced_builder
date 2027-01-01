@@ -229,9 +229,6 @@ pub struct NativeFrameSettings {
     pub resizable: bool,
     pub corner_radius: f32,
     pub frame_border: bool,
-    /// Needs `outer_padding` above zero and a transparent window.
-    pub client_shadow: bool,
-    pub outer_padding: f32,
     /// Windows 11 only, through the window's corner preference.
     pub native_rounding: bool,
     /// Windows only, through winit's undecorated shadow.
@@ -262,8 +259,6 @@ impl NativeFrameSettings {
             resizable: config.resizable,
             corner_radius: config.corner_radius,
             frame_border: config.frame_border,
-            client_shadow: config.client_shadow,
-            outer_padding: config.outer_padding,
             native_rounding: config.native_rounding,
             native_shadow: config.native_shadow,
             window_icon_size: config.window_icon_size,
@@ -290,8 +285,9 @@ impl NativeFrameSettings {
             resizable: self.resizable,
             corner_radius: self.corner_radius,
             frame_border: self.frame_border,
-            client_shadow: self.client_shadow,
-            outer_padding: self.outer_padding,
+            // A shadow of its own would need a margin inside the window.
+            client_shadow: false,
+            outer_padding: 0.0,
             native_rounding: self.native_rounding,
             native_shadow: self.native_shadow,
             window_icon_size: self.window_icon_size,

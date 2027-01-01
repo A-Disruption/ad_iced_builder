@@ -1778,10 +1778,30 @@ impl From<SnackbarCorner> for moonveil::widget::snackbar::Position {
     }
 }
 
-/// Which side of a menu row the checkmark gutter sits on.
+/// A row to add to a menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuRow {
+    Submenu,
+    Button,
+    Toggle,
+    Separator,
+}
+
+impl std::fmt::Display for MenuRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Submenu => "submenu",
+            Self::Button => "button",
+            Self::Toggle => "toggle",
+            Self::Separator => "separator",
+        })
+    }
+}
+
+/// Which side of a menu row its checkmark or its icon sits on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum MenuCheckSide {
-    /// Before the row contents, sharing the gutter with the row icon.
+    /// Before the row contents.
     #[default]
     Leading,
     /// After the row contents.

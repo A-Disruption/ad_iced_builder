@@ -205,7 +205,7 @@ fn meaning(kind: WidgetType) -> &'static str {
         W::Table => "rows from a list in plain columns",
         W::ViewReference => "another page inside this one; with `more_pages` it switches between them, by `go to` with `in: name`",
         W::Popover => "a button with its text, or its first child instead, and the second in a small window when it is pressed; the state `name_open`",
-        W::Menu => "a button with its text, or its first child instead, and the others as the rows of a menu when it is pressed: a button is a row whose `on_press` is the row's, a checkbox or toggler is a row to tick, and a button with `menu_item_kind: Submenu` holds the rows of a menu of its own; the state `name_open`",
+        W::Menu => "a button with its text, or its first child instead, and the others as the rows of a menu when it is pressed: a button is a row whose `on_press` is the row's, a checkbox or toggler is a row to tick, a rule is a line between rows, and a button with `menu_item_kind: Submenu` holds the rows of a menu of its own; the state `name_open`",
         W::Layer => "its child over everything else, as for a dialog, while the state `name_open` is true; not there otherwise",
         W::Toast => "its children as notifications in a corner",
         W::DatePicker => "a button for a day or a range of days; the state `name_selection`",

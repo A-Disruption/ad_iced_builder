@@ -226,16 +226,6 @@ pub fn generate_frame_config(b: &mut CodeBuilder, config: &WindowConfig) {
         frame.frame_border != base.frame_border,
     );
     field(
-        "client_shadow",
-        frame.client_shadow.to_string(),
-        frame.client_shadow != base.client_shadow,
-    );
-    field(
-        "outer_padding",
-        format!("{:.1}", frame.outer_padding),
-        frame.outer_padding != base.outer_padding,
-    );
-    field(
         "native_rounding",
         frame.native_rounding.to_string(),
         frame.native_rounding != base.native_rounding,

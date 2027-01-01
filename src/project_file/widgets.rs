@@ -949,12 +949,6 @@ impl Reader<'_> {
                 now.insert(key.clone(), code);
             }
         }
-        for (key, draft) in [("width", "draft_fixed_width"), ("height", "draft_fixed_height")] {
-            if let Some(pixels) = now[key].pointer("/Fixed/value").and_then(Json::as_number) {
-                let pixels = number(pixels);
-                now.insert(draft.to_string(), json!(pixels));
-            }
-        }
         match serde_json::from_value::<Properties>(Json::Object(now)) {
             Ok(properties) => *widget.properties = properties,
             Err(error) => self.troubles.add(first.line, error.to_string()),

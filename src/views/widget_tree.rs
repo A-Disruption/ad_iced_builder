@@ -12,6 +12,7 @@ use crate::controls::*;
 use crate::data_structures::properties::messages::PropertyChange;
 use crate::data_structures::types::type_implementations::Orientation;
 use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
+use crate::data_structures::types::type_implementations::{MenuItemKind, MenuRow};
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
 use crate::enum_builder::TypeSystem;
 use crate::icon;
@@ -29,6 +30,8 @@ pub enum Message {
     DeleteWidget(WidgetId),
     /// Adds a piece to a rich text.
     AddPiece(WidgetId),
+    /// Adds a row to a menu, or to the one a row opens.
+    AddRow(WidgetId, MenuRow),
     PropertyChanged(WidgetId, PropertyChange),
     SwapKind(WidgetId),
 
@@ -142,28 +145,35 @@ pub fn update(
         }
 
         Message::AddPiece(id) => {
-            let kind = hierarchy.get_widget_by_id(id).map(|widget| widget.widget_type);
-            if kind == Some(WidgetType::RichText) {
-                let _ = hierarchy.add_child(id, WidgetType::Text);
-                return Task::none();
+            let _ = hierarchy.add_child(id, WidgetType::Text);
+        }
+        Message::AddRow(id, kind) => {
+            // The first child of a menu is what opens it.
+            let bare = hierarchy
+                .get_widget_by_id(id)
+                .filter(|menu| menu.widget_type == WidgetType::Menu && menu.children.is_empty());
+            if let Some(label) = bare.map(|menu| menu.properties.text_content.clone()) {
+                add_named(hierarchy, id, WidgetType::Button, &label);
             }
-            // A row of a menu, whose first child is what opens it.
-            let is_first = |tree: &WidgetHierarchy| {
-                kind == Some(WidgetType::Menu)
-                    && tree.get_widget_by_id(id).is_some_and(|menu| menu.children.is_empty())
-            };
-            if is_first(hierarchy) {
-                let label = hierarchy.get_widget_by_id(id).map(|menu| menu.properties.text_content.clone());
-                if let Ok(trigger) = hierarchy.add_child(id, WidgetType::Button)
-                    && let Some(trigger) = hierarchy.get_widget_by_id_mut(trigger)
-                {
-                    trigger.properties.text_content = label.unwrap_or_default();
+            match kind {
+                MenuRow::Button => {
+                    add_named(hierarchy, id, WidgetType::Button, "New row");
                 }
-            }
-            if let Ok(row) = hierarchy.add_child(id, WidgetType::Button)
-                && let Some(row) = hierarchy.get_widget_by_id_mut(row)
-            {
-                row.properties.text_content = "New row".to_string();
+                MenuRow::Toggle => {
+                    add_named(hierarchy, id, WidgetType::Checkbox, "New toggle");
+                }
+                MenuRow::Separator => {
+                    let _ = hierarchy.add_child(id, WidgetType::Rule);
+                }
+                MenuRow::Submenu => {
+                    let row = add_named(hierarchy, id, WidgetType::Button, "New submenu");
+                    if let Some(row) = row
+                        && let Some(widget) = hierarchy.get_widget_by_id_mut(row)
+                    {
+                        widget.properties.menu_item_kind = MenuItemKind::Submenu;
+                        add_named(hierarchy, row, WidgetType::Button, "New row");
+                    }
+                }
             }
         }
         Message::DeleteWidget(id) => {
@@ -226,6 +236,21 @@ pub fn update(
     }
 
     Task::none()
+}
+
+fn add_named(
+    hierarchy: &mut WidgetHierarchy,
+    parent: WidgetId,
+    kind: WidgetType,
+    label: &str,
+) -> Option<WidgetId> {
+    let id = hierarchy.add_child(parent, kind).ok()?;
+    let properties = &mut hierarchy.get_widget_by_id_mut(id)?.properties;
+    match kind {
+        WidgetType::Checkbox => properties.checkbox_label = label.to_string(),
+        _ => properties.text_content = label.to_string(),
+    }
+    Some(id)
 }
 
 /// One view's widget tree.

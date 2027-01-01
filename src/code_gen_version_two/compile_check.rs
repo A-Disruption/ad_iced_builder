@@ -419,12 +419,20 @@ fn every_widget_wears_its_style() {
 
 /// A menu with a row of every kind, and one that opens another menu.
 fn filled_menu(view: &mut AppView, parent: WidgetId) {
-    use crate::data_structures::types::type_implementations::MenuItemKind;
+    use crate::data_structures::types::type_implementations::{MenuCheckSide, MenuItemKind};
 
     let menu = add(view, parent, WidgetType::Menu);
+    view.hierarchy.get_widget_by_id_mut(menu).unwrap().properties.menu_icon_side = MenuCheckSide::Trailing;
     add(view, menu, WidgetType::Button);
-    for kind in [WidgetType::Button, WidgetType::Checkbox, WidgetType::Toggler, WidgetType::Text] {
-        add(view, menu, kind);
+    for kind in [
+        WidgetType::Button,
+        WidgetType::Checkbox,
+        WidgetType::Rule,
+        WidgetType::Toggler,
+        WidgetType::Text,
+    ] {
+        let row = add(view, menu, kind);
+        view.hierarchy.get_widget_by_id_mut(row).unwrap().properties.menu_item_icon_enabled = true;
     }
     let shown = add(view, menu, WidgetType::Button);
     add(view, shown, WidgetType::Text);

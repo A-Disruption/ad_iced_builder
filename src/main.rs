@@ -762,6 +762,7 @@ impl AdUiBuilder {
                             widget_tree::Message::TreeMove(_)
                                 | widget_tree::Message::DeleteWidget(_)
                                 | widget_tree::Message::AddPiece(_)
+                                | widget_tree::Message::AddRow(..)
                                 | widget_tree::Message::PropertyChanged(_, _)
                                 | widget_tree::Message::SwapKind(_)
                         );
@@ -904,6 +905,7 @@ impl AdUiBuilder {
                                     widget_tree::Message::TreeMove(_)
                                         | widget_tree::Message::DeleteWidget(_)
                                         | widget_tree::Message::AddPiece(_)
+                                        | widget_tree::Message::AddRow(..)
                                         | widget_tree::Message::PropertyChanged(_, _)
                                         | widget_tree::Message::SwapKind(_)
                                 )
@@ -1749,8 +1751,8 @@ impl AdUiBuilder {
     /// Rebuilds the Visualizer's frame from the project's settings.
     ///
     /// Returns the tasks that make the window agree with them: the platform
-    /// decorations have to be flipped, and on Windows the `WM_NCHITTEST`
-    /// subclass installed or removed.
+    /// decorations may have to be flipped, and on Windows the `WM_NCHITTEST`
+    /// subclass pointed at the new frame.
     fn sync_preview_frame(&mut self) -> Task<Message> {
         let Some((window_id, window)) = self
             .windows
@@ -1765,23 +1767,20 @@ impl AdUiBuilder {
         let was_custom = self.preview_frame.decoration_mode().uses_custom_frame();
         let config = window.config.native_frame.to_config(custom);
 
-        self.preview_frame = NativeFrame::new(config);
-
-        // Only the mode change needs anything of the window itself; the rest
-        // of the config is read afresh every frame.
-        if custom == was_custom {
+        if self.preview_frame.config() == config {
             return Task::none();
         }
+        self.preview_frame = NativeFrame::new(config);
 
-        let decorations = window::toggle_decorations(window_id);
-
-        if custom {
-            self.preview_frame
-                .install(window_id)
-                .discard()
-                .chain(decorations)
-        } else {
-            decorations
+        // The window tells the frame installed on it where the mouse is, and
+        // asks it where its buttons are: that has to be the one drawn now.
+        let installed = match custom {
+            true => self.preview_frame.install(window_id).discard(),
+            false => Task::none(),
+        };
+        match custom == was_custom {
+            true => installed,
+            false => installed.chain(window::toggle_decorations(window_id)),
         }
     }
 
@@ -3524,7 +3523,7 @@ mod tests {
 
         let number = design_page::Number::Space(design_system::SpaceStep::Md);
         let _ = app.update(Message::ViewMessages(ViewMessage::DesignPage(
-            design_page::Message::SetNumber(number, "37".to_string()),
+            design_page::Message::SetNumber(number, 37.0),
         )));
         // The card, on every side.
         assert!(app.generated_files["main.rs"].contains(".padding(37.0)"));
@@ -5125,14 +5124,51 @@ flows:
         }
 
         // A row added to a menu that has none brings what opens it.
+        use crate::data_structures::types::type_implementations::{MenuCheckSide, MenuRow};
         let bare = ids[3];
-        let send = |app: &mut AdUiBuilder, id| {
-            let _ = app.update(Message::ViewMessages(ViewMessage::WidgetTree(widget_tree::Message::AddPiece(id))));
+        let rows = |app: &AdUiBuilder, id| -> Vec<(WidgetType, String)> {
+            let children = &app.views[&page].hierarchy.get_widget_by_id(id).unwrap().children;
+            children.iter().map(|child| (child.widget_type, child.properties.text_content.clone())).collect()
         };
-        send(&mut app, bare);
-        let children = &app.views[&page].hierarchy.get_widget_by_id(bare).unwrap().children;
-        let labels: Vec<_> = children.iter().map(|child| child.properties.text_content.as_str()).collect();
-        assert_eq!(labels, ["Menu", "New row"]);
+        let button = |label: &str| (WidgetType::Button, label.to_string());
+        for kind in [MenuRow::Button, MenuRow::Submenu, MenuRow::Toggle, MenuRow::Separator] {
+            let add = widget_tree::Message::AddRow(bare, kind);
+            let _ = app.update(Message::ViewMessages(ViewMessage::WidgetTree(add)));
+        }
+        let added = rows(&app, bare);
+        assert_eq!(added[..3], [button("Menu"), button("New row"), button("New submenu")]);
+        assert_eq!((added[3].0, added[4].0), (WidgetType::Checkbox, WidgetType::Rule));
+
+        // A submenu starts with a row, and takes another submenu.
+        let id_of = |app: &AdUiBuilder, menu, at: usize| {
+            app.views[&page].hierarchy.get_widget_by_id(menu).unwrap().children[at].id
+        };
+        let submenu = id_of(&app, bare, 2);
+        let add = widget_tree::Message::AddRow(submenu, MenuRow::Submenu);
+        let _ = app.update(Message::ViewMessages(ViewMessage::WidgetTree(add)));
+        assert_eq!(rows(&app, submenu), [button("New row"), button("New submenu")]);
+        let deepest = id_of(&app, id_of(&app, submenu, 1), 0);
+        let role = controls::overlay_child_role(&app.views[&page].hierarchy, deepest);
+        assert_eq!(role, Some(WidgetType::Menu));
+
+        // A rule is the line between rows, not something on a row of its own.
+        let code = &app.generated_files["main.rs"];
+        let lines = |code: &str| code.matches("widgets::menu::separator()").count();
+        assert_eq!(lines(code), 2, "{code}");
+        assert!(!code.contains("rule::horizontal"), "{code}");
+        assert!(!code.contains("iced::widget::space::horizontal(),"));
+
+        // An icon on the right is part of what is on the row.
+        for (id, change) in [
+            (bare, PropertyChange::MenuIconSide(MenuCheckSide::Trailing)),
+            (id_of(&app, bare, 1), PropertyChange::MenuItemIconEnabled(true)),
+        ] {
+            let change = widget_tree::Message::PropertyChanged(id, change);
+            let _ = app.update(Message::ViewMessages(ViewMessage::WidgetTree(change)));
+        }
+        let code = &app.generated_files["main.rs"];
+        assert!(code.contains("iced::widget::space::horizontal(),"), "{code}");
+        assert!(!code.contains(".icon("), "{code}");
     }
 
     /// The overlays closed, and open.

@@ -3777,6 +3777,7 @@ fn generate_popover(
 /// it through `menu_item_for`, and this is its counterpart.
 fn generate_menu_row(
     b: &mut CodeBuilder,
+    menu: &Properties,
     child: &Widget,
     names: &HashMap<WidgetId, String>,
     custom_styles: &CustomThemes,
@@ -3786,8 +3787,10 @@ fn generate_menu_row(
 ) {
     let props = &child.properties;
 
+    let kind = crate::logic::parts::row_kind(child);
+
     // A rule drawn across the panel: no content, so nothing else applies.
-    if props.menu_item_kind == MenuItemKind::Separator {
+    if kind == MenuItemKind::Separator {
         b.line("widgets::menu::separator(),");
         return;
     }
@@ -3801,10 +3804,10 @@ fn generate_menu_row(
         WidgetType::Toggler => Some((format!("self.{}_active", to_snake_case(name)), &props.toggler_label)),
         _ => None,
     };
-    let is_submenu = props.menu_item_kind == MenuItemKind::Submenu;
+    let is_submenu = kind == MenuItemKind::Submenu;
 
     b.indent();
-    b.push(match props.menu_item_kind {
+    b.push(match kind {
         MenuItemKind::Submenu => "widgets::menu::submenu(",
         MenuItemKind::Toggle => "widgets::menu::toggle(",
         _ if ticked.is_some() => "widgets::menu::toggle(",
@@ -3825,6 +3828,19 @@ fn generate_menu_row(
         WidgetType::Button => child.children.first().unwrap_or(child),
         _ => child,
     };
+    let icon = props.menu_item_icon_enabled.then(|| {
+        icon_expr(
+            &props.menu_item_icon_family,
+            &props.menu_item_icon_name,
+            props.menu_item_icon_size,
+        )
+    });
+    // The menu itself only draws icons on the left.
+    let is_icon_last = icon.is_some() && menu.menu_icon_side == MenuCheckSide::Trailing;
+    if is_icon_last {
+        b.line("iced::widget::row![");
+        b.increase_indent();
+    }
     match label {
         Some(label) => {
             b.indent();
@@ -3841,7 +3857,21 @@ fn generate_menu_row(
         ),
     }
 
-    match props.menu_item_kind {
+    if let Some(icon) = icon.as_ref().filter(|_| is_icon_last) {
+        b.push(",");
+        b.newline();
+        b.line("iced::widget::space::horizontal(),");
+        b.line(&format!("{icon},"));
+        b.decrease_indent();
+        b.indent();
+        b.push("]");
+        b.increase_indent();
+        b.dot_method("spacing", &format!("{:.1}", menu.menu_gutter_spacing / 2.0));
+        b.dot_method("align_y", "iced::Center");
+        b.decrease_indent();
+    }
+
+    match kind {
         MenuItemKind::Entry | MenuItemKind::Toggle if let Some((checked, _)) = &ticked => {
             b.push(",");
             b.newline();
@@ -3856,6 +3886,7 @@ fn generate_menu_row(
             for grandchild in &child.children {
                 generate_menu_row(
                     b,
+                    menu,
                     grandchild,
                     names,
                     custom_styles,
@@ -3894,15 +3925,8 @@ fn generate_menu_row(
 
     // The panel indents every row past the widest icon, so a row with one
     // does not push its neighbours' labels out of line.
-    if props.menu_item_icon_enabled {
-        b.dot_method(
-            "icon",
-            &icon_expr(
-                &props.menu_item_icon_family,
-                &props.menu_item_icon_name,
-                props.menu_item_icon_size,
-            ),
-        );
+    if let Some(icon) = icon.filter(|_| !is_icon_last) {
+        b.dot_method("icon", &icon);
     }
 
     if !props.menu_item_enabled {
@@ -3959,6 +3983,7 @@ fn generate_menu(
         for child in &widget.children[1..] {
             generate_menu_row(
                 b,
+                props,
                 child,
                 names,
                 custom_styles,

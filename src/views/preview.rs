@@ -3314,6 +3314,7 @@ fn build_popover_preview<'a>(
 /// `Submenu` row takes that child's children as its nested panel, which is the
 /// only place the widget tree nests more than one level inside a menu.
 fn menu_item_for<'a>(
+    menu: &'a crate::data_structures::properties::properties::Properties,
     hierarchy: &'a WidgetHierarchy,
     child: &'a Widget,
     theme: &'a Theme,
@@ -3324,12 +3325,13 @@ fn menu_item_for<'a>(
     type_system: &'a TypeSystem,
 ) -> widgets::menu::Item<'a, Message> {
     let props = &child.properties;
+    let kind = crate::logic::parts::row_kind(child);
 
-    if props.menu_item_kind == MenuItemKind::Separator {
+    if kind == MenuItemKind::Separator {
         return widgets::menu::separator();
     }
 
-    let is_submenu = props.menu_item_kind == MenuItemKind::Submenu;
+    let is_submenu = kind == MenuItemKind::Submenu;
     // What it is checked by, for one that switches something.
     let ticked = match child.widget_type {
         WidgetType::Checkbox => Some((props.checkbox_checked, &props.checkbox_label)),
@@ -3362,7 +3364,25 @@ fn menu_item_for<'a>(
         ),
     };
 
-    let item = match props.menu_item_kind {
+    let icon = props.menu_item_icon_enabled.then(|| {
+        let icon = crate::icon::by_name(&props.menu_item_icon_family, &props.menu_item_icon_name);
+        match props.menu_item_icon_size > 0.0 {
+            true => icon.size(props.menu_item_icon_size),
+            false => icon,
+        }
+    });
+    // The menu itself only draws icons on the left.
+    let (icon, content) = match (icon, menu.menu_icon_side) {
+        (Some(icon), MenuCheckSide::Trailing) => {
+            let content = row![content, iced::widget::space::horizontal(), icon]
+                .spacing(menu.menu_gutter_spacing / 2.0)
+                .align_y(iced::Center);
+            (None, content.boxed())
+        }
+        (icon, _) => (icon, content),
+    };
+
+    let item = match kind {
         MenuItemKind::Entry | MenuItemKind::Toggle if let Some((checked, _)) = ticked => {
             widgets::menu::toggle(content, checked)
                 .on_press(event(child.id, current_view_id, "on_toggle", [Arg::Bool(!checked)]))
@@ -3373,6 +3393,7 @@ fn menu_item_for<'a>(
                 .iter()
                 .map(|grandchild| {
                     menu_item_for(
+                        menu,
                         hierarchy,
                         grandchild,
                         theme,
@@ -3399,16 +3420,9 @@ fn menu_item_for<'a>(
         false => item,
     };
 
-    let item = if props.menu_item_icon_enabled {
-        let mut icon = crate::icon::by_name(&props.menu_item_icon_family, &props.menu_item_icon_name);
-
-        if props.menu_item_icon_size > 0.0 {
-            icon = icon.size(props.menu_item_icon_size);
-        }
-
-        item.icon(icon)
-    } else {
-        item
+    let item = match icon {
+        Some(icon) => item.icon(icon),
+        None => item,
     };
 
     item.enabled(props.menu_item_enabled)
@@ -3444,6 +3458,7 @@ fn build_menu_preview<'a>(
             .iter()
             .map(|child| {
                 menu_item_for(
+                    props,
                     hierarchy,
                     child,
                     theme,

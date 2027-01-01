@@ -942,18 +942,10 @@ impl WidgetHierarchy {
         CommonProperties::from_widgets(&selected, &self.looks)
     }
 
-    /// Reads the shared values again, keeping what is half typed.
+    /// Reads the shared values again.
     fn update_uniform_values(&mut self) {
-        let fresh = self.get_common_properties();
-
-        if let Some(old) = self.common_properties.take() {
-            self.common_properties = Some(CommonProperties {
-                draft_fixed_width: old.draft_fixed_width,
-                draft_fixed_height: old.draft_fixed_height,
-                draft_fill_portion_width: old.draft_fill_portion_width,
-                draft_fill_portion_height: old.draft_fill_portion_height,
-                ..fresh
-            });
+        if self.common_properties.is_some() {
+            self.common_properties = Some(self.get_common_properties());
         }
     }
 
@@ -980,26 +972,6 @@ impl WidgetHierarchy {
             PropertyChange::Width(width) => {
                 if let Some(prop) = &mut self.common_properties {
                     prop.uniform_width = Some(width);
-                }
-            }
-            PropertyChange::DraftFixedHeight(height) => {
-                if let Some(prop) = &mut self.common_properties {
-                    prop.draft_fixed_height = height;
-                }
-            }
-            PropertyChange::DraftFillPortionHeight(height) => {
-                if let Some(prop) = &mut self.common_properties {
-                    prop.draft_fill_portion_height = height;
-                }
-            }
-            PropertyChange::DraftFixedWidth(width) => {
-                if let Some(prop) = &mut self.common_properties {
-                    prop.draft_fixed_width = width;
-                }
-            }
-            PropertyChange::DraftFillPortionWidth(width) => {
-                if let Some(prop) = &mut self.common_properties {
-                    prop.draft_fill_portion_width = width;
                 }
             }
 

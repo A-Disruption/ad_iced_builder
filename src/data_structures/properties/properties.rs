@@ -33,10 +33,6 @@ pub struct Properties {
     pub style_condition_value: Option<String>,
 
     //draft state for text_inputs
-    pub draft_fixed_width: String,
-    pub draft_fixed_height: String,
-    pub draft_fill_portion_width: String,
-    pub draft_fill_portion_height: String,
     pub draft_text_color: String,
     pub padding_mode: PaddingMode,
 
@@ -320,6 +316,9 @@ pub struct Properties {
     /// Which side of a row its checkmark gutter sits on.
     #[serde(default)]
     pub menu_check_side: MenuCheckSide,
+    /// Which side of its row an icon is drawn on.
+    #[serde(default)]
+    pub menu_icon_side: MenuCheckSide,
     /// Space between the gutter and a row's content.
     #[serde(default = "default_menu_gutter_spacing")]
     pub menu_gutter_spacing: f32,
@@ -335,10 +334,7 @@ pub struct Properties {
     /// A row that is drawn but does not respond.
     #[serde(default = "default_true")]
     pub menu_item_enabled: bool,
-    /// Whether this row draws an icon in the menu's leading gutter.
-    ///
-    /// Every row in a panel indents past the widest icon, so labels line up
-    /// whether or not their own row has one.
+    /// Whether this row draws an icon, on the side its menu says.
     #[serde(default)]
     pub menu_item_icon_enabled: bool,
     #[serde(default = "default_icon_family")]
@@ -715,8 +711,6 @@ pub struct Properties {
     // Pin properties
     #[serde(with = "serde_iced::point")]
     pub pin_point: Point,
-    pub draft_pin_x: String,
-    pub draft_pin_y: String,
 
     //Mouse_Area properties
     pub mousearea_on_press: bool,
@@ -911,10 +905,6 @@ impl Default for Properties {
             style_condition_value: None,
 
             // Draft properties
-            draft_fixed_width: String::new(),
-            draft_fixed_height: String::new(),
-            draft_fill_portion_width: String::new(),
-            draft_fill_portion_height: String::new(),
             draft_text_color: String::new(),
             padding_mode: PaddingMode::Uniform,
 
@@ -1075,6 +1065,7 @@ impl Default for Properties {
             menu_trigger_padding: default_menu_trigger_padding(),
             menu_plain_trigger: false,
             menu_check_side: MenuCheckSide::default(),
+            menu_icon_side: MenuCheckSide::default(),
             menu_gutter_spacing: default_menu_gutter_spacing(),
             menu_item_kind: MenuItemKind::default(),
             menu_item_checked: false,
@@ -1283,8 +1274,6 @@ impl Default for Properties {
 
             // Pin defaults
             pin_point: Point::ORIGIN,
-            draft_pin_x: String::new(),
-            draft_pin_y: String::new(),
 
             // Mouse_area defaults
             mousearea_on_press: false,
@@ -1855,10 +1844,6 @@ pub struct CommonProperties {
     /// The style they all carry, when they all carry the same one.
     pub uniform_custom_style: Option<String>,
 
-    pub draft_fixed_width: String,
-    pub draft_fixed_height: String,
-    pub draft_fill_portion_width: String,
-    pub draft_fill_portion_height: String,
 }
 
 impl CommonProperties {
@@ -1945,10 +1930,6 @@ impl CommonProperties {
             uniform_text_size,
             shared_widget_type,
             uniform_custom_style,
-            draft_fixed_width: String::new(),
-            draft_fixed_height: String::new(),
-            draft_fill_portion_width: String::new(),
-            draft_fill_portion_height: String::new(),
         }
     }
 
