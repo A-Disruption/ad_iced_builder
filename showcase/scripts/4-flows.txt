@@ -1,0 +1,53 @@
+1040 720 420 720 1.5
+load three.adui
+wait 1200
+click p"State"
+move 300,300
+record 4-flows.gif
+wait 400
+click "Flows"
+wait 300
+click "New flow"
+click "[New flow]"
+replace Add a classic
+click "Choose a widget"
+wait 300
+type button
+wait 500
+key enter
+menu 330,372
+wait 200
+click "Make"
+wait 300
+click "Choose a struct"
+click "Book"
+click "+ Field"
+click "Choose a field"
+click "title"
+click "[Text]"
+type Dracula
+click "+ Field"
+click "Choose a field"
+click "author"
+click "[Text]"
+type Bram Stoker
+menu 715,400
+wait 200
+click "Add to list"
+wait 300
+click "Choose a list"
+wait 200
+click "Books: books"
+wait 200
+drag 690,290 to 330,419
+drag 660,419 to 715,447
+wait 300
+click "Field"
+wait 200
+click "By name"
+wait 300
+wait 900
+click p"Add a classic"
+wait 2400
+stop
+save four.adui

@@ -1,0 +1,45 @@
+900 740 420 740 1.5
+load four.adui
+wait 1200
+click p"State"
+click p"New"
+wait 300
+click p"[Title]"
+type Dune
+click p"[Author]"
+type Frank Herbert
+click p"ToRead"
+wait 150
+click p"Finished"
+click p"Save"
+wait 400
+click p"New"
+wait 300
+click p"[Title]"
+type Emma
+click p"[Author]"
+type Jane Austen
+click p"ToRead"
+wait 150
+click p"Reading"
+click p"Save"
+wait 400
+move 300,500
+record 5-design.gif
+wait 800
+click "Design"
+wait 500
+click "Iced"
+wait 300
+click "Moonveil"
+wait 1400
+click "Dark"
+wait 300
+click "Light"
+wait 1200
+click 358,445
+replace #7c5cff
+wait 1000
+click p"New"
+wait 2200
+stop

@@ -1,0 +1,30 @@
+900 740 420 740 1.5
+load one.adui
+wait 1200
+click p"State"
+move 300,420
+record 3-editor.gif
+wait 600
+click 124,151
+wait 400
+click "Text"
+wait 200
+click "[Books]"
+replace Reading list
+wait 500
+move "Row"
+click 398,254
+wait 300
+type button
+wait 300
+key enter
+wait 500
+key escape
+wait 300
+click "Button"#2
+wait 300
+click "[Click Me!]"
+replace Add a classic
+wait 2000
+stop
+save three.adui

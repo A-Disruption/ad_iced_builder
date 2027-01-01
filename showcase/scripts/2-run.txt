@@ -1,0 +1,41 @@
+900 740 420 740 1.5
+load one.adui
+wait 1200
+click p"State"
+move 760,420
+record 2-run.gif
+wait 1000
+click p"New"
+wait 300
+click p"[Title]"
+type Dune
+click p"[Author]"
+type Frank Herbert
+click p"ToRead"
+wait 150
+click p"Finished"
+click p"Save"
+wait 400
+wait 500
+click p"New"
+wait 300
+click p"[Title]"
+type Emma
+click p"[Author]"
+type Jane Austen
+click p"ToRead"
+wait 150
+click p"Reading"
+click p"Save"
+wait 400
+wait 900
+click p"Dune"
+wait 1200
+click p"Edit"
+wait 600
+click p"Finished"
+wait 200
+click p"Reading"
+click p"Save"
+wait 2400
+stop

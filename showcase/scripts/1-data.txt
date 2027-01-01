@@ -1,0 +1,39 @@
+1000 640 0 0 1.5
+record 1-data.gif
+wait 500
+click "Data"
+wait 300
+click "New enum"
+click "[NewEnum]"
+replace Status
+click "[First]"
+replace ToRead
+click "Add variant"
+click "[Variant]"
+replace Reading
+click "Add variant"
+click "[Variant]"
+replace Finished
+wait 300
+click "New struct"
+click "[NewStruct]"
+replace Book
+click "Add field"
+click "[field]"
+replace title
+click "Add field"
+click "[field]"
+replace author
+click "Add field"
+click "[field]"
+replace status
+click "Text"#3
+wait 200
+click "Status"#2
+wait 300
+click "Keep in the database"
+wait 900
+click "All"
+wait 2200
+stop
+save one.adui

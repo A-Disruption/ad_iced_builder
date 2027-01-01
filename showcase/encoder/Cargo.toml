@@ -1,0 +1,10 @@
+[package]
+name = "gifenc"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+gif = "0.14"
+png = "0.18"
+[workspace]
+[profile.release]
+debug = false

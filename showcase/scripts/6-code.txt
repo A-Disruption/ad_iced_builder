@@ -1,0 +1,25 @@
+1000 640 0 0 1.5
+load four.adui
+wait 800
+move 400,400
+record 6-code.gif
+wait 500
+click 57,425
+wait 600
+click "[App]"
+replace Reading list
+wait 600
+move 560,420
+scroll -6
+wait 350
+scroll -8
+wait 350
+scroll -8
+wait 800
+click "types.rs"
+wait 1300
+click "store.rs"
+wait 1000
+click "Cargo.toml"
+wait 2000
+stop
