@@ -550,7 +550,9 @@ pub fn controls_for_widget<'a>(
     preview_content: &'a text_editor::Content,
     view_id: Uuid,
 ) -> Element<'a, Message> {
+    let as_menu_row = menu_row_controls(hierarchy, widget, theme);
     let controls_view: Element<Message> = match widget.widget_type {
+        _ if let Some(settings) = as_menu_row => settings,
         WidgetType::Container => container_controls(
             &hierarchy,
             widget_id,

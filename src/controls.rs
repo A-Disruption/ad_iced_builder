@@ -567,17 +567,6 @@ pub fn button_controls<'a>(
     let props = &widget.properties;
     let own = |prop| shows_own_control(h.looks(), widget, prop);
 
-    // Determine which handler is currently selected
-    let selected_handler = if props.button_on_press_enabled {
-        0
-    } else if props.button_on_press_with_enabled {
-        1
-    } else if props.button_on_press_maybe_enabled {
-        2
-    } else {
-        3 // None selected
-    };
-
     let has_child = !widget.children.is_empty();
 
     let content =
@@ -611,55 +600,7 @@ pub fn button_controls<'a>(
         } else {
             conditional_style_section(widget_id, props, theme, view_id, h.root(), views, type_system)
         },
-        section("Events", column![
-            with_event_info(
-                radio(
-                    "None (button disabled)",
-                    3,
-                    Some(selected_handler),
-                    move |_| Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::ButtonPressHandler(OnHandler::None)
-                    )
-                )
-                .boxed(),
-                theme,
-                "Button will not respond to clicks",
-            ),
-            with_event_info(
-                radio("on_press", 0, Some(selected_handler), move |_| {
-                    Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::ButtonPressHandler(OnHandler::OnAction),
-                    )
-                })
-                .boxed(),
-                theme,
-                "Direct message dispatch - use when the action is always the same",
-            ),
-            with_event_info(
-                radio("on_press_with", 1, Some(selected_handler), move |_| {
-                    Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::ButtonPressHandler(OnHandler::OnActionWith),
-                    )
-                })
-                .boxed(),
-                theme,
-                "Closure returns the action - use when the action depends on runtime data",
-            ),
-            with_event_info(
-                radio("on_press_maybe", 2, Some(selected_handler), move |_| {
-                    Message::PropertyChanged(
-                        widget_id,
-                        PropertyChange::ButtonPressHandler(OnHandler::OnActionMaybe),
-                    )
-                })
-                .boxed(),
-                theme,
-                "Optional action - use when the button should only be enabled in certain states",
-            ),
-        ].spacing(LABEL_SPACING)),
+        button_events(widget_id, props, theme),
         size_controls_scrollable_aware(
             props.width,
             move |l| Message::PropertyChanged(widget_id, PropertyChange::Width(l)),
@@ -1351,31 +1292,7 @@ pub fn radio_controls<'a>(
                 }),
             ]),
         ),
-        section(
-            "Options",
-            column![
-                options_list(&props.radio_options, true, move |options| {
-                    Message::PropertyChanged(widget_id, PropertyChange::RadioOptions(options))
-                }),
-                field(
-                    "Default",
-                    pick_list(
-                        props.radio_options.get(props.radio_selected_index).cloned(),
-                        props.radio_options.clone(),
-                        ToString::to_string,
-                    )
-                    .on_select(move |selected| {
-                        let at = props.radio_options.iter().position(|it| *it == selected);
-                        Message::PropertyChanged(
-                            widget_id,
-                            PropertyChange::RadioSelectedIndex(at.unwrap_or(0)),
-                        )
-                    })
-                    .width(Length::Fill),
-                ),
-            ]
-            .spacing(SECTION_SPACING),
-        ),
+        radio_options(widget_id, props),
         size_controls_scrollable_aware(
             props.width,
             move |l| Message::PropertyChanged(widget_id, PropertyChange::Width(l)),
@@ -6538,6 +6455,147 @@ pub fn overlay_child_role(h: &WidgetHierarchy, widget_id: WidgetId) -> Option<Wi
     }
 }
 
+/// What a button does when it is pressed.
+fn button_events<'a>(widget_id: WidgetId, props: &'a Properties, theme: &Theme) -> Element<'a, Message> {
+    // Determine which handler is currently selected
+    let selected_handler = if props.button_on_press_enabled {
+        0
+    } else if props.button_on_press_with_enabled {
+        1
+    } else if props.button_on_press_maybe_enabled {
+        2
+    } else {
+        3 // None selected
+    };
+
+    section("Events", column![
+        with_event_info(
+            radio(
+                "None (button disabled)",
+                3,
+                Some(selected_handler),
+                move |_| Message::PropertyChanged(
+                    widget_id,
+                    PropertyChange::ButtonPressHandler(OnHandler::None)
+                )
+            )
+            .boxed(),
+            theme,
+            "Button will not respond to clicks",
+        ),
+        with_event_info(
+            radio("on_press", 0, Some(selected_handler), move |_| {
+                Message::PropertyChanged(
+                    widget_id,
+                    PropertyChange::ButtonPressHandler(OnHandler::OnAction),
+                )
+            })
+            .boxed(),
+            theme,
+            "Direct message dispatch - use when the action is always the same",
+        ),
+        with_event_info(
+            radio("on_press_with", 1, Some(selected_handler), move |_| {
+                Message::PropertyChanged(
+                    widget_id,
+                    PropertyChange::ButtonPressHandler(OnHandler::OnActionWith),
+                )
+            })
+            .boxed(),
+            theme,
+            "Closure returns the action - use when the action depends on runtime data",
+        ),
+        with_event_info(
+            radio("on_press_maybe", 2, Some(selected_handler), move |_| {
+                Message::PropertyChanged(
+                    widget_id,
+                    PropertyChange::ButtonPressHandler(OnHandler::OnActionMaybe),
+                )
+            })
+            .boxed(),
+            theme,
+            "Optional action - use when the button should only be enabled in certain states",
+        ),
+    ].spacing(LABEL_SPACING))
+}
+
+/// What can be chosen from a radio, and what is at first.
+fn radio_options<'a>(widget_id: WidgetId, props: &'a Properties) -> Element<'a, Message> {
+    section(
+        "Options",
+        column![
+            options_list(&props.radio_options, true, move |options| {
+                Message::PropertyChanged(widget_id, PropertyChange::RadioOptions(options))
+            }),
+            field(
+                "Default",
+                pick_list(
+                    props.radio_options.get(props.radio_selected_index).cloned(),
+                    props.radio_options.clone(),
+                    ToString::to_string,
+                )
+                .on_select(move |selected| {
+                    let at = props.radio_options.iter().position(|it| *it == selected);
+                    Message::PropertyChanged(
+                        widget_id,
+                        PropertyChange::RadioSelectedIndex(at.unwrap_or(0)),
+                    )
+                })
+                .width(Length::Fill),
+            ),
+        ]
+        .spacing(SECTION_SPACING),
+    )
+}
+
+/// The settings of a widget that is a row of a menu, without those that do
+/// nothing there: the menu draws its rows, all as wide as the widest.
+pub fn menu_row_controls<'a>(h: &WidgetHierarchy, widget: &'a Widget, theme: &Theme) -> Option<Element<'a, Message>> {
+    if overlay_child_role(h, widget.id) != Some(WidgetType::Menu) {
+        return None;
+    }
+    let (widget_id, props) = (widget.id, &*widget.properties);
+    let is_submenu = crate::logic::parts::row_kind(widget) == MenuItemKind::Submenu;
+    let label = |title, text, change: fn(String) -> PropertyChange| {
+        text_field(title, title, text, move |v| Message::PropertyChanged(widget_id, change(v)))
+    };
+    let settings = match widget.widget_type {
+        WidgetType::Button => column![
+            section(
+                "Button",
+                column![
+                    field_grid(vec![label("Text", &props.text_content, PropertyChange::TextContent)]),
+                    (!is_submenu && !widget.children.is_empty())
+                        .then(|| note("The widget inside the button is shown instead of the text.")),
+                ]
+                .spacing(LABEL_SPACING),
+            ),
+            (!is_submenu).then(|| button_events(widget_id, props, theme)),
+        ],
+        WidgetType::Checkbox => column![section(
+            "Checkbox",
+            field_grid(vec![
+                label("Label", &props.checkbox_label, PropertyChange::CheckboxLabel),
+                toggle_field("Checked", props.checkbox_checked, move |v| {
+                    Message::PropertyChanged(widget_id, PropertyChange::CheckboxChecked(v))
+                }),
+            ]),
+        )],
+        WidgetType::Toggler => column![section(
+            "Toggler",
+            field_grid(vec![
+                label("Label", &props.toggler_label, PropertyChange::TogglerLabel),
+                toggle_field("Active", props.toggler_active, move |v| {
+                    Message::PropertyChanged(widget_id, PropertyChange::TogglerActive(v))
+                }),
+            ]),
+        )],
+        WidgetType::Radio => column![radio_options(widget_id, props)],
+        _ => return None,
+    };
+    Some(settings.spacing(MAIN_SPACING).boxed())
+}
+
 /// What can be added to a menu, or to one that a row opens.
 fn add_row_buttons<'a>(menu: WidgetId) -> Element<'a, Message> {
     let add = |kind: MenuRow| {
@@ -6572,7 +6630,7 @@ pub fn overlay_child_controls<'a>(
                 return section(
                     "Menu rows",
                     column![
-                        note("Each option is a row, and the chosen one has the checkmark. The menu draws them, so their own look does not show here."),
+                        note("Each option is a row, and the chosen one has the checkmark."),
                         checkbox(props.menu_item_enabled).label("Enabled").on_toggle(move |value| {
                             Message::PropertyChanged(widget_id, PropertyChange::MenuItemEnabled(value))
                         }),
@@ -6584,14 +6642,15 @@ pub fn overlay_child_controls<'a>(
             let about = match (widget.widget_type, kind) {
                 (_, MenuItemKind::Separator) => "A line between rows.",
                 (WidgetType::Button, MenuItemKind::Submenu) => {
-                    "Its text is the row, and what is in it are the rows of the menu it opens."
+                    "Its text is the row, and what is in it are the rows of the menu it opens. \
+                     A menu is as wide as its longest row; Min width on the menu makes it wider."
                 }
                 (WidgetType::Button, _) => {
-                    "Its text is the row, and its press is the row's. The menu draws the rest, so its style, \
-                     size and padding do not show here."
+                    "Its text is the row, and its press is the row's. The menu draws the rest, and is as wide \
+                     as its longest row; Min width on the menu makes it wider."
                 }
                 (_, MenuItemKind::Entry | MenuItemKind::Toggle) if is_ticked => {
-                    "A row to tick. The menu draws it, so its style and size do not show here."
+                    "A row to tick. The menu draws it, and is as wide as its longest row."
                 }
                 _ => "This is only drawn on the row. For a row that does something, use a button, checkbox, toggler or radio.",
             };

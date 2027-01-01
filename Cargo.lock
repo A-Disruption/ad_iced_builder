@@ -5290,7 +5290,7 @@ dependencies = [
 [[package]]
 name = "widgets"
 version = "0.1.0"
-source = "git+https://github.com/A-Disruption/widgets.git#a59bcab8f9f43f13d064255e58877f4aba8b388f"
+source = "git+https://github.com/A-Disruption/widgets.git#d080b0663b4799b97bb6fa24435fff5109fe15de"
 dependencies = [
  "chrono",
  "iced",
