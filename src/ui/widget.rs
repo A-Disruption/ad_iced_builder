@@ -205,6 +205,10 @@ mod graph_canvas;
 pub use graph_canvas::{graph_canvas, graph_keys};
 mod wide_list;
 pub use wide_list::wide_list;
+mod filter_list;
+pub use filter_list::filter_list;
+mod let_go;
+pub use let_go::let_go;
 
 pub mod pick_list {
     use super::{Theme, moon};

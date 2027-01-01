@@ -179,7 +179,12 @@ impl State {
         result: Result<Option<TableId>, String>,
         layout: &mut Layout,
     ) {
-        self.settle();
+        // A name that was refused stays, and why, until it is typed again.
+        let refused = self.draft.as_ref().map(|(place, _)| *place);
+        let again = edit.typed().is_some() && edit.place() == refused;
+        if result.is_err() || refused.is_none() || again {
+            self.settle();
+        }
         match result {
             Ok(Some(made)) => {
                 self.selected = vec![made];
@@ -223,6 +228,13 @@ impl State {
     fn problem(&self, at: Place) -> Option<&str> {
         let (place, problem) = self.problem.as_ref()?;
         (*place == at).then_some(problem)
+    }
+
+    /// The name that is shown with why it was refused.
+    #[cfg(test)]
+    pub fn refused(&self) -> Option<&str> {
+        self.problem.as_ref()?;
+        self.draft.as_ref().map(|(_, typed)| typed.as_str())
     }
 
     #[cfg(test)]

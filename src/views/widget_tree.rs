@@ -1,7 +1,7 @@
 use iced::Widget as _;
 use iced::clipboard;
 use crate::ui;
-use crate::ui::widget::{button, column, container, mouse_area, row, space, text, text_editor};
+use crate::ui::widget::{button, column, container, let_go, mouse_area, row, space, text, text_editor};
 use iced::{Alignment, Element, Length, Task, Theme, padding};
 use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
@@ -303,7 +303,7 @@ pub fn view<'a>(
 
     tree = tree.reset_order_state();
 
-    tree.boxed()
+    let_go(tree.boxed(), picker.is_open())
 }
 
 /// How wide one action button is, including the gap after it.

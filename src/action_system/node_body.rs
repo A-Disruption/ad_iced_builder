@@ -18,7 +18,7 @@ use crate::logic::parts;
 use crate::logic::project::{Found, Project};
 use iced::Widget as _;
 use crate::ui;
-use crate::ui::widget::{button, checkbox, column, container, pick_list, row, space, text, text_editor, text_input, wide_list};
+use crate::ui::widget::{button, checkbox, column, container, filter_list, row, space, text, text_editor, text_input};
 use iced::{Alignment, Element, Font, Length};
 use iced_nodegraph::prelude::*;
 use std::collections::HashMap;
@@ -330,7 +330,7 @@ fn small_button<'a>(content: &'a str, message: Message) -> Element<'a, Message> 
     button(label(content)).on_press(message).padding([2, 5]).style(button::text).boxed()
 }
 
-/// A list to pick one of. `None` in the list's place says that there is
+/// A list to pick one of, by typing too. `None` in the list's place says that there is
 /// nothing to pick.
 fn pick<'a, T: Clone + PartialEq + 'a>(
     selected: Option<Choice<T>>,
@@ -339,13 +339,11 @@ fn pick<'a, T: Clone + PartialEq + 'a>(
     on: impl Fn(T) -> Message + 'a,
 ) -> Element<'a, Message> {
     let names: Vec<String> = options.iter().map(ToString::to_string).collect();
-    let list = pick_list(selected, options, ToString::to_string)
-        .on_select(move |picked: Choice<T>| on(picked.value))
-        .placeholder(placeholder.to_string())
-        .text_size(SMALL)
-        .padding([3, 6])
-        .width(Length::Fill);
-    wide_list(list, names, SMALL, 6.0).boxed()
+    let selected = selected.map(|choice| {
+        let at = options.iter().position(|option| *option == choice);
+        (choice.to_string(), at)
+    });
+    filter_list(selected, names, placeholder, SMALL, move |at| on(options[at].value.clone()))
 }
 
 fn typed<'a>(

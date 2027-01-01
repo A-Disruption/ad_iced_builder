@@ -8,18 +8,22 @@ use iced::advanced::{Layout, Renderer as _, Shell, Widget, layout, mouse, overla
 use iced::{Event, Length, Pixels, Rectangle, Renderer, Size, Theme, Vector};
 
 /// Space for the scrollbar of a long list.
-const SCROLLBAR: f32 = 14.0;
+pub(super) const SCROLLBAR: f32 = 14.0;
 /// How close to the edge of the window a list may come.
 const MARGIN: f32 = 8.0;
 /// How many of the longest names are measured.
 const MEASURED: usize = 4;
 
 /// Opens `list` wide enough for the names in it.
-pub fn wide_list<L>(list: L, mut names: Vec<String>, text_size: f32, padding: f32) -> WideList<L> {
-    // Few are the widest, and measuring hundreds takes a while.
+pub fn wide_list<L>(list: L, names: Vec<String>, text_size: f32, padding: f32) -> WideList<L> {
+    WideList { list, names: longest(names), text_size, padding }
+}
+
+/// Few are the widest, and measuring hundreds takes a while.
+pub(super) fn longest(mut names: Vec<String>) -> Vec<String> {
     names.sort_by_key(|name| std::cmp::Reverse(name.chars().count()));
     names.truncate(MEASURED);
-    WideList { list, names, text_size, padding }
+    names
 }
 
 pub struct WideList<L> {
@@ -37,7 +41,7 @@ struct State {
 
 /// Where a list goes that is `wanted` wide: under the closed one, but inside
 /// the window.
-fn place(x: f32, closed: f32, wanted: f32, window: f32) -> (f32, f32) {
+pub(super) fn place(x: f32, closed: f32, wanted: f32, window: f32) -> (f32, f32) {
     let width = closed.max(wanted.min(window - 2.0 * MARGIN));
     if width <= closed {
         return (x, closed);
@@ -45,7 +49,7 @@ fn place(x: f32, closed: f32, wanted: f32, window: f32) -> (f32, f32) {
     (x.min(window - MARGIN - width).max(MARGIN.min(x)), width)
 }
 
-fn measure(name: &str, size: f32, renderer: &Renderer) -> f32 {
+pub(super) fn measure(name: &str, size: f32, renderer: &Renderer) -> f32 {
     use text::{Paragraph as _, Renderer as _};
 
     type Paragraph = <Renderer as text::Renderer>::Paragraph;

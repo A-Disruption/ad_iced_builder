@@ -23,10 +23,10 @@ pub fn graph_keys() -> Keymap {
 }
 
 /// Holds a graph that goes by [`graph_keys`], and says where it was
-/// right-clicked.
+/// right-clicked: on the graph, and in the window.
 pub fn graph_canvas<'a, Message: 'a>(
     graph: Element<'a, Message>,
-    on_right_click: Option<fn(Point) -> Message>,
+    on_right_click: Option<fn(Point, Point) -> Message>,
 ) -> Element<'a, Message> {
     iced::Widget::boxed(GraphCanvas { content: graph, on_right_click })
 }
@@ -64,7 +64,7 @@ fn meant_for_graph(event: &Event) -> Option<Event> {
 
 struct GraphCanvas<'a, Message> {
     content: Element<'a, Message>,
-    on_right_click: Option<fn(Point) -> Message>,
+    on_right_click: Option<fn(Point, Point) -> Message>,
 }
 
 /// Where the button went down.
@@ -143,7 +143,7 @@ impl<Message> Widget<Message, Theme, Renderer> for GraphCanvas<'_, Message> {
                 if let Some(at) = state.0.take()
                     && let Some(on_right_click) = self.on_right_click
                 {
-                    shell.publish(on_right_click(Point::new(at.x - bounds.x, at.y - bounds.y)));
+                    shell.publish(on_right_click(Point::new(at.x - bounds.x, at.y - bounds.y), at));
                 }
             }
             _ => {}

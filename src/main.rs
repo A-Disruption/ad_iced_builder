@@ -3241,6 +3241,9 @@ fn saved_before_the_schema_page() -> AdUiBuilder {
 }
 
 #[cfg(test)]
+mod showcase;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::data_structures::properties::messages::PropertyChange;
@@ -3744,6 +3747,20 @@ mod tests {
                 .map(|msg| Message::ViewMessages(ViewMessage::Flows(msg)))
                 .boxed();
         shoot(&format!("flow_{name}"), [1800.0, 1000.0], page, &app);
+    }
+
+    /// It used to go back to the last name that was taken, without a word.
+    #[test]
+    fn a_refused_name_stays_until_it_is_put_right() {
+        let mut app = orders_app();
+        let order = struct_id(&app, "Order");
+        let named = |name: &str| schema::Edit::RenameTable(order, name.to_string());
+
+        app.edit_schema(named("Task"));
+        app.edit_schema(schema::Edit::AddRow(order));
+        assert_eq!(app.schema_page.refused(), Some("Task"));
+        app.edit_schema(named("Tasks"));
+        assert_eq!(app.schema_page.refused(), None);
     }
 
     /// One picture of the schema page, named by `PICTURE`. The graph can only

@@ -52,8 +52,8 @@ pub enum Message {
     CameraMoved(Point, f32),
 
     // The palette.
-    /// Somewhere on the canvas.
-    PaletteOpened(Point),
+    /// Somewhere on the canvas, and where that is in the window.
+    PaletteOpened(Point, Point),
     /// Without a place: the node goes where there is room.
     AddNode,
     PaletteClosed,
@@ -86,8 +86,8 @@ pub struct Editor {
 
 #[derive(Debug, Clone)]
 struct Palette {
-    /// Where it is on the canvas.
-    at: Point,
+    /// Where it was asked for in the window, if that was somewhere.
+    at: Option<Point>,
     /// Where the node goes.
     world: Point,
     filter: String,
@@ -215,15 +215,15 @@ fn change(
             return false;
         }
 
-        Message::PaletteOpened(at) => {
+        Message::PaletteOpened(at, in_window) => {
             let world = on_canvas(flow, at);
-            editor.palette = Some(Palette { at, world, filter: String::new() });
+            editor.palette = Some(Palette { at: Some(in_window), world, filter: String::new() });
             return false;
         }
         Message::AddNode => {
             let at = Point::new(24.0, 24.0);
             let world = room(flow, on_canvas(flow, at));
-            editor.palette = Some(Palette { at, world, filter: String::new() });
+            editor.palette = Some(Palette { at: None, world, filter: String::new() });
             return false;
         }
         Message::PaletteClosed => {
@@ -449,11 +449,15 @@ fn canvas<'a>(
         return canvas;
     };
     let list = widgets::layer::layer(palette_list(palette))
-        .at(palette.at)
         .dismiss_on_outside_press(true)
         .dismiss_on_escape(true)
         .on_dismiss(Message::PaletteClosed)
         .padding(0.0);
+    // Without a place it is in the middle of the window.
+    let list = match palette.at {
+        Some(at) => list.at(at),
+        None => list,
+    };
     iced::widget::stack![canvas, list].boxed()
 }
 
@@ -564,7 +568,7 @@ mod tests {
             vec![
                 Message::Added,
                 Message::CameraMoved(Point::new(100.0, 50.0), 2.0),
-                Message::PaletteOpened(Point::new(200.0, 100.0)),
+                Message::PaletteOpened(Point::new(200.0, 100.0), Point::ORIGIN),
                 Message::Picked(NodeKind::GoTo(None)),
             ],
         );
@@ -596,7 +600,7 @@ mod tests {
             let _ = ui.simulate([mouse::Event::CursorMoved { position: to }, release].map(Event::Mouse));
             ui.into_messages().collect()
         };
-        let opens = |message: &Message| matches!(message, Message::PaletteOpened(_));
+        let opens = |message: &Message| matches!(message, Message::PaletteOpened(at, _) if at.x < 700.0);
         assert!(sent(&editor, Point::new(702.0, 601.0)).iter().any(opens));
         let dragged = sent(&editor, Point::new(800.0, 650.0));
         assert!(!dragged.iter().any(opens));
@@ -614,7 +618,7 @@ mod tests {
         let (mut flows, mut editor) = (Vec::new(), Editor::default());
         edited(&mut flows, &mut editor, vec![Message::Added]);
         let rust = NodeKind::Rust("over there".to_string());
-        let at = Message::PaletteOpened(Point::new(350.0, 60.0));
+        let at = Message::PaletteOpened(Point::new(350.0, 60.0), Point::ORIGIN);
         edited(&mut flows, &mut editor, vec![at, Message::Picked(rust)]);
         let node = flows[0].nodes[0].id;
         // Deletes what is selected afterwards, to see what that is.
@@ -659,6 +663,23 @@ mod tests {
         let down = |y: u16| Point::new(200.0 + 350.0 + 120.0, f32::from(y));
         let typed: Vec<u16> = (100..260).step_by(8).filter(|y| selected(Some(down(*y)), false).is_empty()).collect();
         assert!((2..15).contains(&typed.len()), "{typed:?}");
+    }
+
+    /// The canvas is not in the corner of the window.
+    #[test]
+    fn the_palette_opens_under_the_mouse() {
+        crate::command::draw_without_graphics_card();
+        let (mut flows, mut editor) = (Vec::new(), Editor::default());
+        let at = Message::PaletteOpened(Point::new(300.0, 20.0), Point::new(520.0, 70.0));
+        edited(&mut flows, &mut editor, vec![Message::Added, at]);
+        let (choices, run) = (Choices::default(), Run::default());
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            [1200.0, 800.0],
+            view(&flows, &editor, &choices, &run),
+        );
+        let first = iced_test::selector::Bounded::bounds(&ui.find("Set state").unwrap());
+        assert!((520.0..560.0).contains(&first.x) && (70.0..140.0).contains(&first.y), "{first:?}");
     }
 
     #[test]

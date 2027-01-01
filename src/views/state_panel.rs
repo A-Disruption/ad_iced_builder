@@ -8,6 +8,7 @@ use crate::views::preview::Message;
 use iced::Widget as _;
 use crate::ui;
 use crate::ui::widget::{button, column, container, row, rule, scrollable, space, text};
+use iced::widget::text::Wrapping;
 use iced::{Alignment, Element, Font, Length};
 
 const HEIGHT: f32 = 190.0;
@@ -90,15 +91,17 @@ pub fn view(run: &Run) -> Element<'_, Message> {
         for field in fields {
             content = content.push(
                 row![
-                    text(field.name).size(ui::SMALL).font(Font::MONOSPACE).width(Length::FillPortion(3)),
+                    text(field.name).size(ui::SMALL).font(Font::MONOSPACE).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(3)),
                     text(field.ty)
                         .size(ui::SMALL)
                         .font(Font::MONOSPACE)
                         .style(text::secondary)
+                        .wrapping(Wrapping::WordOrGlyph)
                         .width(Length::FillPortion(2)),
                     text(field.value)
                         .size(ui::SMALL)
                         .font(Font::MONOSPACE)
+                        .wrapping(Wrapping::WordOrGlyph)
                         .width(Length::FillPortion(5)),
                 ]
                 .spacing(10)

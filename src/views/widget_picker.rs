@@ -104,6 +104,10 @@ impl PickerState {
             .collect();
     }
 
+    pub fn is_open(&self) -> bool {
+        self.open_for.is_some()
+    }
+
     pub fn is_open_for(&self, id: WidgetId) -> bool {
         self.open_for == Some(id)
     }
