@@ -261,14 +261,18 @@ pub fn shows_text(widget: &Widget) -> bool {
 /// Whether a widget in a menu becomes a row of it, rather than something
 /// drawn on one: the menu shows its label and does its part when pressed.
 pub fn is_menu_row(widget: &Widget) -> bool {
-    matches!(widget.widget_type, WidgetType::Button | WidgetType::Checkbox | WidgetType::Toggler)
+    matches!(
+        widget.widget_type,
+        WidgetType::Button | WidgetType::Checkbox | WidgetType::Toggler | WidgetType::Radio
+    )
 }
 
 /// What kind of row a widget in a menu is. A rule is the line between rows
-/// whatever else it was set to.
+/// whatever else it was set to, and a radio is a row to check for each option.
 pub fn row_kind(widget: &Widget) -> MenuItemKind {
     match widget.widget_type {
         WidgetType::Rule => MenuItemKind::Separator,
+        WidgetType::Radio => MenuItemKind::Toggle,
         _ => widget.properties.menu_item_kind,
     }
 }

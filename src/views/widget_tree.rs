@@ -162,6 +162,14 @@ pub fn update(
                 MenuRow::Toggle => {
                     add_named(hierarchy, id, WidgetType::Checkbox, "New toggle");
                 }
+                MenuRow::Radio => {
+                    if let Ok(row) = hierarchy.add_child(id, WidgetType::Radio)
+                        && let Some(widget) = hierarchy.get_widget_by_id_mut(row)
+                    {
+                        widget.properties.radio_options =
+                            ["Option 1", "Option 2", "Option 3"].map(String::from).to_vec();
+                    }
+                }
                 MenuRow::Separator => {
                     let _ = hierarchy.add_child(id, WidgetType::Rule);
                 }
@@ -391,7 +399,8 @@ fn row_content<'a>(
         // Padding kept tight so a button is no taller than the text beside it;
         // `ROW_HEIGHT` pins the row either way, but a button that overflows it
         // would be clipped rather than centred.
-        let add = widget_picker::trigger(widget.id, &available, picker)
+        let on_moonveil = hierarchy.looks().moon().is_some();
+        let add = widget_picker::trigger(widget.id, &available, picker, on_moonveil)
             .map(|element| element.map(Message::Picker));
 
         let swap = can_swap.then(|| {

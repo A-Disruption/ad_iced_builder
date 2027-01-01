@@ -315,6 +315,27 @@ fn ways_that_part_and_meet_again_run_what_follows_once() {
 }
 
 #[test]
+fn a_bool_is_toggled_and_nothing_else_is() {
+    let (id, mut views) = page(&[("n", FieldType::I32, "0"), ("ok", FieldType::Bool, "false")]);
+    let (n, ok) = (own(&views, id, "n"), own(&views, id, "ok"));
+    let (button, good) = pressed(&mut views, id, |flow| {
+        flow.then(TRIGGER, 0, set(&ok, Value::Opposite));
+    });
+    let (_, wrong) = pressed(&mut views, id, |flow| {
+        flow.then(TRIGGER, 0, set(&n, Value::Opposite));
+    });
+
+    let mut run = Run::default();
+    refresh_with(&mut run, &views, &TypeSystem::new(), &[good, wrong]);
+    for after in ["true", "false", "true"] {
+        run.event((id, button, "on_press"), Vec::new());
+        assert_eq!(run.value(id, "ok"), Some(after));
+    }
+    let problems = problems(&run);
+    assert!(problems.len() == 1 && problems[0].contains("toggled"), "{problems:?}");
+}
+
+#[test]
 fn what_is_not_finished_is_named_and_the_rest_runs() {
     let (id, mut views) = page(&[("n", FieldType::I32, "0"), ("ok", FieldType::Bool, "false")]);
     let (n, ok) = (own(&views, id, "n"), own(&views, id, "ok"));

@@ -217,6 +217,48 @@ impl WidgetType {
     }
 }
 
+impl WidgetType {
+    /// How well `query` names this type, best first: its name begins with it,
+    /// its name has it in it, or only one of its other words does.
+    pub fn search_rank(&self, query: &str) -> usize {
+        let query = query.trim().to_lowercase();
+        let names = [self.label().to_lowercase(), format!("{self:?}").to_lowercase()];
+        match () {
+            _ if names.iter().any(|name| name.starts_with(&query)) => 0,
+            _ if names.iter().any(|name| name.contains(&query)) => 1,
+            _ => 2,
+        }
+    }
+
+    /// Who made the widget a project gets, where that is not iced.
+    pub fn maker(&self, on_moonveil: bool) -> Option<&'static str> {
+        match self {
+            kind if crate::logic::parts::only_moonveils(*kind) => Some("Moonveil"),
+            WidgetType::Toggler
+            | WidgetType::Slider
+            | WidgetType::VerticalSlider
+            | WidgetType::Collapsible
+            | WidgetType::CollapsibleGroup
+            | WidgetType::Split
+            | WidgetType::Popover
+                if on_moonveil =>
+            {
+                Some("Moonveil")
+            }
+            WidgetType::Collapsible
+            | WidgetType::CollapsibleGroup
+            | WidgetType::Popover
+            | WidgetType::Menu
+            | WidgetType::Layer
+            | WidgetType::Toast
+            | WidgetType::DatePicker
+            | WidgetType::DataTable => Some("ADWidgets"),
+            WidgetType::Split => Some("edwloef"),
+            _ => None,
+        }
+    }
+}
+
 impl std::fmt::Display for ContainerAlignX {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:?}", self)
@@ -1784,6 +1826,8 @@ pub enum MenuRow {
     Submenu,
     Button,
     Toggle,
+    /// Several rows, of which one is checked.
+    Radio,
     Separator,
 }
 
@@ -1793,6 +1837,7 @@ impl std::fmt::Display for MenuRow {
             Self::Submenu => "submenu",
             Self::Button => "button",
             Self::Toggle => "toggle",
+            Self::Radio => "radio list",
             Self::Separator => "separator",
         })
     }

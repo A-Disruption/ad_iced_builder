@@ -390,7 +390,7 @@ fn drawer<'a>(
     .position(props.drawer_side.into())
     .backdrop_close(props.overlay_close_on_click_outside)
     .esc_close(props.layer_dismiss_on_escape)
-    .class(moonveil::drawer_variant(style))
+    .class(moonveil::drawer_variant(moonveil::drawer_style(style, props.drawer_side)))
     .on_update(move |event| match event {
         moon::drawer::Message::Close => closes(canvas, widget),
         _ => Message::Noop,

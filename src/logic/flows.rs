@@ -717,7 +717,7 @@ impl<'p> Writer<'p> {
                             (format!("{list}[at].{field}"), ty)
                         }
                     };
-                    Ok(format!("{place} = {};", self.value(&change.value, Some(&ty))?))
+                    Ok(format!("{place} = {};", self.new_value(&place, &change.value, Some(&ty))?))
                 });
                 let written: Result<Vec<_>, String> = written.collect();
                 self.locals.pop();
@@ -1021,6 +1021,10 @@ impl<'p> Writer<'p> {
     /// no use for them.
     fn set(&self, field: &FieldRef, value: &Value) -> Result<Vec<(String, bool)>, String> {
         let (found, place) = self.field(field)?;
+        if *value == Value::Opposite {
+            let value = self.new_value(&place, value, found.ty.as_ref())?;
+            return Ok(assigned(field, &place, &value));
+        }
         if found.ty.is_none() && !matches!(value, Value::Formula(_) | Value::Field(_) | Value::Event(_))
         {
             return Err(format!("{} takes a formula", found.name));
@@ -1042,6 +1046,7 @@ impl<'p> Writer<'p> {
     fn type_of(&self, value: &Value) -> Option<FieldType> {
         match value {
             Value::Typed(_) | Value::Formula(_) => None,
+            Value::Opposite => Some(FieldType::Bool),
             Value::Variant(id) => self
                 .project
                 .types
@@ -1072,7 +1077,7 @@ impl<'p> Writer<'p> {
     fn place(&self, value: &Value, like: Option<&FieldType>) -> Result<String, String> {
         match value {
             Value::Typed(text) => literal(text, like, self.project),
-            Value::Variant(_) => self.value(value, like),
+            Value::Variant(_) | Value::Opposite => self.value(value, like),
             Value::Field(field) => Ok(self.field(field)?.1),
             Value::Event(name) => match self.known(name).is_some() {
                 true => Ok(name.clone()),
@@ -1085,12 +1090,22 @@ impl<'p> Writer<'p> {
         }
     }
 
+    /// Rust for what a place is given, which can depend on what it has now.
+    fn new_value(&self, place: &str, value: &Value, wanted: Option<&FieldType>) -> Result<String, String> {
+        match (value, wanted) {
+            (Value::Opposite, Some(FieldType::Bool)) => Ok(format!("!{place}")),
+            (Value::Opposite, _) => Err("Only a bool can be toggled".to_string()),
+            _ => self.value(value, wanted),
+        }
+    }
+
     /// Rust for a value, as the type that is called for.
     fn value(&self, value: &Value, wanted: Option<&FieldType>) -> Result<String, String> {
         match value {
             Value::Typed(text) => literal(text, wanted, self.project),
             Value::Formula(code) if !code.trim().is_empty() => self.formula(code.trim()),
             Value::Formula(_) => Err("The formula is empty".to_string()),
+            Value::Opposite => Err("Only a field that is set can be toggled".to_string()),
             Value::Variant(id) => {
                 let made = self.variant(*id).ok_or("The variant it uses is gone")?.0;
                 Ok(match wanted {

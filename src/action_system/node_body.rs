@@ -225,6 +225,7 @@ impl Choices {
                 .into_iter()
                 .find(|def| def.variants.iter().any(|variant| variant.id == *id))
                 .map(|def| FieldType::CustomEnum(def.id)),
+            Value::Opposite => Some(FieldType::Bool),
             Value::Typed(_) | Value::Formula(_) => None,
         }
     }
@@ -271,11 +272,17 @@ struct Place<'a> {
     node: (Uuid, u64),
     at: usize,
     codes: &'a Codes,
+    /// Whether the value goes where there is one already.
+    has_value: bool,
 }
 
 impl<'a> Place<'a> {
     fn nth(self, more: usize) -> Self {
         Self { at: self.at + more, ..self }
+    }
+
+    fn with_value(self, has_value: bool) -> Self {
+        Self { has_value, ..self }
     }
 
     /// Room to write Rust in. It is as tall as what is in it.
@@ -404,7 +411,10 @@ fn value_editor<'a>(
     sources.push(choice("Formula", Value::Formula(begun.unwrap_or_default())));
 
     let same = |a: &Value, b: &Value| match (a, b) {
-        (Value::Typed(_) | Value::Variant(_), Value::Typed(_) | Value::Variant(_)) => true,
+        (
+            Value::Typed(_) | Value::Variant(_) | Value::Opposite,
+            Value::Typed(_) | Value::Variant(_) | Value::Opposite,
+        ) => true,
         (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
     };
     let source = sources.iter().find(|source| same(&source.value, value)).cloned();
@@ -417,11 +427,14 @@ fn value_editor<'a>(
             let selected = variants.iter().find(|v| *value == Value::Variant(v.value)).cloned();
             pick(selected, variants, "Choose", move |id| on(Value::Variant(id)))
         }
-        Value::Typed(text) if wanted == Some(FieldType::Bool) => {
-            let options: Vec<_> =
-                ["true", "false"].map(|word| choice(word, word.to_string())).to_vec();
-            let selected = options.iter().find(|option| option.value == *text).cloned();
-            pick(selected, options, "Choose", move |word| on(Value::Typed(word)))
+        Value::Typed(_) | Value::Opposite if wanted == Some(FieldType::Bool) => {
+            let mut options =
+                ["true", "false"].map(|word| choice(word, Value::Typed(word.to_string()))).to_vec();
+            if place.has_value {
+                options.push(choice("toggle", Value::Opposite));
+            }
+            let selected = options.iter().find(|option| option.value == *value).cloned();
+            pick(selected, options, "Choose", on)
         }
         Value::Typed(text) => {
             let hint = match &wanted {
@@ -434,7 +447,7 @@ fn value_editor<'a>(
             };
             typed(hint, text, move |text| on(Value::Typed(text))).boxed()
         }
-        Value::Variant(_) => label("(not one of these)").boxed(),
+        Value::Variant(_) | Value::Opposite => label("(not one of these)").boxed(),
         Value::Field(field) => {
             field_picker(Some(field), choices, move |field| on(Value::Field(field)))
         }
@@ -485,7 +498,7 @@ pub fn body<'a>(
 ) -> Element<'a, Message> {
     let id = node.id;
     let here = (flow.id, id);
-    let place = Place { node: here, at: 0, codes };
+    let place = Place { node: here, at: 0, codes, has_value: false };
     let edited = move |kind| Message::Edited(id, kind);
     let on = Some(Pin::Way(0));
     let rows: Body<'a> = match &node.kind {
@@ -507,7 +520,7 @@ pub fn body<'a>(
                 let gone = small_button("\u{2715}", edited(NodeKind::Set(without(changes, at))));
                 rows.push(line(None, row![field, gone].align_y(Alignment::Center), None));
                 let value =
-                    value_editor(&change.value, wanted.cloned(), place.nth(at), choices, move |value| {
+                    value_editor(&change.value, wanted.cloned(), place.nth(at).with_value(true), choices, move |value| {
                         edited(NodeKind::Set(with(changes, at, |change| change.value = value)))
                     });
                 rows.push(line(None, value, None));
@@ -861,7 +874,9 @@ fn item_changes<'a>(
         let gone = small_button("\u{2715}", on(without(changes, at)));
         rows.push(line(None, row![field, gone].align_y(Alignment::Center), None));
         let set = on.clone();
-        let value = value_editor(&change.value, type_of(change.field), place.nth(at), choices, move |value| {
+        // All of an item can be changed, and so has a value.
+        let here = place.nth(at).with_value(or_all);
+        let value = value_editor(&change.value, type_of(change.field), here, choices, move |value| {
             set(with(changes, at, |change| change.value = value))
         });
         rows.push(line(None, value, None));

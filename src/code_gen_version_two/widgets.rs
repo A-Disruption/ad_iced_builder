@@ -3798,6 +3798,29 @@ fn generate_menu_row(
     let name = names.get(&child.id).map_or("widget", String::as_str);
     let has_custom_name = !props.widget_name.trim().is_empty();
     let message = |suffix| format!("Message::{}", CodeBuilder::msg_variant(name, suffix, has_custom_name));
+
+    // A row for each option, of which the chosen one is checked.
+    if child.widget_type == WidgetType::Radio {
+        for (at, option) in props.radio_options.iter().enumerate() {
+            b.line("widgets::menu::toggle(");
+            b.increase_indent();
+            b.line(&format!("iced::widget::text(\"{}\"),", escape_string_literal(option)));
+            b.line(&format!("self.{}_selected == {at},", to_snake_case(name)));
+            b.decrease_indent();
+            b.indent();
+            b.push(")");
+            b.increase_indent();
+            b.dot_method("on_press", &format!("{}({at})", message("Selected")));
+            if !props.menu_item_enabled {
+                b.dot_method("enabled", "false");
+            }
+            b.decrease_indent();
+            b.push(",");
+            b.newline();
+        }
+        return;
+    }
+
     // What it is checked by, for one that switches something.
     let ticked = match child.widget_type {
         WidgetType::Checkbox => Some((format!("self.{}_checked", to_snake_case(name)), &props.checkbox_label)),

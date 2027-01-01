@@ -19,6 +19,7 @@ use iced::{Alignment, Element, Length, padding};
 use widgets::anchor::{Align, Side};
 use widgets::popover::popover;
 
+use crate::data_structures::types::type_implementations::WidgetCategory;
 use crate::data_structures::types::types::{WidgetId, WidgetType};
 use crate::icon;
 use crate::templates::{Place, Template, TemplateId};
@@ -53,6 +54,9 @@ const SEARCH_ICON_WIDTH: f32 = 22.0;
 
 /// Above this many hits the list is capped and scrolls.
 const LIST_SCROLL_THRESHOLD: usize = 10;
+
+/// The room a list that scrolls leaves for its scrollbar.
+const SCROLLBAR_ROOM: f32 = 14.0;
 
 /// Which branch's picker is open, and what has been typed into it.
 #[derive(Debug, Clone, Default)]
@@ -242,8 +246,14 @@ pub fn first_matches(available: &[WidgetType], state: &PickerState) -> Vec<Pick>
         .filter(|ty| ty.matches_search(query))
         .collect();
 
-    // Stable, so within a category the parent's own order survives.
-    matches.sort_by_key(|ty| ty.category());
+    // Stable, so within a category the parent's own order survives. What is
+    // searched for by name comes before what only has to do with it, and so
+    // does its category.
+    let best = |wanted: WidgetCategory| {
+        let same = available.iter().filter(|ty| ty.category() == wanted && ty.matches_search(query));
+        same.map(|ty| ty.search_rank(query)).min()
+    };
+    matches.sort_by_cached_key(|ty| (best(ty.category()), ty.category(), ty.search_rank(query)));
 
     let wanted = query.trim().to_lowercase();
     let sections = state.sections.iter().filter(|section| {
@@ -267,6 +277,7 @@ pub fn trigger<'a>(
     parent_id: WidgetId,
     available: &[WidgetType],
     state: &'a PickerState,
+    on_moonveil: bool,
 ) -> Option<Element<'a, Message>> {
     if available.is_empty() {
         return None;
@@ -279,7 +290,7 @@ pub fn trigger<'a>(
         .on_press(Message::TriggerPressed);
 
     Some(
-        popover(trigger, picker_content(available, state, parent_id))
+        popover(trigger, picker_content(available, state, parent_id, on_moonveil))
             .open(is_open)
             .side(Side::Bottom)
             .align(Align::End)
@@ -295,6 +306,7 @@ fn picker_content<'a>(
     available: &[WidgetType],
     state: &'a PickerState,
     parent_id: WidgetId,
+    on_moonveil: bool,
 ) -> Element<'a, Message> {
     let search = row![
         icon::search().size(ui::BODY),
@@ -343,18 +355,18 @@ fn picker_content<'a>(
                 );
             }
 
-            list = list.push(entry(pick, state, parent_id, index == state.highlight()));
+            list = list.push(entry(pick, state, parent_id, index == state.highlight(), on_moonveil));
         }
 
         // Short lists size to their content; only a long one is capped and
         // given a scrollbar, so the popover is never mostly empty.
-        let height = if matches.len() > LIST_SCROLL_THRESHOLD {
-            Length::Fixed(LIST_MAX_HEIGHT)
+        let (height, room) = if matches.len() > LIST_SCROLL_THRESHOLD {
+            (Length::Fixed(LIST_MAX_HEIGHT), SCROLLBAR_ROOM)
         } else {
-            Length::Shrink
+            (Length::Shrink, 0.0)
         };
 
-        scrollable(list).id(LIST_ID).height(height).boxed()
+        scrollable(container(list).padding(padding::right(room))).id(LIST_ID).height(height).boxed()
     };
 
     container(
@@ -374,6 +386,7 @@ fn entry<'a>(
     state: &'a PickerState,
     parent_id: WidgetId,
     highlighted: bool,
+    on_moonveil: bool,
 ) -> Element<'a, Message> {
     let style = button::choice(highlighted);
 
@@ -389,8 +402,16 @@ fn entry<'a>(
         ),
     };
 
+    let maker = match pick {
+        Pick::Widget(ty) => ty.maker(on_moonveil),
+        Pick::Template(_) => None,
+    };
+    let maker = maker.map(|maker| {
+        container(text(maker).size(ui::SMALL)).padding([0, 6]).style(container::maker)
+    });
+
     button(
-        row![icon.size(ui::BODY), text(label).size(ui::BODY)]
+        row![icon.size(ui::BODY), text(label).size(ui::BODY).width(Length::Fill), maker]
         .spacing(8)
         .align_y(Alignment::Center),
     )
@@ -399,4 +420,28 @@ fn entry<'a>(
     .width(Length::Fill)
     .on_press(Message::Picked(parent_id, pick.clone()))
     .boxed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_searched_for_by_name_comes_first() {
+        let first = |query: &str| {
+            let mut state = PickerState::default();
+            state.set_query(query.to_string());
+            first_matches(&crate::views::add_widgets::KINDS, &state).swap_remove(0)
+        };
+        for (query, kind) in [
+            ("snackbar", WidgetType::Snackbar),
+            ("toast", WidgetType::Toast),
+            ("dialog", WidgetType::Dialog),
+            ("tab", WidgetType::Table),
+            ("text", WidgetType::Text),
+            ("accordion", WidgetType::Collapsible),
+        ] {
+            assert_eq!(first(query), Pick::Widget(kind), "{query}");
+        }
+    }
 }

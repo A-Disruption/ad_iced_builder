@@ -3308,6 +3308,47 @@ fn build_popover_preview<'a>(
 }
 
 
+/// The rows a child of a Menu widget becomes: one, or one for each option of a
+/// radio.
+fn menu_items_for<'a>(
+    menu: &'a crate::data_structures::properties::properties::Properties,
+    hierarchy: &'a WidgetHierarchy,
+    child: &'a Widget,
+    theme: &'a Theme,
+    custom_themes: &'a CustomThemes,
+    highlight_selected: bool,
+    all_views: &'a BTreeMap<Uuid, AppView>,
+    current_view_id: Option<Uuid>,
+    type_system: &'a TypeSystem,
+) -> Vec<widgets::menu::Item<'a, Message>> {
+    if child.widget_type != WidgetType::Radio {
+        return vec![menu_item_for(
+            menu,
+            hierarchy,
+            child,
+            theme,
+            custom_themes,
+            highlight_selected,
+            all_views,
+            current_view_id,
+            type_system,
+        )];
+    }
+
+    let props = &child.properties;
+    let is_selected = highlight_selected && hierarchy.selected_ids().contains(&child.id);
+    let options = props.radio_options.iter().enumerate().map(|(at, option)| {
+        let label = match is_selected {
+            true => text(option).explain(theme.palette().success.strong.color).boxed(),
+            false => text(option).boxed(),
+        };
+        widgets::menu::toggle(label, props.radio_selected_index == at)
+            .on_press(event(child.id, current_view_id, "on_select", [Arg::Whole(at as i64)]))
+            .enabled(props.menu_item_enabled)
+    });
+    options.collect()
+}
+
 /// Builds one menu row from a child of a Menu widget.
 ///
 /// The child's own `menu_item_*` properties say what kind of row it is. A
@@ -3391,8 +3432,8 @@ fn menu_item_for<'a>(
             let nested = child
                 .children
                 .iter()
-                .map(|grandchild| {
-                    menu_item_for(
+                .flat_map(|grandchild| {
+                    menu_items_for(
                         menu,
                         hierarchy,
                         grandchild,
@@ -3456,8 +3497,8 @@ fn build_menu_preview<'a>(
     let items: Vec<widgets::menu::Item<'a, Message>> = if widget.children.len() > 1 {
         widget.children[1..]
             .iter()
-            .map(|child| {
-                menu_item_for(
+            .flat_map(|child| {
+                menu_items_for(
                     props,
                     hierarchy,
                     child,

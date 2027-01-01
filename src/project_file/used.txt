@@ -621,7 +621,6 @@ radio
   menu_item_icon_enabled
   menu_item_icon_family menu_item_icon_enabled: true
   menu_item_icon_name menu_item_icon_enabled: true
-  menu_item_kind in a menu
   pane_title in a pane grid
   radio_options
   radio_selected_index

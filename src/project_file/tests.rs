@@ -153,6 +153,25 @@ fn a_project_of_choice() {
     println!("{}", check(&borrowed(&data)));
 }
 
+/// Setting a bool to what it is not is written in words of its own.
+#[test]
+fn a_toggle_stays_one() {
+    use crate::action_system::flow::{NodeKind, Value};
+    let text = include_str!("sample.adui")
+        .replace("      note: String", "      checked: bool\n      note: String")
+        .replace("note: Too many urgent tickets", "checked: =not itself");
+    let toggles = |text: &str| {
+        let data = read(text).unwrap_or_else(|troubles| panic!("{troubles:#?}")).data;
+        let nodes = data.flows.iter().flat_map(|flow| &flow.nodes);
+        let all = nodes.filter(|node| matches!(&node.kind, NodeKind::Set(all) if all[0].value == Value::Opposite));
+        (all.count(), write(&borrowed(&data)))
+    };
+    let (count, written) = toggles(&text);
+    assert_eq!(count, 1);
+    assert!(written.contains("=not itself"), "{written}");
+    assert_eq!(toggles(&written).0, 1);
+}
+
 /// A file leaves out what is as it is anyway, so what that is may only change
 /// together with the version of the format.
 #[test]

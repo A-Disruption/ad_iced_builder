@@ -1716,7 +1716,6 @@ impl Properties {
                 props.width = Length::Fixed(if is_dialog { 400.0 } else { 380.0 });
                 props.height = Length::Shrink;
             }
-            WidgetType::Snackbar => props.snackbar_messages = vec!["Something happened".to_string()],
             WidgetType::TabBar => {
                 props.picklist_options = ["First", "Second", "Third"].map(String::from).to_vec();
                 props.width = Length::Shrink;

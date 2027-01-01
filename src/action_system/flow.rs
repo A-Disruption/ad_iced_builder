@@ -156,6 +156,9 @@ impl Default for Test {
 pub enum Value {
     /// Typed in, and read as whatever type is called for.
     Typed(String),
+    /// What the field that is set is not now: true for false, and the other
+    /// way round.
+    Opposite,
     /// A variant of an enum.
     Variant(Uuid),
     Field(FieldRef),

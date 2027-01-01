@@ -123,6 +123,16 @@ pub mod container {
     pub fn floating(theme: &Theme) -> Style {
         floating_appearance(moon(theme), Variant::Popover)
     }
+
+    /// Around a word on the side about what it is next to, in its color.
+    pub fn maker(theme: &Theme) -> Style {
+        let moon = moon(theme);
+        let standard: iced::Color = moon.colors().borders.standard.into();
+        Style {
+            border: iced::border::rounded(moon.appearance().radius.sm).color(standard).width(1),
+            ..Style::default()
+        }
+    }
 }
 
 pub mod rule {

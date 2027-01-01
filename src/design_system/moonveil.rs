@@ -341,6 +341,16 @@ pub fn spinner_variant(name: Option<&str>) -> SpinnerVariant {
     find(SPINNERS, name).map_or(SpinnerVariant::default(), |(variant, _)| variant)
 }
 
+/// The style of a drawer that has none. Moonveil means its sheet for those
+/// that come up from the bottom.
+pub fn drawer_style<'s>(
+    name: Option<&'s str>,
+    side: crate::data_structures::types::type_implementations::OverlayPosition,
+) -> Option<&'s str> {
+    use crate::data_structures::types::type_implementations::OverlayPosition::Bottom;
+    name.or((side == Bottom).then_some("Sheet"))
+}
+
 pub fn drawer_variant(name: Option<&str>) -> DrawerVariant {
     find(DRAWERS, name).map_or(DrawerVariant::default(), |(variant, _)| variant)
 }

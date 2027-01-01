@@ -5131,13 +5131,21 @@ flows:
             children.iter().map(|child| (child.widget_type, child.properties.text_content.clone())).collect()
         };
         let button = |label: &str| (WidgetType::Button, label.to_string());
-        for kind in [MenuRow::Button, MenuRow::Submenu, MenuRow::Toggle, MenuRow::Separator] {
+        for kind in [MenuRow::Button, MenuRow::Submenu, MenuRow::Toggle, MenuRow::Separator, MenuRow::Radio] {
             let add = widget_tree::Message::AddRow(bare, kind);
             let _ = app.update(Message::ViewMessages(ViewMessage::WidgetTree(add)));
         }
         let added = rows(&app, bare);
         assert_eq!(added[..3], [button("Menu"), button("New row"), button("New submenu")]);
         assert_eq!((added[3].0, added[4].0), (WidgetType::Checkbox, WidgetType::Rule));
+
+        // A radio is a row for each option. Choosing one unchecks the others.
+        let code = &app.generated_files["main.rs"];
+        for at in 0..3 {
+            assert!(code.contains(&format!("self.radio_selected == {at},")), "{code}");
+            assert!(code.contains(&format!("Message::RadioSelected({at})")), "{code}");
+        }
+        assert!(!code.contains("radio("), "{code}");
 
         // A submenu starts with a row, and takes another submenu.
         let id_of = |app: &AdUiBuilder, menu, at: usize| {
@@ -5624,6 +5632,10 @@ flows:
             let props = &mut tree.get_widget_by_id_mut(id).unwrap().properties;
             props.overlay_initially_open = true;
             props.overlay_animate = false;
+            if kind == WidgetType::Snackbar {
+                assert!(props.snackbar_messages.is_empty(), "it has nothing to say yet");
+                props.snackbar_messages = vec!["Something happened".to_string()];
+            }
             app.regenerate_code();
 
             let is_there = |app: &AdUiBuilder| {

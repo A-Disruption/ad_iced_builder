@@ -2416,6 +2416,7 @@ pub fn snackbar_controls<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId) -> Ele
         "Snackbar",
         column![
             note("Its child is the page behind it. It fills the room it is in, so put it around the whole page."),
+            note("Nothing shows until there is a message. In a flow, \u{201c}Add to list\u{201d} with a text and this snackbar's messages shows one, and it stays until someone dismisses it or a flow removes it."),
             field_grid(vec![
                 pick_field("Corner", props.snackbar_corner, SnackbarCorner::ALL, move |corner| {
                     change(PropertyChange::SnackbarCorner(corner))
@@ -2431,12 +2432,11 @@ pub fn snackbar_controls<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId) -> Ele
                 }),
             ]),
             field(
-                "Messages at the start",
+                "Messages when it opens",
                 options_list(&props.snackbar_messages, false, move |messages| {
                     change(PropertyChange::SnackbarMessages(messages))
                 }),
             ),
-            note("A flow shows a message by adding a text to its list. It stays until someone dismisses it or a flow removes it."),
             only_on_moonveil(h),
         ]
         .spacing(LABEL_SPACING),
@@ -3258,7 +3258,7 @@ pub fn overlay_controls<'a>(
 
     let blurb = match kind {
         WidgetType::Popover => "Child 1 is the trigger, child 2 is the panel it opens.",
-        WidgetType::Menu => "The first child opens it, and each one after that is a row. A button is a row to press; a checkbox or toggler is one to tick, and a rule is a line between them.",
+        WidgetType::Menu => "The first child opens it, and each one after that is a row. A button is a row to press; a checkbox or toggler is one to tick, a radio is several to pick one of, and a rule is a line between them.",
         WidgetType::Layer => "The single child is the panel content. A layer is positioned against \
              the window rather than a trigger, so the application decides when it \
              is open.",
@@ -6547,9 +6547,13 @@ fn add_row_buttons<'a>(menu: WidgetId) -> Element<'a, Message> {
             .boxed()
     };
     let two = |first, second| row![add(first), add(second)].spacing(LABEL_SPACING);
-    column![two(MenuRow::Submenu, MenuRow::Button), two(MenuRow::Toggle, MenuRow::Separator)]
-        .spacing(LABEL_SPACING)
-        .boxed()
+    column![
+        two(MenuRow::Submenu, MenuRow::Button),
+        two(MenuRow::Toggle, MenuRow::Radio),
+        add(MenuRow::Separator),
+    ]
+    .spacing(LABEL_SPACING)
+    .boxed()
 }
 
 /// The settings a widget has by virtue of sitting inside a Menu or a Toast.
@@ -6564,6 +6568,18 @@ pub fn overlay_child_controls<'a>(
             if widget.widget_type == WidgetType::Rule {
                 return section("Menu row", note("A line between rows. The menu draws it, so its own look does not show here."));
             }
+            if widget.widget_type == WidgetType::Radio {
+                return section(
+                    "Menu rows",
+                    column![
+                        note("Each option is a row, and the chosen one has the checkmark. The menu draws them, so their own look does not show here."),
+                        checkbox(props.menu_item_enabled).label("Enabled").on_toggle(move |value| {
+                            Message::PropertyChanged(widget_id, PropertyChange::MenuItemEnabled(value))
+                        }),
+                    ]
+                    .spacing(LABEL_SPACING),
+                );
+            }
             let is_ticked = matches!(widget.widget_type, WidgetType::Checkbox | WidgetType::Toggler);
             let about = match (widget.widget_type, kind) {
                 (_, MenuItemKind::Separator) => "A line between rows.",
@@ -6577,7 +6593,7 @@ pub fn overlay_child_controls<'a>(
                 (_, MenuItemKind::Entry | MenuItemKind::Toggle) if is_ticked => {
                     "A row to tick. The menu draws it, so its style and size do not show here."
                 }
-                _ => "This is only drawn on the row. For a row that does something, use a button, checkbox or toggler.",
+                _ => "This is only drawn on the row. For a row that does something, use a button, checkbox, toggler or radio.",
             };
             // A rule is the line between rows, so nothing else has to become one.
             let kinds: Vec<MenuItemKind> = MenuItemKind::ALL

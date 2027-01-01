@@ -429,6 +429,7 @@ fn filled_menu(view: &mut AppView, parent: WidgetId) {
         WidgetType::Checkbox,
         WidgetType::Rule,
         WidgetType::Toggler,
+        WidgetType::Radio,
         WidgetType::Text,
     ] {
         let row = add(view, menu, kind);
@@ -1173,7 +1174,10 @@ fn over_page_app(system: DesignSystem) -> Compared {
         flow("Save", save, "on_press", adds("String::from(\"Saved\")")),
         flow("Ask", ask, "on_press", opens(dialog, "true")),
         flow("Keep", keep, "on_press", opens(dialog, "false")),
-        flow("More", more, "on_press", opens(drawer, "true")),
+        flow("More", more, "on_press", {
+            let open = Some(field(drawer, "_open"));
+            NodeKind::Set(vec![Change { field: open, value: From::Opposite }])
+        }),
         flow("Apply", apply, "on_press", opens(drawer, "false")),
         flow("Undo", snackbar, "on_action", adds("format!(\"Undid {}\", text)")),
         flow("Tab", tabs, "on_select", adds("format!(\"Shows {}\", selected)")),

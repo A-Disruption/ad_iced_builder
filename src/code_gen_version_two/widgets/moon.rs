@@ -59,7 +59,10 @@ impl Source<'_> {
 }
 
 pub fn generate(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>) {
-    let style = b.looks.look(widget).style;
+    let mut style = b.looks.look(widget).style;
+    if widget.widget_type == WidgetType::Drawer {
+        style = moonveil::drawer_style(style.as_deref(), widget.properties.drawer_side).map(str::to_string);
+    }
 
     match widget.widget_type {
         WidgetType::Toggler => toggle(b, widget, source),

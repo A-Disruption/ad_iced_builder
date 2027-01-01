@@ -42,6 +42,8 @@ fn is_name(text: &str) -> bool {
 
 /// What stands for something that is not chosen yet.
 const OPEN: &str = "?";
+/// What a field is set to that is switched to what it is not.
+const OPPOSITE: &str = "=not itself";
 
 impl Words<'_> {
     fn types(&self) -> &TypeSystem {
@@ -155,6 +157,7 @@ impl Words<'_> {
                 }
             }
             Value::Formula(code) => format!("={code}"),
+            Value::Opposite => return OPPOSITE.to_string(),
         };
         if self.value(&text).as_ref() == Ok(value) {
             return text;
@@ -165,11 +168,14 @@ impl Words<'_> {
             Value::Field(field) => format!("=state {}", self.field_word(field)),
             Value::Formula(code) => format!("=rust {code}"),
             Value::Event(name) => format!("=event {name}"),
-            Value::Variant(_) => text,
+            Value::Variant(_) | Value::Opposite => text,
         }
     }
 
     fn value(&self, text: &str) -> Result<Value, String> {
+        if text.trim() == OPPOSITE {
+            return Ok(Value::Opposite);
+        }
         let Some(code) = text.strip_prefix('=') else {
             if let Some(variant) = self.variant(text) {
                 return Ok(Value::Variant(variant));
@@ -809,7 +815,7 @@ enabled: false switches it off. A flow about a page that is not the main one say
 Values: `=` begins a field (=order.total), what an event brought (=event.text), a name made with `as:`, \
 a variant (=Status::Paid) or Rust (=self.items.len() > 3). Anything else is text, and is turned into a \
 number or a bool where the field is one. Text that begins with = gets a ' before it. Quotes only group: \
-\"=count\" is still the field.
+\"=count\" is still the field. Where a bool is set, `=not itself` toggles it.
 Fields are written bare where only a field can be: the names in `set`, and the lists in `add`, `change`, \
 `remove` and `for each`. A field of another page is `Page name/field`.
 Conditions: a value, one of ({}), and if it compares, another value.
