@@ -70,6 +70,11 @@ pub fn generate(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>) {
         WidgetType::Badge => badge(b, widget),
         WidgetType::Alert => return alert(b, widget, source, style.as_deref()),
         WidgetType::Spinner => spinner(b, widget),
+        WidgetType::Dialog | WidgetType::Drawer => over_page(b, widget, source),
+        WidgetType::Snackbar if !source.use_self => return page(b, widget, source),
+        // What it looks like went to its cards.
+        WidgetType::Snackbar => return snackbar(b, widget, source),
+        WidgetType::TabBar => tab_bar(b, widget, source),
         _ => return,
     }
 
@@ -123,6 +128,9 @@ pub fn plain(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>) {
             b.indent();
             b.push("iced::widget::text(\"Loading…\")");
         }
+        WidgetType::Dialog | WidgetType::Drawer => plain_over_page(b, widget, source),
+        WidgetType::Snackbar => plain_snackbar(b, widget, source),
+        WidgetType::TabBar => plain_tab_bar(b, widget, source),
         _ => {}
     }
 }
@@ -440,5 +448,366 @@ fn popover(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>) {
         },
     );
     b.dot_method("on_close", &toggled("false"));
+    b.decrease_indent();
+}
+
+/// The module of a generated project that the dialog, the drawer and the
+/// snackbar need.
+pub const STATE_MODULE: &str = include_str!("../../design_system/moonveil_state.rs");
+
+/// Whether a view has any of them.
+pub fn keeps_state(root: &Widget) -> bool {
+    has(root, &[WidgetType::Dialog, WidgetType::Drawer, WidgetType::Snackbar])
+}
+
+pub fn has(root: &Widget, kinds: &[WidgetType]) -> bool {
+    let mut any = false;
+    crate::schema::each_widget(root, &mut |widget| any |= kinds.contains(&widget.widget_type));
+    any
+}
+
+/// What a dialog, a drawer or a snackbar is drawn over. It fills the room
+/// there is, so that they have that room too.
+fn page(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>) {
+    b.line("iced::widget::container(");
+    b.increase_indent();
+    source.child(b, widget, 0, "iced::widget::text(\"Page\")");
+    b.newline();
+    b.decrease_indent();
+    b.indent();
+    b.push(")");
+    b.increase_indent();
+    b.dot_method("width", "iced::Length::Fill");
+    b.dot_method("height", "iced::Length::Fill");
+    b.decrease_indent();
+}
+
+fn wants_close(widget: &Widget, source: Source<'_>) -> String {
+    match source.use_self {
+        true => format!("{}(false)", source.message(widget, "Toggled")),
+        false => "Message::Noop".to_string(),
+    }
+}
+
+fn over_page(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>) {
+    let props = &widget.properties;
+    let (module, name) = match widget.widget_type {
+        WidgetType::Dialog => ("dialog", "Dialog"),
+        _ => ("drawer", "Drawer"),
+    };
+    let is_open = source.state(widget, "open", props.overlay_initially_open);
+
+    b.line(&format!("moonveil::widget::{name}::new("));
+    b.increase_indent();
+    page(b, widget, source);
+    b.push(",");
+    b.newline();
+    b.line(&format!("&crate::moonveil_state::{module}({is_open}, {}),", props.overlay_animate));
+    b.line("Some(");
+    b.increase_indent();
+    b.line(&format!("moonveil::widget::{module}::Config::new("));
+    b.increase_indent();
+    source.child(b, widget, 1, &format!("iced::widget::text(\"{name} content\")"));
+    b.newline();
+    b.decrease_indent();
+    b.indent();
+    b.push(")");
+    b.increase_indent();
+    if !props.overlay_title.is_empty() {
+        b.dot_method("title", &format!("\"{}\"", escape_string_literal(&props.overlay_title)));
+    }
+    if widget.widget_type == WidgetType::Drawer && props.overlay_hide_close_button {
+        b.dot_method("show_close_button", "false");
+    }
+    match parts::is_wide(widget) {
+        true => b.add_height(props.height),
+        false => b.add_width(props.width),
+    }
+    for index in 2..widget.children.len() {
+        b.newline();
+        b.line(".push_action(");
+        b.increase_indent();
+        source.child(b, widget, index, "");
+        b.newline();
+        b.decrease_indent();
+        b.indent();
+        b.push(")");
+    }
+    b.newline();
+    b.decrease_indent();
+    b.decrease_indent();
+    b.line("),");
+    b.decrease_indent();
+    b.indent();
+    b.push(")");
+
+    b.increase_indent();
+    if widget.widget_type == WidgetType::Drawer && props.drawer_side != OverlayPosition::Right {
+        let side = format!("moonveil::widget::drawer::Position::{:?}", props.drawer_side);
+        b.dot_method("position", &side);
+    }
+    if !props.overlay_close_on_click_outside {
+        b.dot_method("backdrop_close", "false");
+    }
+    if !props.layer_dismiss_on_escape {
+        b.dot_method("esc_close", "false");
+    }
+    b.dot_method(
+        "on_update",
+        &format!(
+            "|event| match event {{ moonveil::widget::{module}::Message::Close => {}, _ => Message::Noop }}",
+            wants_close(widget, source)
+        ),
+    );
+    b.decrease_indent();
+}
+
+fn snackbar(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>) {
+    let props = &widget.properties;
+    let cards = source.state(widget, "cards", "");
+    let dismissed = source.message(widget, "Dismissed");
+
+    b.line("moonveil::widget::snackbar(");
+    b.increase_indent();
+    b.line(&format!("{cards}.state(),"));
+    page(b, widget, source);
+    b.newline();
+    b.decrease_indent();
+    b.indent();
+    b.push(")");
+    b.increase_indent();
+    if props.snackbar_width != 380.0 {
+        b.dot_method("max_width", &format!("{:?}", props.snackbar_width));
+    }
+    let pressed = match props.snackbar_action.is_empty() {
+        true => String::new(),
+        false => format!(
+            "moonveil::widget::snackbar::Message::Action(_) => {}(index, text), ",
+            snackbar_action(widget, source)
+        ),
+    };
+    b.dot_method(
+        "on_update",
+        &format!(
+            "move |event| {{ let (index, text) = {cards}.message(event); match event {{ {pressed}_ => {dismissed}(index, text) }} }}"
+        ),
+    );
+    b.decrease_indent();
+}
+
+fn snackbar_action(widget: &Widget, source: Source<'_>) -> String {
+    let name = source.names.get(&widget.id).map_or("widget", String::as_str);
+    format!("Message::{}ActionPressed", to_pascal_case(name))
+}
+
+/// The statement that has a snackbar show its messages.
+pub fn refresh_snackbar(widget: &Widget, name: &str, style: Option<&str>) -> String {
+    let props = &widget.properties;
+    let name = to_snake_case(name);
+    let variant = moonveil::class_code(WidgetType::Snackbar, style)
+        .unwrap_or("moonveil::widget::snackbar::Variant::default()".to_string());
+    let action = match props.snackbar_action.is_empty() {
+        true => "None".to_string(),
+        false => format!(
+            "Some((\"{}\", Message::{}ActionPressed(0, String::new())))",
+            escape_string_literal(&props.snackbar_action),
+            to_pascal_case(&name)
+        ),
+    };
+    format!(
+        "self.{name}_cards.show(&self.{name}_messages, moonveil::widget::snackbar::Position::{:?}, {variant}, {action});",
+        props.snackbar_corner
+    )
+}
+
+fn tab_bar(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>) {
+    let props = &widget.properties;
+    let selected = match source.use_self {
+        true => format!("Some({})", source.state(widget, "selected.clone()", "")),
+        false => "None".to_string(),
+    };
+
+    b.indent();
+    b.push(&format!(
+        "moonveil::widget::tab_bar({}, {selected}, {})",
+        tabs(widget, source),
+        source.handler(widget, "Selected")
+    ));
+    b.increase_indent();
+    if props.spacing != 4.0 {
+        b.dot_method("spacing", &format!("{:?}", props.spacing));
+    }
+    if props.padding != Padding::from([4.0, 8.0]) {
+        b.dot_method("padding", &format_padding(&props.padding));
+    }
+    add_width(b, props.width, Length::Shrink);
+    b.decrease_indent();
+}
+
+/// Rust for the tabs there are.
+fn tabs(widget: &Widget, source: Source<'_>) -> String {
+    let props = &widget.properties;
+    let def = props.referenced_enum.and_then(|id| source.type_system.get_enum(id));
+    if let Some(def) = def.filter(|_| source.use_self) {
+        return format!("{}::all()", def.name);
+    }
+    let names = props.picklist_options.iter();
+    let names: Vec<_> =
+        names.map(|name| format!("\"{}\".to_string()", escape_string_literal(name))).collect();
+    match names.is_empty() {
+        true => "Vec::<String>::new()".to_string(),
+        false => format!("vec![{}]", names.join(", ")),
+    }
+}
+
+// ── On iced ──────────────────────────────────────────────────────────────────
+
+fn plain_over_page(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>) {
+    let props = &widget.properties;
+    let is_dialog = widget.widget_type == WidgetType::Dialog;
+    let is_open = source.state(widget, "open", props.overlay_initially_open);
+    let close = wants_close(widget, source);
+
+    b.line("iced::widget::stack![");
+    b.increase_indent();
+    page(b, widget, source);
+    b.push(",");
+    b.newline();
+    b.line(&format!("{is_open}.then(|| iced::widget::opaque(iced::widget::container("));
+    b.increase_indent();
+    b.line("iced::widget::container(");
+    b.increase_indent();
+    b.line("iced::widget::column![");
+    b.increase_indent();
+    b.line(&format!("iced::widget::text(\"{}\").size(18),", escape_string_literal(&props.overlay_title)));
+    source.child(b, widget, 1, "iced::widget::text(\"Content\")");
+    b.push(",");
+    b.newline();
+    b.line("iced::widget::row![");
+    b.increase_indent();
+    for index in 2..widget.children.len() {
+        source.child(b, widget, index, "");
+        b.push(",");
+        b.newline();
+    }
+    if is_dialog || !props.overlay_hide_close_button {
+        b.line(&format!("iced::widget::button(\"Close\").on_press({close}),"));
+    }
+    b.decrease_indent();
+    b.line("]");
+    b.line(".spacing(8),");
+    b.decrease_indent();
+    b.line("]");
+    b.line(".spacing(8),");
+    b.decrease_indent();
+    b.indent();
+    b.push(")");
+    b.increase_indent();
+    b.dot_method("padding", "16");
+    match parts::is_wide(widget) {
+        true => {
+            b.add_width(Length::Fill);
+            b.add_height(props.height);
+        }
+        false => {
+            b.add_width(props.width);
+            b.add_height(if is_dialog { Length::Shrink } else { Length::Fill });
+        }
+    }
+    b.dot_method("style", "iced::widget::container::bordered_box");
+    b.newline();
+    b.decrease_indent();
+    b.decrease_indent();
+    b.indent();
+    b.push(")");
+    b.push(match (is_dialog, props.drawer_side) {
+        (true, _) => ".center(iced::Length::Fill)))",
+        (_, OverlayPosition::Top) => ".align_top(iced::Length::Fill)))",
+        (_, OverlayPosition::Bottom) => ".align_bottom(iced::Length::Fill)))",
+        (_, OverlayPosition::Left) => ".align_left(iced::Length::Fill)))",
+        (_, OverlayPosition::Right) => ".align_right(iced::Length::Fill)))",
+    });
+    b.newline();
+    b.decrease_indent();
+    b.indent();
+    b.push("]");
+}
+
+fn plain_snackbar(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>) {
+    let props = &widget.properties;
+    if !source.use_self {
+        return page(b, widget, source);
+    }
+    let dismissed = source.message(widget, "Dismissed");
+
+    b.line("iced::widget::stack![");
+    b.increase_indent();
+    page(b, widget, source);
+    b.push(",");
+    b.newline();
+    b.line("iced::widget::container(");
+    b.increase_indent();
+    b.line(&format!(
+        "iced::widget::column({}.iter().enumerate().map(|(index, text)| {{",
+        source.state(widget, "messages", "")
+    ));
+    b.increase_indent();
+    b.line("iced::widget::container(iced::widget::row![");
+    b.increase_indent();
+    b.line("iced::widget::text(text).width(iced::Length::Fill),");
+    if !props.snackbar_action.is_empty() {
+        b.line(&format!(
+            "iced::widget::button(\"{}\").on_press({}(index, text.clone())),",
+            escape_string_literal(&props.snackbar_action),
+            snackbar_action(widget, source)
+        ));
+    }
+    b.line(&format!("iced::widget::button(\"Dismiss\").on_press({dismissed}(index, text.clone())),"));
+    b.decrease_indent();
+    b.line("].spacing(8))");
+    b.line(&format!(
+        ".padding(12).width({:?}).style(iced::widget::container::bordered_box).boxed()",
+        props.snackbar_width
+    ));
+    b.decrease_indent();
+    b.line("})).spacing(12)");
+    b.decrease_indent();
+    b.indent();
+    b.push(")");
+    b.increase_indent();
+    b.dot_method("padding", "20");
+    let (is_top, is_left) = parts::corner(props.snackbar_corner);
+    b.dot_method(if is_left { "align_left" } else { "align_right" }, "iced::Length::Fill");
+    b.dot_method(if is_top { "align_top" } else { "align_bottom" }, "iced::Length::Fill");
+    b.newline();
+    b.decrease_indent();
+    b.decrease_indent();
+    b.indent();
+    b.push("]");
+}
+
+fn plain_tab_bar(b: &mut CodeBuilder, widget: &Widget, source: Source<'_>) {
+    let props = &widget.properties;
+    let selected = source.state(widget, "selected", "String::new()");
+    let select = match source.use_self {
+        true => format!("{}(tab)", source.message(widget, "Selected")),
+        false => "Message::Noop".to_string(),
+    };
+
+    b.line(&format!("iced::widget::row({}.into_iter().map(|tab| {{", tabs(widget, source)));
+    b.increase_indent();
+    b.line(&format!("let is_selected = tab == {selected};"));
+    b.line("iced::widget::button(iced::widget::text(tab.to_string()))");
+    b.increase_indent();
+    b.line(&format!(".on_press({select})"));
+    b.line(".style(if is_selected { iced::widget::button::primary } else { iced::widget::button::text })");
+    b.line(".boxed()");
+    b.decrease_indent();
+    b.decrease_indent();
+    b.indent();
+    b.push("}))");
+    b.increase_indent();
+    b.dot_method("spacing", &format!("{:?}", props.spacing));
+    add_width(b, props.width, Length::Shrink);
     b.decrease_indent();
 }

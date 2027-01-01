@@ -267,6 +267,13 @@ pub enum PropertyChange {
     SpinnerShape(SpinnerShape),
     SpinnerSize(MoonSize),
 
+    // Drawer and snackbar properties
+    DrawerSide(OverlayPosition),
+    SnackbarMessages(Vec<String>),
+    SnackbarAction(String),
+    SnackbarCorner(SnackbarCorner),
+    SnackbarWidth(f32),
+
     // Float properties
     FloatScale(f32),
     FloatTranslateX(f32),
@@ -1128,6 +1135,11 @@ pub fn apply_property_change(
         PropertyChange::AlertShown(value) => properties.alert_shown = value,
         PropertyChange::SpinnerShape(value) => properties.spinner_shape = value,
         PropertyChange::SpinnerSize(value) => properties.spinner_size = value,
+        PropertyChange::DrawerSide(value) => properties.drawer_side = value,
+        PropertyChange::SnackbarMessages(value) => properties.snackbar_messages = value,
+        PropertyChange::SnackbarAction(value) => properties.snackbar_action = value,
+        PropertyChange::SnackbarCorner(value) => properties.snackbar_corner = value,
+        PropertyChange::SnackbarWidth(value) => properties.snackbar_width = value,
 
         // Float properties
         PropertyChange::FloatScale(value) => properties.float_scale = value.max(0.1),

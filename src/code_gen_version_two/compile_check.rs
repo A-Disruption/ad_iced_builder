@@ -17,7 +17,7 @@ use crate::action_system::flow::{
     TRIGGER, Test, Trigger, Value as From, Which,
 };
 use crate::data_structures::types::type_implementations::{
-    ContainerAlignX, ContainerSizingMode, DataTableColumn, DataTableSelection, FontType,
+    OverlayPosition, SnackbarCorner, ContainerAlignX, ContainerSizingMode, DataTableColumn, DataTableSelection, FontType,
 };
 use crate::data_structures::types::types::{AppView, Widget, WidgetId, WidgetType};
 use crate::database::exported::{Exported, starting_text};
@@ -65,6 +65,8 @@ fn projects() -> Vec<(&'static str, Files)> {
         ("hosted_moonveil", hosted_project()),
         ("moonveils", moonveils_app().files()),
         ("spinners", spinners_project()),
+        ("over_moonveil", over_page_app(DesignSystem::Moonveil).files()),
+        ("over_iced", over_page_app(DesignSystem::Iced).files()),
         ("actions", actions_app().files()),
         ("shown", shown_app().files()),
         ("lists", lists_app().files()),
@@ -145,6 +147,10 @@ pub(crate) fn events_view(types: &TypeSystem, order: &FieldType, status: &FieldT
             WidgetType::RichText,
             WidgetType::Toggler,
             WidgetType::Alert,
+            WidgetType::Dialog,
+            WidgetType::Drawer,
+            WidgetType::Snackbar,
+            WidgetType::TabBar,
             WidgetType::PickList,
             WidgetType::ComboBox,
             WidgetType::Markdown,
@@ -170,7 +176,8 @@ pub(crate) fn events_view(types: &TypeSystem, order: &FieldType, status: &FieldT
             props.combobox_use_on_option_hovered = true;
             props.combobox_use_on_open = true;
             props.combobox_use_on_close = true;
-            if kind == WidgetType::ComboBox && named {
+            props.snackbar_action = "Undo".to_string();
+            if matches!(kind, WidgetType::ComboBox | WidgetType::TabBar) && named {
                 props.referenced_enum = Some(*status);
             }
             props.sensor_on_show = true;
@@ -256,6 +263,10 @@ fn gallery_views() -> Vec<AppView> {
         WidgetType::Badge,
         WidgetType::Alert,
         WidgetType::Spinner,
+        WidgetType::Dialog,
+        WidgetType::Drawer,
+        WidgetType::Snackbar,
+        WidgetType::TabBar,
         WidgetType::Toggler,
         WidgetType::PickList,
         WidgetType::Space,
@@ -304,6 +315,9 @@ fn gallery_views() -> Vec<AppView> {
         props.text_content = awkward.clone();
         props.checkbox_label = awkward.clone();
         props.alert_description = awkward.clone();
+        props.overlay_title = awkward.clone();
+        props.snackbar_messages = vec![awkward.clone()];
+        props.snackbar_action = awkward.clone();
         props.toggler_label = awkward.clone();
         props.text_input_placeholder = awkward.clone();
         props.combobox_placeholder = awkward.clone();
@@ -1051,6 +1065,123 @@ fn moonveils_app() -> Compared {
         types: TypeSystem::new(),
         size: [700.0, 1100.0],
         presses: ["Filters", "Filters", "Bare", "Load"].map(String::from).to_vec(),
+    }
+}
+
+/// A dialog, a drawer and a snackbar around a page with tabs, and a page in it
+/// that has a snackbar of its own.
+fn over_page_app(system: DesignSystem) -> Compared {
+    use crate::data_structures::properties::properties::Properties;
+
+    let design = Design { system, ..Design::default() };
+    let mut notes = AppView::with_id(uuid::Uuid::new_v4(), "Notes".to_string(), 1);
+    let root = notes.hierarchy.root().id;
+    let own = add(&mut notes, root, WidgetType::Snackbar);
+    let props = &mut notes.hierarchy.get_widget_by_id_mut(own).unwrap().properties;
+    props.snackbar_messages = vec!["In here".to_string()];
+    props.snackbar_width = 240.0;
+    props.snackbar_corner = SnackbarCorner::TopLeft;
+    notes.hierarchy.refresh_looks(&design);
+
+    let mut view = AppView::with_id(uuid::Uuid::new_v4(), "Main View".to_string(), 0);
+    view.is_main = true;
+    view.hierarchy.refresh_looks(&design);
+    let main = view.id;
+    let root = view.hierarchy.root().id;
+    let mut widget = |parent, kind, style: &str, set: &dyn Fn(&mut Properties)| {
+        let id = add(&mut view, parent, kind);
+        let widget = view.hierarchy.get_widget_by_id_mut(id).unwrap();
+        if !style.is_empty() {
+            widget.design.overrides.insert(Prop::MoonStyle, Value::style(style));
+        }
+        set(&mut widget.properties);
+        id
+    };
+    let say = |text: &'static str| move |props: &mut Properties| props.text_content = text.to_string();
+    let still = |title: &'static str| {
+        move |props: &mut Properties| {
+            props.overlay_title = title.to_string();
+            props.overlay_animate = false;
+        }
+    };
+
+    let dialog = widget(root, WidgetType::Dialog, "", &still("Sure?"));
+    let drawer = widget(dialog, WidgetType::Drawer, "Floating", &|props| {
+        still("Filters")(props);
+        props.drawer_side = OverlayPosition::Left;
+        props.width = Length::Fixed(220.0);
+    });
+    widget(dialog, WidgetType::Text, "", &say("It is gone then."));
+    let keep = widget(dialog, WidgetType::Button, "", &say("Keep"));
+    widget(dialog, WidgetType::Button, "", &say("Drop"));
+
+    let snackbar = widget(drawer, WidgetType::Snackbar, "Danger", &|props| {
+        props.snackbar_messages = vec!["Started\nWith a second line".to_string()];
+        props.snackbar_action = "Undo".to_string();
+    });
+    let apply = widget(drawer, WidgetType::Button, "", &say("Apply"));
+
+    let page = widget(snackbar, WidgetType::Column, "", &|props| props.spacing = 12.0);
+    for style in ["", "Full underline", "Rounded"] {
+        widget(page, WidgetType::TabBar, style, &|props| {
+            props.picklist_options = [style, "Other", "Last"].map(|tab| format!("{tab} ")).to_vec();
+            props.picklist_selected = Some("Last ".to_string());
+        });
+    }
+    let tabs = widget(page, WidgetType::TabBar, "", &|props| {
+        props.picklist_options = ["Open", "Done"].map(String::from).to_vec();
+    });
+    let row = widget(page, WidgetType::Row, "", &|props| props.spacing = 8.0);
+    let save = widget(row, WidgetType::Button, "", &say("Save"));
+    let ask = widget(row, WidgetType::Button, "", &say("Delete…"));
+    let more = widget(row, WidgetType::Button, "", &say("Filter"));
+    let inside = widget(page, WidgetType::Container, "", &|props| {
+        props.height = Length::Fixed(140.0);
+        props.container_sizing_mode = ContainerSizingMode::Manual;
+    });
+    let notes_id = notes.id;
+    widget(inside, WidgetType::ViewReference, "", &|props| props.referenced_view_id = Some(notes_id));
+    view.hierarchy.refresh_looks(&design);
+
+    let field = |widget, suffix: &str| {
+        let source = FieldSource::Widget(widget, suffix.to_string());
+        FieldRef { view: main, source, path: Vec::new() }
+    };
+    let flow = |name: &str, widget, event: &str, kind: NodeKind| {
+        let row = EventRow { widget: Some((main, widget)), event: event.to_string() };
+        let mut flow = AppFlow::new(name, Trigger::Events(vec![row]));
+        flow.then(TRIGGER, 0, kind);
+        flow
+    };
+    let opens = |widget, to: &str| {
+        let value = From::Formula(to.to_string());
+        NodeKind::Set(vec![Change { field: Some(field(widget, "_open")), value }])
+    };
+    let adds = |text: &str| NodeKind::AddItem {
+        list: Some(field(snackbar, "_messages")),
+        value: From::Formula(text.to_string()),
+    };
+    let flows = vec![
+        flow("Save", save, "on_press", adds("String::from(\"Saved\")")),
+        flow("Ask", ask, "on_press", opens(dialog, "true")),
+        flow("Keep", keep, "on_press", opens(dialog, "false")),
+        flow("More", more, "on_press", opens(drawer, "true")),
+        flow("Apply", apply, "on_press", opens(drawer, "false")),
+        flow("Undo", snackbar, "on_action", adds("format!(\"Undid {}\", text)")),
+        flow("Tab", tabs, "on_select", adds("format!(\"Shows {}\", selected)")),
+    ];
+    Compared {
+        exported: Default::default(),
+        starting: None,
+        design,
+        views: BTreeMap::from([(main, view), (notes.id, notes)]),
+        main,
+        flows,
+        types: TypeSystem::new(),
+        size: [760.0, 700.0],
+        presses: ["Save", "Undo", "Done", "Delete…", "Keep", "Filter", "Apply"]
+            .map(String::from)
+            .to_vec(),
     }
 }
 
@@ -2840,7 +2971,7 @@ fn generated_projects_compile() {
     took("projects written");
     let pictures = dir.join("pictures");
     let _ = std::fs::remove_dir_all(&pictures);
-    let compared: [(&str, fn() -> Compared); 17] = [
+    let compared: [(&str, fn() -> Compared); 19] = [
         // The ones that take longest come first.
         ("order_screen", order_screen),
         ("books", books_app),
@@ -2859,6 +2990,8 @@ fn generated_projects_compile() {
         ("shown", shown_app),
         ("own_templates", own_templates_app),
         ("moonveils", moonveils_app),
+        ("over_moonveil", || over_page_app(DesignSystem::Moonveil)),
+        ("over_iced", || over_page_app(DesignSystem::Iced)),
     ];
     // What the previews keep goes into files, so that the projects can be
     // compiled in the meantime.

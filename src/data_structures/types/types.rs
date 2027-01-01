@@ -104,6 +104,10 @@ pub enum WidgetType {
     Badge,
     Alert,
     Spinner,
+    Dialog,
+    Drawer,
+    Snackbar,
+    TabBar,
 }
 
 #[derive(Serialize, Deserialize)]

@@ -147,6 +147,10 @@ pub fn generate_app_struct(b: &mut CodeBuilder, code: &ViewCode<'_>, struct_name
     for state in code.project.state(code.view.id) {
         b.line(&state.field.declaration());
     }
+    for widget in code.snackbars() {
+        let name = super::builder::to_snake_case(&code.names()[&widget.id]);
+        b.line(&format!("{name}_cards: crate::moonveil_state::Cards<Message>,"));
+    }
     b.decrease_indent();
     b.line("}");
 }
@@ -199,6 +203,7 @@ pub fn generate_impl(
     }
 
     events::generate_update(b, code);
+    events::generate_snackbars(b, code);
     b.newline();
     let title = main_config.map(|(config, _)| config.title.as_str());
     view::generate_view_method(b, code, custom_styles, title.filter(|_| code.uses_native_frame));
@@ -316,7 +321,9 @@ fn generate_new_method(b: &mut CodeBuilder, code: &ViewCode<'_>) {
     b.line("pub fn new() -> (Self, Task<Message>) {");
     b.increase_indent();
 
-    if starts.is_empty() && !code.uses_native_frame {
+    let has_snackbars = code.view.is_main && code.has_snackbars();
+
+    if starts.is_empty() && !code.uses_native_frame && !has_snackbars {
         b.line("(");
         b.increase_indent();
         b.line("Self {");
@@ -330,13 +337,17 @@ fn generate_new_method(b: &mut CodeBuilder, code: &ViewCode<'_>) {
     } else {
         // Need a local variable to call startup methods on, or to reach the
         // frame with. Only the startup methods need it mutable.
-        b.line(if starts.is_empty() { "let app = Self {" } else { "let mut app = Self {" });
+        let changes = !starts.is_empty() || has_snackbars;
+        b.line(if changes { "let mut app = Self {" } else { "let app = Self {" });
         b.increase_indent();
         emit_new_fields(b, code);
         b.decrease_indent();
         b.line("};");
         for method in starts {
             b.line(&format!("app.{}", method.call()));
+        }
+        if has_snackbars {
+            b.line("app.refresh_snackbars();");
         }
 
         if code.uses_native_frame {
@@ -352,6 +363,8 @@ fn generate_new_method(b: &mut CodeBuilder, code: &ViewCode<'_>) {
                 true => b.line(&format!("(app, Task::batch([installed, {load}]))")),
                 false => b.line("(app, installed)"),
             }
+        } else if code.has_database() {
+            b.line(&format!("(app, {load})"));
         } else {
             b.line("(app, Task::none())");
         }
@@ -376,6 +389,10 @@ fn emit_new_fields(b: &mut CodeBuilder, code: &ViewCode<'_>) {
     }
     for state in code.project.state(code.view.id) {
         b.line(&state.field.initializer());
+    }
+    for widget in code.snackbars() {
+        let name = super::builder::to_snake_case(&code.names()[&widget.id]);
+        b.line(&format!("{name}_cards: Default::default(),"));
     }
 }
 

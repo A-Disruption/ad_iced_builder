@@ -58,6 +58,29 @@ impl<'c> ViewCode<'c> {
         self.view.is_main && self.project.has_database()
     }
 
+    /// The snackbars of this view that are Moonveil's.
+    pub fn snackbars(&self) -> Vec<&'c Widget> {
+        let mut all = Vec::new();
+        if self.view.hierarchy.looks().moon().is_some() {
+            collect_snackbars(self.root(), &mut all);
+        }
+        all
+    }
+
+    /// The fields that hold a view with such a snackbar in it somewhere.
+    pub fn with_snackbars(&self) -> Vec<String> {
+        let held = self.refs().iter().flat_map(ViewRefInfo::held).map(|(_, held)| held);
+        held.chain(self.held().cloned())
+            .filter(|held| self.project.views.contains_key(&held.view_id))
+            .filter(|held| ViewCode { view: &self.project.views[&held.view_id], ..*self }.has_snackbars())
+            .map(|held| held.field_name)
+            .collect()
+    }
+
+    pub fn has_snackbars(&self) -> bool {
+        !self.snackbars().is_empty() || !self.with_snackbars().is_empty()
+    }
+
     /// The lists in the database that the application shows somewhere.
     pub fn kept(&self) -> impl Iterator<Item = &'c Kept> {
         let project = self.project;
@@ -284,7 +307,13 @@ impl ImportTracker {
         match widget.widget_type {
             // Written with their whole paths.
             _ if self.moon.as_ref().is_some_and(|pressed| parts::is_moonveils(widget, pressed)) => {}
-            WidgetType::Badge | WidgetType::Alert | WidgetType::Spinner => {}
+            WidgetType::Badge
+            | WidgetType::Alert
+            | WidgetType::Spinner
+            | WidgetType::Dialog
+            | WidgetType::Drawer
+            | WidgetType::Snackbar
+            | WidgetType::TabBar => {}
             WidgetType::Container => {
                 self.used_widgets.insert("container");
                 if widget.children.is_empty() {
@@ -769,13 +798,49 @@ pub fn generate_view_selection_enums(b: &mut CodeBuilder, view_refs: &[ViewRefIn
     }
 }
 
+fn collect_snackbars<'c>(widget: &'c Widget, all: &mut Vec<&'c Widget>) {
+    if widget.widget_type == WidgetType::Snackbar {
+        all.push(widget);
+    }
+    widget.children.iter().for_each(|child| collect_snackbars(child, all));
+}
+
+/// The method that has Moonveil's snackbars show the messages there are.
+pub fn generate_snackbars(b: &mut CodeBuilder, code: &ViewCode<'_>) {
+    if !code.has_snackbars() {
+        return;
+    }
+    b.newline();
+    b.line("/// Has the snackbars show the messages there are now.");
+    b.line("pub fn refresh_snackbars(&mut self) {");
+    b.increase_indent();
+    for widget in code.snackbars() {
+        let style = b.looks.look(widget).style;
+        b.line(&super::widgets::moon::refresh_snackbar(widget, &code.names()[&widget.id], style.as_deref()));
+    }
+    for field in code.with_snackbars() {
+        b.line(&format!("self.{field}.refresh_snackbars();"));
+    }
+    b.decrease_indent();
+    b.line("}");
+}
+
 pub fn generate_update(b: &mut CodeBuilder, code: &ViewCode<'_>) {
-    if code.has_database() {
+    // The application has all snackbars follow, those of its other views too.
+    let has_snackbars = code.view.is_main && code.has_snackbars();
+    if code.has_database() || has_snackbars {
         b.line("pub fn update(&mut self, message: Message) -> Task<Message> {");
         b.increase_indent();
         b.line("let task = self.handle(message);");
-        b.line("// Whatever that changed is saved together, on a thread of its own.");
-        b.line("Task::batch([task, database::save().map(Message::DatabaseSaved)])");
+        if has_snackbars {
+            b.line("self.refresh_snackbars();");
+        }
+        if code.has_database() {
+            b.line("// Whatever that changed is saved together, on a thread of its own.");
+            b.line("Task::batch([task, database::save().map(Message::DatabaseSaved)])");
+        } else {
+            b.line("task");
+        }
         b.decrease_indent();
         b.line("}");
         b.newline();

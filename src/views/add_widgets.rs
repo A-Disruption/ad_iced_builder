@@ -43,7 +43,7 @@ pub fn update<'a>(
 }
 
 /// Every kind of widget, in the order they are offered.
-pub const KINDS: [WidgetType; 52] = [
+pub const KINDS: [WidgetType; 56] = [
     WidgetType::Container,
     WidgetType::Scrollable,
     WidgetType::Collapsible,
@@ -52,6 +52,9 @@ pub const KINDS: [WidgetType; 52] = [
     WidgetType::Menu,
     WidgetType::Layer,
     WidgetType::Toast,
+    WidgetType::Dialog,
+    WidgetType::Drawer,
+    WidgetType::Snackbar,
     WidgetType::Row,
     WidgetType::Column,
     WidgetType::Stack,
@@ -95,6 +98,7 @@ pub const KINDS: [WidgetType; 52] = [
     WidgetType::Badge,
     WidgetType::Alert,
     WidgetType::Spinner,
+    WidgetType::TabBar,
     WidgetType::ViewReference,
 ];
 

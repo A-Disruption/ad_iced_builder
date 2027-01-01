@@ -9,7 +9,9 @@ use crate::code_gen_version_two::builder::{CodeBuilder, to_pascal_case, to_snake
 use crate::code_gen_version_two::events::ViewRefInfo;
 use crate::code_gen_version_two::types::enum_variant_constructor;
 use crate::data_structures::properties::properties::Properties;
-use crate::data_structures::types::type_implementations::{ContainerAlignX, MenuItemKind, OverlayPosition};
+use crate::data_structures::types::type_implementations::{
+    ContainerAlignX, MenuItemKind, OverlayPosition, SnackbarCorner,
+};
 use crate::data_structures::types::types::{Widget, WidgetId, WidgetType};
 use crate::enum_builder::{FieldType, TypeSystem};
 use std::collections::{HashMap, HashSet};
@@ -90,7 +92,7 @@ pub fn shown(widget: &Widget, project: &Project<'_>, view: uuid::Uuid) -> Vec<Sh
 
     // An enum's text is not what it is written out as.
     let choice = match widget.widget_type {
-        WidgetType::PickList => format!("self.{name}_selected"),
+        WidgetType::PickList | WidgetType::TabBar => format!("self.{name}_selected"),
         WidgetType::ComboBox => format!("self.{name}_value"),
         _ => String::new(),
     };
@@ -103,6 +105,18 @@ pub fn shown(widget: &Widget, project: &Project<'_>, view: uuid::Uuid) -> Vec<Sh
             _ => ty.text_expr(&choice, types),
         };
         all.push(Shown { key: format!("choice {}", widget.id.0), code: choice, text });
+    }
+
+    if widget.widget_type == WidgetType::Snackbar {
+        let code = format!("self.{name}_messages");
+        all.push(Shown {
+            key: format!("messages {}", widget.id.0),
+            text: format!(
+                "{code}.iter().map(|text| format!(\"{{}}{}\", text)).collect::<Vec<String>>().concat()",
+                ROW_ENDS.escape_unicode()
+            ),
+            code,
+        });
     }
 
     if let Some(def) = item(widget, types) {
@@ -286,7 +300,29 @@ pub fn is_moonveils(widget: &Widget, pressed: &HashSet<WidgetId>) -> bool {
 /// Whether only Moonveil has such a widget. A project on iced is not offered
 /// one, and shows a plain stand-in for one it has from before.
 pub fn only_moonveils(kind: WidgetType) -> bool {
-    matches!(kind, WidgetType::Badge | WidgetType::Alert | WidgetType::Spinner)
+    matches!(
+        kind,
+        WidgetType::Badge
+            | WidgetType::Alert
+            | WidgetType::Spinner
+            | WidgetType::Dialog
+            | WidgetType::Drawer
+            | WidgetType::Snackbar
+            | WidgetType::TabBar
+    )
+}
+
+/// Whether a drawer goes along the top or the bottom, and has a height to set
+/// rather than a width.
+pub fn is_wide(widget: &Widget) -> bool {
+    widget.widget_type == WidgetType::Drawer
+        && matches!(widget.properties.drawer_side, OverlayPosition::Top | OverlayPosition::Bottom)
+}
+
+/// Whether a corner is at the top, and whether it is on the left.
+pub fn corner(corner: SnackbarCorner) -> (bool, bool) {
+    use SnackbarCorner::{BottomLeft, TopLeft, TopRight};
+    (matches!(corner, TopLeft | TopRight), matches!(corner, TopLeft | BottomLeft))
 }
 
 /// Where Moonveil's popover opens.
@@ -324,13 +360,14 @@ pub fn pressed_in(view: Uuid, flows: &[AppFlow]) -> HashSet<WidgetId> {
         .collect()
 }
 
-/// Whether the exported code has a button that only opens something, and so
-/// needs a message that does nothing.
+/// Whether the exported code has something to report that means nothing: a
+/// button that only opens something, or a dialog that is done moving.
 pub fn needs_noop(root: &Widget) -> bool {
     let mut needs = false;
     crate::schema::each_widget(root, &mut |widget| {
         needs |= matches!(widget.widget_type, WidgetType::Popover | WidgetType::Menu)
             && widget.children.is_empty();
+        needs |= matches!(widget.widget_type, WidgetType::Dialog | WidgetType::Drawer);
     });
     needs
 }
@@ -518,7 +555,29 @@ pub fn fields(
         }
         WidgetType::Toggler => add(true, "_active", "bool", props.toggler_active.to_string()),
         WidgetType::Alert => add(true, "_shown", "bool", props.alert_shown.to_string()),
-        WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
+        WidgetType::Snackbar => {
+            let messages: Vec<_> = props.snackbar_messages.iter().map(|message| text(message)).collect();
+            add(true, "_messages", "Vec<String>", format!("vec![{}]", messages.join(", ")));
+        }
+        WidgetType::TabBar => match options_enum(props.referenced_enum, types) {
+            Some(def) => {
+                let chosen = def.variants.iter().find(|variant| Some(&variant.name) == props.picklist_selected.as_ref());
+                let selected = match chosen {
+                    Some(variant) => enum_variant_constructor(variant, &def.name, types),
+                    None => FieldType::CustomEnum(def.id).default_value(types),
+                };
+                add(true, "_selected", &def.name, selected);
+            }
+            None => {
+                let selected = props.picklist_selected.as_ref().or(props.picklist_options.first());
+                add(true, "_selected", "String", text(selected.map_or("", String::as_str)));
+            }
+        },
+        WidgetType::Popover
+        | WidgetType::Menu
+        | WidgetType::Layer
+        | WidgetType::Dialog
+        | WidgetType::Drawer => {
             add(true, "_open", "bool", props.overlay_initially_open.to_string());
         }
         WidgetType::DatePicker => {
@@ -778,7 +837,32 @@ pub fn events(
         // `on_toggle()` — it shows whatever toasts are in it. The builder's
         // canvas gives it a toggle of its own to stay selectable, and that
         // handle is not part of the generated code.
-        WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => vec![
+        WidgetType::Snackbar => {
+            let gone = format!(
+                "if index < self.{name}_messages.len() {{ self.{name}_messages.remove(index); }}"
+            );
+            let about_one =
+                |event: WidgetEvent| event.with("index", "usize").with("text", "String").stores(gone.clone());
+            let mut events = vec![about_one(event("on_dismiss", main("Dismissed")))];
+            if !props.snackbar_action.is_empty() {
+                events.push(about_one(event("on_action", other("ActionPressed"))));
+            }
+            events
+        }
+        WidgetType::TabBar => {
+            let tab = options_enum(props.referenced_enum, types)
+                .map_or("String".to_string(), |def| def.name.clone());
+            vec![
+                event("on_select", main("Selected"))
+                    .with("selected", tab)
+                    .stores(set("_selected", "selected")),
+            ]
+        }
+        WidgetType::Popover
+        | WidgetType::Menu
+        | WidgetType::Layer
+        | WidgetType::Dialog
+        | WidgetType::Drawer => vec![
             event("on_toggle", main("Toggled")).with("open", "bool").stores(set("_open", "open")),
         ],
         WidgetType::DatePicker => {

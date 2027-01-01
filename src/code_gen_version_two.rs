@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use crate::logic::flows::Logic;
 use crate::logic::parts;
+use widgets::moon;
 use crate::logic::project::Project;
 use crate::data_structures::types::types::*;
 use crate::data_structures::widget_hierarchy::WidgetHierarchy;
@@ -304,6 +305,9 @@ impl<'a> CodeGeneratorV2<'a> {
 
         if let Some(theme) = moon_theme {
             files.insert("moonveil_theme.rs".to_string(), theme.module_code());
+            if views.values().any(|view| moon::keeps_state(view.hierarchy.root())) {
+                files.insert("moonveil_state.rs".to_string(), moon::STATE_MODULE.replace("\r\n", "\n"));
+            }
         }
 
         // 3b. Generate styles.rs if any custom styles are defined
@@ -662,6 +666,9 @@ pub fn finish() {{
 
         if b.looks.moon().is_some() && view.is_main {
             b.line("mod moonveil_theme;");
+            if code.project.views.values().any(|view| moon::keeps_state(view.hierarchy.root())) {
+                b.line("mod moonveil_state;");
+            }
         }
 
         if has_types {
@@ -810,6 +817,7 @@ fn default_name(kind: WidgetType) -> String {
         WidgetType::PickList => "pick_list".to_string(),
         WidgetType::DatePicker => "date_picker".to_string(),
         WidgetType::DataTable => "data_table".to_string(),
+        WidgetType::TabBar => "tab_bar".to_string(),
         kind => format!("{kind:?}").to_lowercase(),
     }
 }

@@ -463,6 +463,9 @@ fn build_tree_item<'a>(
             | WidgetType::Hover
             | WidgetType::Sticky
             | WidgetType::Opaque
+            | WidgetType::Dialog
+            | WidgetType::Drawer
+            | WidgetType::Snackbar
             | WidgetType::RichText
             | WidgetType::Sensor
             | WidgetType::MouseArea
@@ -732,6 +735,9 @@ pub fn controls_for_widget<'a>(
         WidgetType::Badge => badge_controls(&hierarchy, widget_id),
         WidgetType::Alert => alert_controls(&hierarchy, widget_id),
         WidgetType::Spinner => spinner_controls(&hierarchy, widget_id),
+        WidgetType::Dialog | WidgetType::Drawer => over_page_controls(&hierarchy, widget_id),
+        WidgetType::Snackbar => snackbar_controls(&hierarchy, widget_id),
+        WidgetType::TabBar => tab_bar_controls(&hierarchy, widget_id, theme, type_system),
         WidgetType::Image => image_controls(
             &hierarchy,
             widget_id,

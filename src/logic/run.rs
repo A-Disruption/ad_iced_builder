@@ -180,6 +180,9 @@ impl Run {
                     continue;
                 };
                 copy.hierarchy.post_load();
+                if let Some(before) = self.views.get_mut(id) {
+                    keep_cards(before, &mut copy);
+                }
                 self.texts.retain(|(view, _), _| view != id);
                 crate::schema::each_widget(copy.hierarchy.root(), &mut |widget| {
                     if parts::shows_text(widget) {
@@ -611,8 +614,25 @@ impl Run {
             );
             let text = |widget| self.texts.get(&(*id, widget));
             fill(view.hierarchy.root_mut(), &names, &view.live, &text);
+            view.hierarchy.refresh_snackbars();
         }
     }
+}
+
+/// Leaves the cards of snackbars where they are when the view around them was
+/// edited, so that they do not all slide in again.
+fn keep_cards(before: &mut AppView, copy: &mut AppView) {
+    let mut cards = HashMap::new();
+    crate::schema::each_widget_mut(before.hierarchy.root_mut(), &mut |widget| {
+        if widget.widget_type == WidgetType::Snackbar {
+            cards.insert(widget.id, std::mem::take(&mut widget.properties.snackbar_cards));
+        }
+    });
+    crate::schema::each_widget_mut(copy.hierarchy.root_mut(), &mut |widget| {
+        if let Some(cards) = cards.remove(&widget.id) {
+            widget.properties.snackbar_cards = cards;
+        }
+    });
 }
 
 /// Puts a view's state into the widgets that show it.
@@ -670,7 +690,21 @@ fn fill<'t>(
         WidgetType::Split => set(&mut props.split_at, get("_split_at")),
         WidgetType::Toggler => set(&mut props.toggler_active, get("_active")),
         WidgetType::Alert => set(&mut props.alert_shown, get("_shown")),
-        WidgetType::Popover | WidgetType::Menu | WidgetType::Layer => {
+        WidgetType::Snackbar => {
+            if let Some(all) = live.get(&format!("messages {}", widget.id.0)) {
+                props.snackbar_messages = all.split_terminator(parts::ROW_ENDS).map(str::to_string).collect();
+            }
+        }
+        WidgetType::TabBar => {
+            if let Some(tab) = choice.map(String::as_str).or(get("_selected")) {
+                props.picklist_selected = Some(tab.to_string());
+            }
+        }
+        WidgetType::Popover
+        | WidgetType::Menu
+        | WidgetType::Layer
+        | WidgetType::Dialog
+        | WidgetType::Drawer => {
             set(&mut props.overlay_initially_open, get("_open"));
         }
         WidgetType::PickList => {

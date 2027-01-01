@@ -515,6 +515,23 @@ pub struct Properties {
     #[serde(default)]
     pub spinner_size: MoonSize,
 
+    // Drawer and snackbar properties. What they share with a layer, and all
+    // that a dialog has, goes by the layer's settings.
+    #[serde(default)]
+    pub drawer_side: OverlayPosition,
+    /// What it shows when the page opens.
+    #[serde(default)]
+    pub snackbar_messages: Vec<String>,
+    /// What the button on each message says. There is none without.
+    #[serde(default)]
+    pub snackbar_action: String,
+    #[serde(default)]
+    pub snackbar_corner: SnackbarCorner,
+    #[serde(default = "default_snackbar_width")]
+    pub snackbar_width: f32,
+    #[serde(skip)]
+    pub snackbar_cards: crate::design_system::moonveil_state::Cards<crate::views::preview::Message>,
+
     // Float properties
     #[serde(default = "default_float_scale")]
     pub float_scale: f32,
@@ -749,6 +766,10 @@ pub struct Properties {
     pub grid_use_fluid: bool,          // Use fluid (auto-column) mode instead of fixed columns
     pub grid_fluid_max_width: f32,     // Max column width in fluid mode (default 200.0)
 
+}
+
+fn default_snackbar_width() -> f32 {
+    380.0
 }
 
 fn default_combobox_state() -> combo_box::State<String> {
@@ -1126,6 +1147,12 @@ impl Default for Properties {
             alert_shown: true,
             spinner_shape: SpinnerShape::default(),
             spinner_size: MoonSize::default(),
+            drawer_side: OverlayPosition::default(),
+            snackbar_messages: Vec::new(),
+            snackbar_action: String::new(),
+            snackbar_corner: SnackbarCorner::default(),
+            snackbar_width: default_snackbar_width(),
+            snackbar_cards: Default::default(),
             panes: None,
 
             // Float defaults
@@ -1689,6 +1716,25 @@ impl Properties {
                 props.width = Length::Fill;
             }
             WidgetType::Spinner => props.width = Length::Shrink,
+            // As Moonveil's start, which move.
+            WidgetType::Dialog | WidgetType::Drawer => {
+                let is_dialog = widget_type == WidgetType::Dialog;
+                props.overlay_title = if is_dialog { "Dialog" } else { "Drawer" }.to_string();
+                props.overlay_animate = true;
+                props.overlay_close_on_click_outside = true;
+                props.overlay_hide_close_button = false;
+                props.layer_dismiss_on_escape = true;
+                props.width = Length::Fixed(if is_dialog { 400.0 } else { 380.0 });
+                props.height = Length::Shrink;
+            }
+            WidgetType::Snackbar => props.snackbar_messages = vec!["Something happened".to_string()],
+            WidgetType::TabBar => {
+                props.picklist_options = ["First", "Second", "Third"].map(String::from).to_vec();
+                props.width = Length::Shrink;
+                props.spacing = 4.0;
+                props.padding_mode = PaddingMode::Symmetric;
+                props.padding = Padding::from([4.0, 8.0]);
+            }
             WidgetType::PaneGrid => {
                 props.width = Length::Fill;
                 props.height = Length::Fill;

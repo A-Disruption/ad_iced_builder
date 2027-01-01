@@ -9,7 +9,10 @@ use iced::widget::{button, checkbox, container, pick_list, rule, scrollable, tex
 use moonveil::token::Intent;
 use moonveil::widget::accordion::Variant as AccordionVariant;
 use moonveil::widget::badge::{SemanticStyle, Variant as BadgeVariant};
+use moonveil::widget::drawer::Variant as DrawerVariant;
 use moonveil::widget::progress::Variant as SpinnerVariant;
+use moonveil::widget::snackbar::Variant as SnackbarVariant;
+use moonveil::widget::tab_bar::Variant as TabBarVariant;
 use moonveil::widget::button::Variant as ButtonVariant;
 use moonveil::widget::checkbox::Variant as CheckboxVariant;
 use moonveil::widget::container::Variant as ContainerVariant;
@@ -165,6 +168,26 @@ table!(SPINNERS: SpinnerVariant {
     "Danger" => SpinnerVariant::Semantic(Intent::Danger),
 });
 
+table!(DRAWERS: DrawerVariant {
+    "Standard" => DrawerVariant::Standard,
+    "Sheet" => DrawerVariant::Sheet,
+    "Floating" => DrawerVariant::Floating,
+});
+
+table!(SNACKBARS: SnackbarVariant {
+    "Primary" => SnackbarVariant::Primary,
+    "Secondary" => SnackbarVariant::Secondary,
+    "Success" => SnackbarVariant::Semantic(Intent::Success),
+    "Warning" => SnackbarVariant::Semantic(Intent::Warning),
+    "Danger" => SnackbarVariant::Semantic(Intent::Danger),
+});
+
+table!(TAB_BARS: TabBarVariant {
+    "Active underline" => TabBarVariant::ActiveUnderline,
+    "Full underline" => TabBarVariant::FullUnderline,
+    "Rounded" => TabBarVariant::Rounded,
+});
+
 table!(POPOVERS: PopoverVariant {
     "Standard" => PopoverVariant::Standard,
     "Subtle" => PopoverVariant::Subtle,
@@ -203,6 +226,9 @@ pub fn style_names(kind: WidgetType) -> Vec<String> {
         WidgetType::Badge => names(BADGES),
         WidgetType::Alert => names(ALERTS),
         WidgetType::Spinner => names(SPINNERS),
+        WidgetType::Drawer => names(DRAWERS),
+        WidgetType::Snackbar => names(SNACKBARS),
+        WidgetType::TabBar => names(TAB_BARS),
         _ => Vec::new(),
     }
 }
@@ -315,6 +341,18 @@ pub fn spinner_variant(name: Option<&str>) -> SpinnerVariant {
     find(SPINNERS, name).map_or(SpinnerVariant::default(), |(variant, _)| variant)
 }
 
+pub fn drawer_variant(name: Option<&str>) -> DrawerVariant {
+    find(DRAWERS, name).map_or(DrawerVariant::default(), |(variant, _)| variant)
+}
+
+pub fn snackbar_variant(name: Option<&str>) -> SnackbarVariant {
+    find(SNACKBARS, name).map_or(SnackbarVariant::default(), |(variant, _)| variant)
+}
+
+pub fn tab_bar_variant(name: Option<&str>) -> TabBarVariant {
+    find(TAB_BARS, name).map_or(TabBarVariant::default(), |(variant, _)| variant)
+}
+
 pub fn popover_variant(name: Option<&str>) -> PopoverVariant {
     find(POPOVERS, name).map_or(PopoverVariant::default(), |(variant, _)| variant)
 }
@@ -336,6 +374,9 @@ pub fn class_code(kind: WidgetType, name: Option<&str>) -> Option<String> {
         WidgetType::Popover => ("popover", find(POPOVERS, name)?.1),
         WidgetType::Badge => ("badge", find(BADGES, name)?.1),
         WidgetType::Spinner => ("progress", find(SPINNERS, name)?.1),
+        WidgetType::Drawer => ("drawer", find(DRAWERS, name)?.1),
+        WidgetType::Snackbar => ("snackbar", find(SNACKBARS, name)?.1),
+        WidgetType::TabBar => ("tab_bar", find(TAB_BARS, name)?.1),
         _ => return None,
     };
 
@@ -623,6 +664,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_snackbar_keeps_the_cards_it_can() {
+        use crate::design_system::moonveil_state::Cards;
+        use moonveil::widget::snackbar::{Message, Position};
+
+        let mut cards = Cards::<()>::default();
+        let mut show = |messages: &[&str], action: Option<(&str, ())>| {
+            let messages: Vec<_> = messages.iter().map(|text| text.to_string()).collect();
+            cards.show(&messages, Position::default(), SnackbarVariant::default(), action);
+            let all = format!("{:?}", cards.state().entries());
+            let ids: Vec<_> = all.split("id: Id(").skip(1).map(|rest| rest.split(')').next().unwrap().to_string()).collect();
+            assert_eq!(ids.len(), messages.len());
+            ids
+        };
+        assert_eq!(show(&["a", "b", "b"], None), ["1", "2", "3"]);
+        assert_eq!(show(&["a", "b", "b"], None), ["1", "2", "3"]);
+        assert_eq!(show(&["b", "b", "c"], None), ["2", "3", "4"]);
+        assert_eq!(show(&["b", "c"], None), ["2", "4"]);
+        // One before the others makes all of them new.
+        assert_eq!(show(&["c", "b"], None), ["5", "6"]);
+        assert_eq!(show(&["c", "b"], Some(("Undo", ()))), ["7", "8"]);
+        assert!(show(&[], None).is_empty());
+
+        show(&["d", "e"], None);
+        let mut state = cards.state().clone();
+        let id = state.push(moonveil::widget::snackbar::Entry::new("never shown"));
+        assert_eq!(cards.message(Message::Dismiss(id)), (usize::MAX, String::new()));
     }
 
     #[test]

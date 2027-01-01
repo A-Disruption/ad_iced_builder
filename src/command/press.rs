@@ -248,7 +248,13 @@ impl Open {
         let brings = |event: &&WidgetEvent| event.carries.iter().any(|carried| !carried.maybe);
         let is_switch = matches!(
             found.widget_type,
-            WidgetType::Checkbox | WidgetType::Toggler | WidgetType::Popover | WidgetType::Menu | WidgetType::Layer
+            WidgetType::Checkbox
+                | WidgetType::Toggler
+                | WidgetType::Popover
+                | WidgetType::Menu
+                | WidgetType::Layer
+                | WidgetType::Dialog
+                | WidgetType::Drawer
         );
         let event = match (event, value) {
             (Some(name), _) => events.iter().find(|event| event.name == name),
@@ -294,7 +300,11 @@ impl Open {
                     }
                     Arg::Wholes(all)
                 }
-                _ if found.widget_type == WidgetType::PickList => {
+                "String" if found.widget_type == WidgetType::Snackbar => {
+                    let message = text.parse().ok().and_then(|at: usize| props.snackbar_messages.get(at));
+                    Arg::Text(message.ok_or_else(|| wants("the place of a message from 0"))?.clone())
+                }
+                _ if matches!(found.widget_type, WidgetType::PickList | WidgetType::TabBar) => {
                     let linked = props.linked_table(types);
                     let options = props.picklist_options(types);
                     let shown = |option: &String| match &linked {

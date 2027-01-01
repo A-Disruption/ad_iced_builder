@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::logic::parts;
+use crate::design_system::moonveil_state;
 use ::moonveil::widget as moon;
 
 /// What drawing a child takes.
@@ -95,6 +96,10 @@ pub fn build<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> Option<Element<'a, M
         WidgetType::Badge => native(theme, badge(widget, style)),
         WidgetType::Alert => native(theme, alert(canvas, widget, style)),
         WidgetType::Spinner => native(theme, spinner(widget, style)),
+        WidgetType::Dialog => native(theme, dialog(canvas, widget)),
+        WidgetType::Drawer => native(theme, drawer(canvas, widget, style)),
+        WidgetType::Snackbar => native(theme, snackbar(canvas, widget)),
+        WidgetType::TabBar => native(theme, tab_bar(canvas, widget, style)),
         _ => return None,
     })
 }
@@ -125,6 +130,9 @@ fn plain<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> Option<Element<'a, Messa
             })
             .boxed(),
         WidgetType::Spinner => text("Loading…").boxed(),
+        WidgetType::Dialog | WidgetType::Drawer => plain_over_page(canvas, widget),
+        WidgetType::Snackbar => plain_snackbar(canvas, widget),
+        WidgetType::TabBar => plain_tab_bar(canvas, widget),
         _ => return None,
     })
 }
@@ -316,4 +324,215 @@ fn popover<'a>(
         .max_width(props.overlay_max_width.unwrap_or(f32::INFINITY))
         .on_close(toggled(false))
         .class(moonveil::popover_variant(style))
+}
+
+/// What a dialog, a drawer or a snackbar is drawn over.
+fn page<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> Element<'a, Message> {
+    container(canvas.child(widget, 0).unwrap_or_else(|| text("Page").boxed()))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .boxed()
+}
+
+fn closes<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> Message {
+    event(widget.id, canvas.view, "on_toggle", [Arg::Bool(false)])
+}
+
+fn dialog<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> moon::Dialog<'a, Message> {
+    let props = &widget.properties;
+    let content = canvas.child(widget, 1).unwrap_or_else(|| text("Dialog content").boxed());
+    let mut config = moon::dialog::Config::new(canvas.hosted(content)).width(props.width);
+    if !props.overlay_title.is_empty() {
+        config = config.title(&props.overlay_title);
+    }
+    for button in (2..widget.children.len()).filter_map(|index| canvas.child(widget, index)) {
+        config = config.push_action(canvas.hosted(button));
+    }
+
+    moon::Dialog::new(
+        canvas.hosted(page(canvas, widget)),
+        &moonveil_state::dialog(props.overlay_initially_open, props.overlay_animate),
+        Some(config),
+    )
+    .backdrop_close(props.overlay_close_on_click_outside)
+    .esc_close(props.layer_dismiss_on_escape)
+    .on_update(move |event| match event {
+        moon::dialog::Message::Close => closes(canvas, widget),
+        _ => Message::Noop,
+    })
+}
+
+fn drawer<'a>(
+    canvas: Canvas<'a>,
+    widget: &'a Widget,
+    style: Option<&str>,
+) -> moon::Drawer<'a, Message> {
+    let props = &widget.properties;
+    let content = canvas.child(widget, 1).unwrap_or_else(|| text("Drawer content").boxed());
+    let mut config = moon::drawer::Config::new(canvas.hosted(content))
+        .show_close_button(!props.overlay_hide_close_button);
+    config = match parts::is_wide(widget) {
+        true => config.height(props.height),
+        false => config.width(props.width),
+    };
+    if !props.overlay_title.is_empty() {
+        config = config.title(&props.overlay_title);
+    }
+    for button in (2..widget.children.len()).filter_map(|index| canvas.child(widget, index)) {
+        config = config.push_action(canvas.hosted(button));
+    }
+
+    moon::Drawer::new(
+        canvas.hosted(page(canvas, widget)),
+        &moonveil_state::drawer(props.overlay_initially_open, props.overlay_animate),
+        Some(config),
+    )
+    .position(props.drawer_side.into())
+    .backdrop_close(props.overlay_close_on_click_outside)
+    .esc_close(props.layer_dismiss_on_escape)
+    .class(moonveil::drawer_variant(style))
+    .on_update(move |event| match event {
+        moon::drawer::Message::Close => closes(canvas, widget),
+        _ => Message::Noop,
+    })
+}
+
+/// Something a snackbar reports about one of its messages.
+fn about<'a>(
+    canvas: Canvas<'a>,
+    widget: &'a Widget,
+    name: &'static str,
+    (index, text): (usize, String),
+) -> Message {
+    event(widget.id, canvas.view, name, [Arg::Whole(index as i64), Arg::Text(text)])
+}
+
+fn snackbar<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> moon::Snackbar<'a, Message> {
+    let props = &widget.properties;
+    let cards = &props.snackbar_cards;
+
+    moon::snackbar(cards.state(), canvas.hosted(page(canvas, widget)))
+        .max_width(props.snackbar_width)
+        .on_update(move |event| {
+            let name = match event {
+                moon::snackbar::Message::Dismiss(_) => "on_dismiss",
+                moon::snackbar::Message::Action(_) => "on_action",
+            };
+            about(canvas, widget, name, cards.message(event))
+        })
+}
+
+fn tab_bar<'a>(
+    canvas: Canvas<'a>,
+    widget: &'a Widget,
+    style: Option<&str>,
+) -> moon::TabBar<'a, String, Message> {
+    let props = &widget.properties;
+
+    moon::tab_bar(
+        props.picklist_options(canvas.type_system),
+        chosen_tab(canvas, widget),
+        move |tab| event(widget.id, canvas.view, "on_select", [Arg::Text(tab)]),
+    )
+    .spacing(props.spacing)
+    .padding(props.padding)
+    .width(props.width)
+    .class(moonveil::tab_bar_variant(style))
+}
+
+/// The tab that is chosen, which at first is the first.
+fn chosen_tab<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> Option<String> {
+    let props = &widget.properties;
+    let first = || props.picklist_options(canvas.type_system).into_iter().next();
+    props.picklist_selected.clone().or_else(first)
+}
+
+fn plain_over_page<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> Element<'a, Message> {
+    let props = &widget.properties;
+    let is_dialog = widget.widget_type == WidgetType::Dialog;
+    let panel = props.overlay_initially_open.then(|| {
+        let content = canvas.child(widget, 1).unwrap_or_else(|| text("Content").boxed());
+        let close = (is_dialog || !props.overlay_hide_close_button)
+            .then(|| button("Close").on_press(closes(canvas, widget)).boxed());
+        let buttons = (2..widget.children.len()).filter_map(|index| canvas.child(widget, index));
+        let panel = container(
+            iced::widget::column![
+                text(&props.overlay_title).size(18),
+                content,
+                iced::widget::row(buttons.chain(close)).spacing(8),
+            ]
+            .spacing(8),
+        )
+        .padding(16)
+        .style(container::bordered_box);
+        let panel = match parts::is_wide(widget) {
+            true => panel.width(Length::Fill).height(props.height),
+            false => panel
+                .width(props.width)
+                .height(if is_dialog { Length::Shrink } else { Length::Fill }),
+        };
+        let around = container(panel);
+
+        opaque(match (is_dialog, props.drawer_side) {
+            (true, _) => around.center(Length::Fill),
+            (_, OverlayPosition::Top) => around.align_top(Length::Fill),
+            (_, OverlayPosition::Bottom) => around.align_bottom(Length::Fill),
+            (_, OverlayPosition::Left) => around.align_left(Length::Fill),
+            (_, OverlayPosition::Right) => around.align_right(Length::Fill),
+        })
+    });
+
+    iced::widget::stack![page(canvas, widget), panel].boxed()
+}
+
+fn plain_snackbar<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> Element<'a, Message> {
+    let props = &widget.properties;
+    let messages = props.snackbar_messages.iter().enumerate().map(|(index, message)| {
+        let about = |name| about(canvas, widget, name, (index, message.clone()));
+        let action = (!props.snackbar_action.is_empty())
+            .then(|| button(text(&props.snackbar_action)).on_press(about("on_action")));
+
+        container(
+            row![
+                text(message).width(Length::Fill),
+                action,
+                button("Dismiss").on_press(about("on_dismiss")),
+            ]
+            .spacing(8),
+        )
+        .padding(12)
+        .width(props.snackbar_width)
+        .style(container::bordered_box)
+        .boxed()
+    });
+    let messages = container(iced::widget::column(messages).spacing(12)).padding(20);
+    let (is_top, is_left) = parts::corner(props.snackbar_corner);
+    let messages = match is_left {
+        true => messages.align_left(Length::Fill),
+        false => messages.align_right(Length::Fill),
+    };
+    let messages = match is_top {
+        true => messages.align_top(Length::Fill),
+        false => messages.align_bottom(Length::Fill),
+    };
+
+    iced::widget::stack![page(canvas, widget), messages].boxed()
+}
+
+fn plain_tab_bar<'a>(canvas: Canvas<'a>, widget: &'a Widget) -> Element<'a, Message> {
+    let props = &widget.properties;
+    let chosen = chosen_tab(canvas, widget);
+    let tabs = props.picklist_options(canvas.type_system).into_iter().map(|tab| {
+        let style = match Some(&tab) == chosen.as_ref() {
+            true => button::primary,
+            false => button::text,
+        };
+
+        button(text(tab.clone()))
+            .on_press(event(widget.id, canvas.view, "on_select", [Arg::Text(tab)]))
+            .style(style)
+            .boxed()
+    });
+
+    iced::widget::row(tabs).spacing(props.spacing).width(props.width).boxed()
 }

@@ -10,6 +10,7 @@
 //! what the user set by hand, and [`resolve`] decides between the two.
 
 pub mod moonveil;
+pub mod moonveil_state;
 pub mod presets;
 pub mod resolve;
 
@@ -188,6 +189,9 @@ impl Prop {
             | WidgetType::Badge
             | WidgetType::Alert
             | WidgetType::Spinner
+            | WidgetType::Drawer
+            | WidgetType::Snackbar
+            | WidgetType::TabBar
                 if system == DesignSystem::Moonveil =>
             {
                 vec![style]

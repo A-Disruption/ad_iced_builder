@@ -104,8 +104,9 @@ fn is_copied(rust: &str) -> bool {
 }
 
 /// Methods the generated project has already.
-const TAKEN: [&str; 16] = [
+const TAKEN: [&str; 17] = [
     "handle",
+    "refresh_snackbars",
     "page",
     "new",
     "update",

@@ -205,6 +205,9 @@ impl WidgetHierarchy {
                     WidgetType::Split,
                     WidgetType::PaneGrid,
                     WidgetType::Responsive,
+                    WidgetType::Dialog,
+                    WidgetType::Drawer,
+                    WidgetType::Snackbar,
                 ]),
             )
         } else {
@@ -244,6 +247,7 @@ impl WidgetHierarchy {
                 | WidgetType::Float
                 | WidgetType::Sticky
                 | WidgetType::Opaque
+                | WidgetType::Snackbar
                 | WidgetType::Sensor
                 | WidgetType::MouseArea
                 | WidgetType::Pin => (Some(1), None),
@@ -256,7 +260,8 @@ impl WidgetHierarchy {
                 | WidgetType::Responsive
                 | WidgetType::Tooltip => (Some(2), None),
 
-                // Menu takes a trigger and then one child per row; Toast one
+                // A dialog and a drawer take the page, what is on them and then
+                // their buttons. Menu takes a trigger and then one child per row; Toast one
                 // child per notification; the rest are plain layouts.
                 _ => (None, None),
             }
@@ -295,7 +300,7 @@ impl WidgetHierarchy {
             if parent_id == self.root.id {
                 if self.root.children.is_empty() {
                     return Err(
-                        "Root container can only have Column, Row, Stack, Split, PaneGrid, or Responsive as its first child"
+                        "Root container can only have Column, Row, Stack, Split, PaneGrid, Responsive, Dialog, Drawer, or Snackbar as its first child"
                             .to_string(),
                     );
                 } else {
@@ -535,6 +540,24 @@ impl WidgetHierarchy {
         if self.common_properties.is_some() {
             self.update_uniform_values();
         }
+        self.refresh_snackbars();
+    }
+
+    /// Has the snackbars show the messages there are now.
+    pub fn refresh_snackbars(&mut self) {
+        let looks = &self.looks;
+        crate::schema::each_widget_mut(&mut self.root, &mut |widget| {
+            if widget.widget_type != WidgetType::Snackbar {
+                return;
+            }
+            let style = looks.look(widget).style;
+            let variant = crate::design_system::moonveil::snackbar_variant(style.as_deref());
+            let props = &mut widget.properties;
+            // What it reports is made where it is drawn.
+            let action = (!props.snackbar_action.is_empty())
+                .then(|| (props.snackbar_action.as_str(), crate::views::preview::Message::Noop));
+            props.snackbar_cards.show(&props.snackbar_messages, props.snackbar_corner.into(), variant, action);
+        });
     }
 
     /// Makes a property a widget's own, starting from what is on screen.
@@ -1081,6 +1104,9 @@ fn can_have_children(widget_type: &WidgetType) -> bool {
             | WidgetType::Hover
             | WidgetType::Sticky
             | WidgetType::Opaque
+            | WidgetType::Dialog
+            | WidgetType::Drawer
+            | WidgetType::Snackbar
             | WidgetType::RichText
             | WidgetType::Sensor
             | WidgetType::MouseArea

@@ -12,7 +12,7 @@ use iced::widget::text::LineHeight;
 use iced::{Alignment, Length, Padding, Point, Theme};
 use std::collections::HashMap;
 
-mod moon;
+pub mod moon;
 
 pub fn generate_widget_code(
     b: &mut CodeBuilder,
@@ -248,7 +248,13 @@ fn generate_bare_widget_code(
             view_refs,
         ),
         WidgetType::Markdown => generate_markdown(b, widget, names, use_self),
-        WidgetType::Badge | WidgetType::Alert | WidgetType::Spinner => {
+        WidgetType::Badge
+        | WidgetType::Alert
+        | WidgetType::Spinner
+        | WidgetType::Dialog
+        | WidgetType::Drawer
+        | WidgetType::Snackbar
+        | WidgetType::TabBar => {
             let source = moon::Source { names, use_self, custom_styles, type_system, view_refs };
             moon::plain(b, widget, source)
         }

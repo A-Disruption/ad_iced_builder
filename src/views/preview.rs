@@ -665,7 +665,13 @@ fn build_widget_preview<'a>(
     let content = match widget.widget_type {
         _ if let Some(content) = moonveils => content,
         // Those have been drawn above, on either system.
-        WidgetType::Badge | WidgetType::Alert | WidgetType::Spinner => space().boxed(),
+        WidgetType::Badge
+        | WidgetType::Alert
+        | WidgetType::Spinner
+        | WidgetType::Dialog
+        | WidgetType::Drawer
+        | WidgetType::Snackbar
+        | WidgetType::TabBar => space().boxed(),
         WidgetType::Container => build_container_preview(
             hierarchy,
             widget,

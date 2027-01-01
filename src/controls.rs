@@ -2377,6 +2377,163 @@ pub fn spinner_controls<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId) -> Elem
     )
 }
 
+pub fn over_page_controls<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId) -> Element<'a, Message> {
+    let widget = h.get_widget_by_id(widget_id).expect("widget exists");
+    let props = &widget.properties;
+    let change = move |change| Message::PropertyChanged(widget_id, change);
+    let is_drawer = widget.widget_type == WidgetType::Drawer;
+    let name = if is_drawer { "Drawer" } else { "Dialog" };
+
+    let mut fields = vec![
+        toggle_field("Start open", props.overlay_initially_open, move |on| {
+            change(PropertyChange::OverlayInitiallyOpen(on))
+        }),
+        toggle_field("Animate", props.overlay_animate, move |on| {
+            change(PropertyChange::OverlayAnimate(on))
+        }),
+        toggle_field("Click outside closes", props.overlay_close_on_click_outside, move |on| {
+            change(PropertyChange::OverlayCloseOnClickOutside(on))
+        }),
+        toggle_field("Escape closes", props.layer_dismiss_on_escape, move |on| {
+            change(PropertyChange::LayerDismissOnEscape(on))
+        }),
+    ];
+    if is_drawer {
+        fields.insert(
+            0,
+            pick_field(
+                "Side",
+                props.drawer_side,
+                [OverlayPosition::Left, OverlayPosition::Right, OverlayPosition::Top, OverlayPosition::Bottom],
+                move |side| change(PropertyChange::DrawerSide(side)),
+            ),
+        );
+        fields.push(toggle_field("Close button", !props.overlay_hide_close_button, move |on| {
+            change(PropertyChange::OverlayHideCloseButton(!on))
+        }));
+    }
+    let size = match crate::logic::parts::is_wide(widget) {
+        true => length_picker_scrollable_aware(
+            "Height",
+            props.height,
+            move |height| change(PropertyChange::Height(height)),
+            h,
+            widget_id,
+            true,
+        ),
+        false => width_picker(h, widget_id, props.width),
+    };
+
+    section(
+        name,
+        column![
+            note("The first child is the page behind it, the second is what it shows, and any others are its buttons. It fills the room it is in, so put it around the whole page."),
+            text_field("Title", name, &props.overlay_title, move |v| {
+                change(PropertyChange::OverlayTitle(v))
+            }),
+            field_grid(fields),
+            size,
+            note("A flow opens it by setting its state to true, and closes it with false."),
+            only_on_moonveil(h),
+        ]
+        .spacing(LABEL_SPACING),
+    )
+}
+
+pub fn snackbar_controls<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId) -> Element<'a, Message> {
+    let props = &h.get_widget_by_id(widget_id).expect("widget exists").properties;
+    let change = move |change| Message::PropertyChanged(widget_id, change);
+
+    section(
+        "Snackbar",
+        column![
+            note("Its child is the page behind it. It fills the room it is in, so put it around the whole page."),
+            field_grid(vec![
+                pick_field("Corner", props.snackbar_corner, SnackbarCorner::ALL, move |corner| {
+                    change(PropertyChange::SnackbarCorner(corner))
+                }),
+                field(
+                    "Width",
+                    float_input(props.snackbar_width, move |width| {
+                        change(PropertyChange::SnackbarWidth(width))
+                    }),
+                ),
+                text_field("Button", "Undo", &props.snackbar_action, move |v| {
+                    change(PropertyChange::SnackbarAction(v))
+                }),
+            ]),
+            field(
+                "Messages at the start",
+                options_list(&props.snackbar_messages, false, move |messages| {
+                    change(PropertyChange::SnackbarMessages(messages))
+                }),
+            ),
+            note("A flow shows a message by adding a text to its list. It stays until someone dismisses it or a flow removes it."),
+            only_on_moonveil(h),
+        ]
+        .spacing(LABEL_SPACING),
+    )
+}
+
+pub fn tab_bar_controls<'a>(
+    h: &'a WidgetHierarchy,
+    widget_id: WidgetId,
+    theme: &Theme,
+    type_system: &'a TypeSystem,
+) -> Element<'a, Message> {
+    let props = &h.get_widget_by_id(widget_id).expect("widget exists").properties;
+    let change = move |change| Message::PropertyChanged(widget_id, change);
+    let source = props.referenced_enum.and_then(|id| type_system.get_enum(id));
+    let all = props.picklist_options(type_system);
+    let chosen = props.picklist_selected.clone().or_else(|| all.first().cloned()).unwrap_or_default();
+
+    column![
+        section(
+            "Tab bar",
+            column![
+                field_grid(vec![
+                    pick_field("Chosen at the start", chosen, all, move |tab| {
+                        change(PropertyChange::PickListSelected(Some(tab)))
+                    }),
+                    field(
+                        "Space between",
+                        float_input(props.spacing, move |v| change(PropertyChange::Spacing(v))),
+                    ),
+                ]),
+                width_picker(h, widget_id, props.width),
+                only_on_moonveil(h),
+            ]
+            .spacing(LABEL_SPACING),
+        ),
+        section(
+            "Tabs",
+            column![
+                pick_field(
+                    "Tabs from",
+                    source.map_or(OWN_OPTIONS.to_string(), |def| def.name.clone()),
+                    std::iter::once(OWN_OPTIONS.to_string())
+                        .chain(type_system.enum_names())
+                        .collect::<Vec<_>>(),
+                    move |name| {
+                        let id = type_system.get_enum_by_name(&name).map(|def| def.id);
+                        change(PropertyChange::PickListEnum(id))
+                    },
+                ),
+                source.is_none().then(|| {
+                    options_list(&props.picklist_options, true, move |tabs| {
+                        change(PropertyChange::PickListOptions(tabs))
+                    })
+                }),
+                note("A flow shows what goes with a tab when one is chosen."),
+            ]
+            .spacing(SECTION_SPACING),
+        ),
+        padding_controls(props.padding, widget_id, props.padding_mode, theme),
+    ]
+    .spacing(SECTION_SPACING)
+    .boxed()
+}
+
 fn width_picker<'a>(h: &'a WidgetHierarchy, widget_id: WidgetId, width: Length) -> Element<'a, Message> {
     let change = move |width| Message::PropertyChanged(widget_id, PropertyChange::Width(width));
     length_picker_scrollable_aware("Width", width, change, h, widget_id, false)

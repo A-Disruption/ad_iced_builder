@@ -5453,14 +5453,26 @@ flows:
             let tree = &mut app.views.get_mut(&app.selected_view_id).unwrap().hierarchy;
             let column = tree.add_child(WidgetId(0), WidgetType::Column).unwrap();
             let id = tree.add_child(column, kind).unwrap();
-            tree.get_widget_by_id_mut(id).unwrap().properties.toggler_active = changed;
+            let props = &mut tree.get_widget_by_id_mut(id).unwrap().properties;
+            props.toggler_active = changed;
+            props.overlay_initially_open = changed;
+            if kind == WidgetType::Snackbar {
+                props.snackbar_messages = if changed { vec!["Saved".to_string(), "Sent\nTo everyone".to_string()] } else { Vec::new() };
+            }
             if kind == WidgetType::Collapsible {
                 tree.add_child(id, WidgetType::Button).unwrap();
             }
             app.regenerate_code();
             app
         };
-        for kind in [WidgetType::Toggler, WidgetType::Collapsible] {
+        let kinds = [
+            WidgetType::Toggler,
+            WidgetType::Collapsible,
+            WidgetType::Dialog,
+            WidgetType::Drawer,
+            WidgetType::Snackbar,
+        ];
+        for kind in kinds {
             let (before, after) = (app(kind, false), app(kind, true));
             let settings = iced::Settings {
                 fonts: icon::FONTS.iter().map(|font| (*font).into()).collect(),
@@ -5540,6 +5552,59 @@ flows:
         }
     }
 
+    /// What closes each of them without a flow: its cross, or Escape.
+    #[test]
+    fn what_is_over_a_page_can_be_closed() {
+        use design_system::DesignSystem::{Iced, Moonveil};
+
+        for (system, kind) in [Moonveil, Iced]
+            .into_iter()
+            .flat_map(|system| [WidgetType::Dialog, WidgetType::Drawer, WidgetType::Snackbar].map(|kind| (system, kind)))
+        {
+            let (mut app, _) = AdUiBuilder::new();
+            app.design.system = system;
+            app.regenerate_code();
+            let page = app.selected_view_id;
+            let tree = &mut app.views.get_mut(&page).unwrap().hierarchy;
+            assert_eq!(add_widgets::get_available_types(tree, &WidgetId(0)).contains(&kind), system == Moonveil);
+            let id = tree.add_child(WidgetId(0), kind).unwrap();
+            let props = &mut tree.get_widget_by_id_mut(id).unwrap().properties;
+            props.overlay_initially_open = true;
+            props.overlay_animate = false;
+            app.regenerate_code();
+
+            let is_there = |app: &AdUiBuilder| {
+                let props = &app.run.views[&page].hierarchy.get_widget_by_id(id).unwrap().properties;
+                match kind {
+                    WidgetType::Snackbar => !props.snackbar_messages.is_empty(),
+                    _ => props.overlay_initially_open,
+                }
+            };
+            assert!(is_there(&app));
+            let messages: Vec<Message> = {
+                let window = app.project_window(page);
+                let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), [500.0, 420.0], window);
+                match (system, kind) {
+                    (Iced, WidgetType::Snackbar) => _ = ui.click("Dismiss").unwrap(),
+                    (Iced, _) => _ = ui.click("Close").unwrap(),
+                    (Moonveil, WidgetType::Snackbar) => {
+                        // Its cross is a drawing, at the end of the card.
+                        let title = ui.find("Something happened").unwrap();
+                        let at = iced_test::selector::Bounded::bounds(&title).center_y();
+                        ui.point_at([500.0 - 20.0 - 14.0 - 13.0, at]);
+                        ui.simulate(iced_test::simulator::click());
+                    }
+                    (Moonveil, _) => _ = ui.tap_key(iced::keyboard::key::Named::Escape),
+                }
+                ui.into_messages().collect()
+            };
+            for message in messages {
+                let _ = app.update(message);
+            }
+            assert!(!is_there(&app), "{system:?} {kind:?}");
+        }
+    }
+
     /// Every shape of the progress spinner goes on by itself in the preview.
     #[test]
     #[ignore = "draws pictures"]
@@ -5595,7 +5660,7 @@ flows:
             Tooltip, ComboBox, Markdown, MouseArea, QRCode, Stack, Collapsible, CollapsibleGroup,
             Popover, Menu, Layer, Toast, DatePicker, Split, PaneGrid, Float, Responsive, Sensor, Themer,
             Grid, Pin, Table, DataTable, ViewReference, Icon, RichText, ImageViewer, Hover, Sticky,
-            Opaque, Badge, Alert, Spinner,
+            Opaque, Badge, Alert, Spinner, Dialog, Drawer, Snackbar, TabBar,
         ];
         let mut app = orders_app();
         let trees = kinds.map(data_structures::widget_hierarchy::WidgetHierarchy::new);
@@ -5606,7 +5671,7 @@ flows:
         // Those that are another widget on Moonveil.
         let others = [
             Toggler, Slider, VerticalSlider, Collapsible, CollapsibleGroup, Split, Popover, Badge, Alert,
-            Spinner,
+            Spinner, Dialog, Drawer, Snackbar, TabBar,
         ]
         .map(|kind| {
             let mut tree = data_structures::widget_hierarchy::WidgetHierarchy::new(kind);

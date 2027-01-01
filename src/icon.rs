@@ -202,6 +202,10 @@ pub fn widget_type<'a>(widget_type: crate::data_structures::types::types::Widget
         W::Badge => "badge",
         W::Alert => "triangle-alert",
         W::Spinner => "loader-circle",
+        W::Dialog => "app-window",
+        W::Drawer => "panel-right",
+        W::Snackbar => "message-square",
+        W::TabBar => "panel-top",
     };
 
     // `resolve` scans the whole index, and this runs once per tree row per

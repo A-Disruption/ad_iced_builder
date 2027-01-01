@@ -101,6 +101,10 @@ impl WidgetType {
             WidgetType::Badge => "Badge",
             WidgetType::Alert => "Alert",
             WidgetType::Spinner => "Progress Spinner",
+            WidgetType::Dialog => "Dialog",
+            WidgetType::Drawer => "Drawer",
+            WidgetType::Snackbar => "Snackbar",
+            WidgetType::TabBar => "Tab Bar",
         }
     }
 
@@ -120,7 +124,10 @@ impl WidgetType {
             | WidgetType::Popover
             | WidgetType::Menu
             | WidgetType::Layer
-            | WidgetType::Toast => WidgetCategory::Containers,
+            | WidgetType::Toast
+            | WidgetType::Dialog
+            | WidgetType::Drawer
+            | WidgetType::Snackbar => WidgetCategory::Containers,
 
             WidgetType::Row
             | WidgetType::Column
@@ -169,6 +176,10 @@ impl WidgetType {
             WidgetType::Badge => &["tag", "label", "chip", "pill", "status"],
             WidgetType::Alert => &["banner", "message", "warning", "error", "info"],
             WidgetType::Spinner => &["loading", "loader", "busy", "wait", "animation"],
+            WidgetType::Dialog => &["modal", "popup", "confirm", "overlay", "window"],
+            WidgetType::Drawer => &["sheet", "sidebar", "side panel", "overlay"],
+            WidgetType::Snackbar => &["toast", "notification", "message"],
+            WidgetType::TabBar => &["tabs", "navigation", "segmented"],
             WidgetType::Themer => &["theme"],
             WidgetType::RichText => &["span", "link", "bold", "italic", "underline"],
             WidgetType::ImageViewer => &["zoom", "pan", "picture"],
@@ -1715,6 +1726,54 @@ impl From<SpinnerShape> for moonveil::widget::progress::Shape {
             SpinnerShape::Bars => Self::Bars,
             SpinnerShape::Pulse => Self::Pulse,
             SpinnerShape::Bar => Self::Bar,
+        }
+    }
+}
+
+impl From<OverlayPosition> for moonveil::widget::drawer::Position {
+    fn from(side: OverlayPosition) -> Self {
+        match side {
+            OverlayPosition::Top => Self::Top,
+            OverlayPosition::Bottom => Self::Bottom,
+            OverlayPosition::Left => Self::Left,
+            OverlayPosition::Right => Self::Right,
+        }
+    }
+}
+
+/// The corner a snackbar's messages are in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum SnackbarCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+}
+
+impl SnackbarCorner {
+    pub const ALL: &'static [Self] =
+        &[Self::TopLeft, Self::TopRight, Self::BottomLeft, Self::BottomRight];
+}
+
+impl std::fmt::Display for SnackbarCorner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::TopLeft => "Top left",
+            Self::TopRight => "Top right",
+            Self::BottomLeft => "Bottom left",
+            Self::BottomRight => "Bottom right",
+        })
+    }
+}
+
+impl From<SnackbarCorner> for moonveil::widget::snackbar::Position {
+    fn from(corner: SnackbarCorner) -> Self {
+        match corner {
+            SnackbarCorner::TopLeft => Self::TopLeft,
+            SnackbarCorner::TopRight => Self::TopRight,
+            SnackbarCorner::BottomLeft => Self::BottomLeft,
+            SnackbarCorner::BottomRight => Self::BottomRight,
         }
     }
 }

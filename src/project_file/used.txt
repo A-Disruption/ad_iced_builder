@@ -243,6 +243,43 @@ date_picker
   toast_without_icon in a toast
   widget_name
   width
+dialog
+  layer_dismiss_on_escape
+  menu_item_enabled in a menu
+  menu_item_icon_enabled
+  menu_item_icon_family menu_item_icon_enabled: true
+  menu_item_icon_name menu_item_icon_enabled: true
+  menu_item_kind in a menu
+  overlay_animate
+  overlay_close_on_click_outside
+  overlay_initially_open
+  overlay_title
+  pane_title in a pane grid
+  toast_timeout_secs in a toast
+  toast_variant in a toast
+  toast_without_icon in a toast
+  widget_name
+  width
+drawer
+  drawer_side
+  height side: Top
+  layer_dismiss_on_escape
+  menu_item_enabled in a menu
+  menu_item_icon_enabled
+  menu_item_icon_family menu_item_icon_enabled: true
+  menu_item_icon_name menu_item_icon_enabled: true
+  menu_item_kind in a menu
+  overlay_animate
+  overlay_close_on_click_outside
+  overlay_hide_close_button
+  overlay_initially_open
+  overlay_title
+  pane_title in a pane grid
+  toast_timeout_secs in a toast
+  toast_variant in a toast
+  toast_without_icon in a toast
+  widget_name
+  width
 float
   clip
   float_scale
@@ -717,6 +754,21 @@ slider
   toast_variant in a toast
   toast_without_icon in a toast
   widget_name
+snackbar
+  menu_item_enabled in a menu
+  menu_item_icon_enabled
+  menu_item_icon_family menu_item_icon_enabled: true
+  menu_item_icon_name menu_item_icon_enabled: true
+  menu_item_kind in a menu
+  pane_title in a pane grid
+  snackbar_action
+  snackbar_corner
+  snackbar_messages
+  snackbar_width
+  toast_timeout_secs in a toast
+  toast_variant in a toast
+  toast_without_icon in a toast
+  widget_name
 space
   height
   menu_item_enabled in a menu
@@ -798,6 +850,23 @@ svg
   toast_timeout_secs in a toast
   toast_variant in a toast
   toast_without_icon in a toast
+  width
+tab_bar
+  menu_item_enabled in a menu
+  menu_item_icon_enabled
+  menu_item_icon_family menu_item_icon_enabled: true
+  menu_item_icon_name menu_item_icon_enabled: true
+  menu_item_kind in a menu
+  padding
+  pane_title in a pane grid
+  picklist_options
+  picklist_selected
+  referenced_enum
+  spacing
+  toast_timeout_secs in a toast
+  toast_variant in a toast
+  toast_without_icon in a toast
+  widget_name
   width
 table
   height of: …
